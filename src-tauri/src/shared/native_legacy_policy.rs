@@ -71,6 +71,24 @@ pub fn authorize_label(label: &str, command: &str) -> Result<(), String> {
             | "snippet_list"
             | "snippet_remove"
             | "snippet_update"
+            // Filesystem + app-launch commands. They are already granted in
+            // permissions/default-commands.toml and enforce their own source /
+            // path-root checks (check_path_within_roots, check_invocation_source,
+            // bounded arguments). They were missing from this runtime allowlist,
+            // which made every file read/list/write silently fail with
+            // NATIVE_LEGACY_UNREVIEWED_COMMAND.
+            | "list_dir"
+            | "read_file"
+            | "read_image_data_url"
+            | "write_file"
+            | "create_file"
+            | "create_dir"
+            | "delete_path"
+            | "rename_path"
+            | "reveal_artifact"
+            | "open_source"
+            | "launch_app"
+            | "fill_browser_credential"
     ) {
         return Err("NATIVE_LEGACY_UNREVIEWED_COMMAND".into());
     }
