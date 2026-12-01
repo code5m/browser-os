@@ -143,7 +143,17 @@ def main() -> int:
         print(f"NATIVE_58_GUI_RESULT=FAIL missing installed binary: {binary}")
         return 2
     evidence = args.evidence_dir.resolve()
-    evidence.mkdir(parents=True, exist_ok=True)
+    try:
+        evidence.mkdir(parents=True, exist_ok=True)
+        if any(evidence.iterdir()):
+            print(f"NATIVE_58_GUI_RESULT=FAIL evidence directory is not empty: {evidence}; choose a fresh --evidence-dir")
+            return 2
+        # Retain the marker so concurrent or later runs cannot share the same evidence.
+        with (evidence / ".native-58-run").open("x", encoding="utf-8"):
+            pass
+    except OSError as error:
+        print(f"NATIVE_58_GUI_RESULT=FAIL could not claim a fresh evidence directory: {error}")
+        return 2
     state = EvidenceState()
     handler = type("Native58Handler", (Handler,), {"state": state})
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)

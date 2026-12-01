@@ -17,6 +17,8 @@ dbus-run-session -- xvfb-run -a python3 scripts/native-58-gui-regression.py \
   --binary /usr/bin/mvp-browser-os --evidence-dir /tmp/browseros-native-58-evidence
 ```
 
+Use a fresh or empty evidence directory for each run. The driver refuses a nonempty destination and leaves previous evidence untouched. For a manual repeat, choose a new `--evidence-dir` instead of reusing the example path.
+
 GitHub `native-regression` uses this same script after the package cold-start and M0 GUI regression, uploading `/tmp/browseros-native-58-evidence/*` to the existing GUI artifact. Required statuses are `58/58 PASS`, `nativePostconditionsStatus=PASS` and external `remote_origin_allow_and_deny=PASS`, `child_webview_eval_side_effect=PASS`, `isolated_xdg_settings=PASS`.
 
 **Status:** Driver and CI wiring created. The legacy 58-item *pending side-effect review* ledger must not be cleared until the above installed-release artifacts exist for the exact merge candidate SHA and have been inspected. Static-source and Rust unit passes alone do not close this gate.
