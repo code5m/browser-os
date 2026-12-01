@@ -18,7 +18,10 @@ import { useModalFocus } from "../../../composables/useModalFocus";
 const git = useGitStore();
 const root = ref<HTMLElement | null>(null);
 // 确认类对话框：焦点陷阱 + 打开时按操作风险设置焦点 + ESC 关闭（M5-W15 A6）
-useModalFocus(root, { variant: "confirm", onEscape: () => git.cancelWrite() });
+function dismissPreview() {
+  if (!git.busy) git.cancelWrite();
+}
+useModalFocus(root, { variant: "confirm", onEscape: dismissPreview });
 
 const pv = computed(() => git.preview);
 const dialogTitle = computed(() => pv.value ? `确认执行「${GIT_OP_LABEL[pv.value.op]}」？` : "");
@@ -43,7 +46,7 @@ const ackLabel = computed(() => {
 </script>
 
 <template>
-  <div v-if="pv" ref="root" class="modal-mask" :aria-label="dialogTitle" @click.self="!git.busy && git.cancelWrite()">
+  <div v-if="pv" ref="root" class="modal-mask" :aria-label="dialogTitle" @click.self="dismissPreview">
     <div class="modal git-modal">
       <h3>{{ dialogTitle }}</h3>
 
@@ -79,7 +82,7 @@ const ackLabel = computed(() => {
       <div v-if="git.busy" class="git-hint" role="status" aria-live="polite">执行中…</div>
 
       <div class="actions">
-        <button :data-modal-initial-focus="focusCancel ? '' : null" :disabled="git.busy" @click="git.cancelWrite()">取消</button>
+        <button :data-modal-initial-focus="focusCancel ? '' : null" :disabled="git.busy" @click="dismissPreview">取消</button>
         <button class="primary" :disabled="git.busy || !git.canConfirm" @click="git.confirmWrite()">
           {{ git.busy ? "执行中…" : "确认执行" }}
         </button>

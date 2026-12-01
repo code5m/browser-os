@@ -6,11 +6,14 @@ const rp = useRepoStore();
 const dialogTitle = computed(() => rp.preview ? `确认推送到「${rp.preview.repo_name}」？` : "");
 const root = ref<HTMLElement | null>(null);
 // 确认类对话框：打开时焦点移入、焦点陷阱、关闭时归还焦点、ESC 关闭（M5-W15 A6）
-useModalFocus(root, { variant: "confirm", onEscape: () => (rp.clearPreview()) });
+function dismissPreview() {
+  if (!rp.busy) rp.clearPreview();
+}
+useModalFocus(root, { variant: "confirm", onEscape: dismissPreview });
 </script>
 
 <template>
-  <div v-if="rp.preview" ref="root" class="modal-mask" :aria-label="dialogTitle" @click.self="rp.clearPreview()">
+  <div v-if="rp.preview" ref="root" class="modal-mask" :aria-label="dialogTitle" @click.self="dismissPreview">
     <div class="modal">
       <h3>{{ dialogTitle }}</h3>
       <p class="mono">{{ rp.preview.remote_url }}</p>
@@ -20,7 +23,7 @@ useModalFocus(root, { variant: "confirm", onEscape: () => (rp.clearPreview()) })
       </ul>
       <div v-if="rp.busy" class="progress" role="status" aria-live="polite">推送中…</div>
       <div class="actions">
-        <button data-modal-initial-focus :disabled="rp.busy" @click="rp.clearPreview()">取消</button>
+        <button data-modal-initial-focus :disabled="rp.busy" @click="dismissPreview">取消</button>
         <button class="primary" :disabled="rp.busy" @click="rp.confirmSync">确认推送</button>
       </div>
     </div>
