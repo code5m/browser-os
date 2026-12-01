@@ -71,8 +71,8 @@ export const useHomeStore = defineStore("home", () => {
           silent: true,
         });
       }
-      save();
-      localStorage.setItem(DIRS_SEEDED_KEY, "1");
+      // 只在快捷方式确实写入存储后标记完成；失败时保留下一次补齐的机会。
+      if (save()) localStorage.setItem(DIRS_SEEDED_KEY, "1");
     } catch {}
   }
 
@@ -107,11 +107,14 @@ export const useHomeStore = defineStore("home", () => {
     } catch {}
     return [];
   }
-  function save() {
+  function save(): boolean {
     try {
       // HOME_NO_SECRET_PERSIST：只落库非敏感主页元数据，app 命令体**不写**浏览器存储。
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toPersisted(shortcuts)));
-    } catch {}
+      return true;
+    } catch {
+      return false;
+    }
   }
   function saveRecents() {
     try {
@@ -157,7 +160,10 @@ export const useHomeStore = defineStore("home", () => {
   }
 
   function fileNameFromPath(path: string) {
-    return path.replace(/\/+$/, "").split("/").filter(Boolean).pop() || path || "/";
+    // Native Windows directory entries can use backslashes; POSIX names may contain them literally.
+    const windowsPath = /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("\\\\");
+    const parts = windowsPath ? path.split(/[\\/]/) : path.split("/");
+    return parts.filter(Boolean).pop() || path || "/";
   }
 
   function looksLikeDir(path: string) {

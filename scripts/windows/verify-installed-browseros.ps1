@@ -170,15 +170,21 @@ if ($existing.Count -gt 0) {
 }
 New-Item -ItemType Directory -Path $EvidenceDir -Force | Out-Null
 $started = Get-Date
-$proc = Start-Process -FilePath $exe -PassThru
+$proc = $null
+$failureStage = 'launch'
+$exitCode = $null
 try {
+  $proc = Start-Process -FilePath $exe -PassThru
+  $failureStage = 'wait_for_main_window'
   $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
   $windowFound = $false
   while ((Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 500
     $proc.Refresh()
     if ($proc.HasExited) {
-      throw "BrowserOS exited before window creation. ExitCode=$($proc.ExitCode)"
+      $failureStage = 'exited_before_main_window'
+      $exitCode = $proc.ExitCode
+      throw "BrowserOS exited before window creation. ExitCode=$exitCode"
     }
     if ($proc.MainWindowHandle -ne [IntPtr]::Zero) {
       $windowFound = $true
@@ -186,8 +192,10 @@ try {
     }
   }
   if (-not $windowFound) {
+    $failureStage = 'window_timeout'
     throw 'WINDOW_SMOKE_PENDING: release process did not expose a top-level window.'
   }
+  $failureStage = 'write_window_receipt'
   $report = [ordered]@{
     status = 'WINDOW_SMOKE_PASS_GUI_PENDING'
     gui_pass = $false
@@ -243,6 +251,31 @@ public static class BrowserOSWindowRect {
   $evidencePath = Join-Path $EvidenceDir "browseros-window-pid$($proc.Id).json"
   $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $evidencePath -Encoding utf8
   Write-Host ($report | ConvertTo-Json -Depth 5)
+} catch {
+  $originalError = $_
+  $failure = [ordered]@{
+    status = 'WINDOW_SMOKE_FAILED_GUI_PENDING'
+    gui_pass = $false
+    real_bfc_login_verified = $false
+    stage = $failureStage
+    executable = $exe
+    sha256 = $hash
+    pid = if ($null -ne $proc) { $proc.Id } else { $null }
+    exit_code = $exitCode
+    timeout_seconds = $TimeoutSeconds
+    started_at = $started.ToString('o')
+    finished_at = (Get-Date).ToString('o')
+    error = $originalError.Exception.Message
+  }
+  try {
+    $failurePath = Join-Path $EvidenceDir "browseros-window-failure-$([guid]::NewGuid().ToString('N')).json"
+    [IO.File]::WriteAllText($failurePath, ($failure | ConvertTo-Json -Depth 5),
+      [Text.UTF8Encoding]::new($false))
+    Write-Host "Windows smoke failure evidence: $failurePath"
+  } catch {
+    Write-Warning "Could not save Windows smoke failure evidence: $($_.Exception.Message)" -WarningAction Continue
+  }
+  throw $originalError
 } finally {
   # Only stop this script's process when explicitly requested. Never stop
   # other BrowserOS or unrelated user processes.
