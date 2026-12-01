@@ -83,25 +83,25 @@ function openAt(i: number) {
     <div v-else class="grid" :style="{ gridTemplateColumns: `repeat(${cols}, 1fr)` }">
       <div v-for="(it, i) in items" :key="it.id" class="cell">
         <button
+          v-if="!preview.isFailed(it.id)"
           class="thumb"
           type="button"
           :title="it.alt"
           @click="openAt(i)"
         >
           <img
-            v-if="!preview.isFailed(it.id)"
             :key="`${it.id}#${preview.retryNonce(it.id)}`"
             :src="assetSrc(it.src)"
             :alt="it.alt"
             loading="lazy"
             @error="preview.markFailed(it.id)"
           />
-          <div v-else class="fallback">
-            <div class="fallback-icon">⚠</div>
-            <div class="fallback-text">图片加载失败</div>
-            <button class="retry" type="button" @click.stop="preview.retry(it.id)">重试</button>
-          </div>
         </button>
+        <div v-else class="thumb fallback">
+          <div class="fallback-icon" aria-hidden="true">⚠</div>
+          <div class="fallback-text">图片加载失败</div>
+          <button class="retry" type="button" :aria-label="`重试加载：${it.alt}`" @click="preview.retry(it.id)">重试</button>
+        </div>
         <div class="meta">
           <span class="caption" :title="it.caption || it.alt">{{ it.caption || it.alt }}</span>
           <span class="src">来源 {{ it.host }}</span>
@@ -151,7 +151,7 @@ function openAt(i: number) {
   display: block;
 }
 
-.thumb:hover {
+button.thumb:hover {
   border-color: #4a90d9;
 }
 
@@ -161,7 +161,8 @@ function openAt(i: number) {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: 100%;
+  box-sizing: border-box;
+  cursor: default;
   color: #8b93a7;
   font-size: 12px;
 }
