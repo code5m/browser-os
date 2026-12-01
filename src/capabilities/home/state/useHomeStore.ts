@@ -157,7 +157,10 @@ export const useHomeStore = defineStore("home", () => {
   }
 
   function fileNameFromPath(path: string) {
-    return path.replace(/\/+$/, "").split("/").filter(Boolean).pop() || path || "/";
+    // Native Windows directory entries can use backslashes; POSIX names may contain them literally.
+    const windowsPath = /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("\\\\");
+    const parts = windowsPath ? path.split(/[\\/]/) : path.split("/");
+    return parts.filter(Boolean).pop() || path || "/";
   }
 
   function looksLikeDir(path: string) {
