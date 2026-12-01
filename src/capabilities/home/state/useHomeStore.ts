@@ -32,7 +32,9 @@ export type { HomeShortcut, HomeRecent, HomeArea, HomeAreaView } from "../../../
 
 const STORAGE_KEY = "browser-os-home-shortcuts";
 const RECENTS_KEY = "browser-os-home-recents-v1";
-const DIRS_SEEDED_KEY = "browser-os-home-dirs-seeded-v2";
+// v3：跨平台常用目录扩展到图片/音乐/视频 + 本地化别名 + OneDrive 重定向。
+// 升版让老用户重新播种补到新目录；seedDirShortcuts 按 target 去重，不会重复已有项。
+const DIRS_SEEDED_KEY = "browser-os-home-dirs-seeded-v3";
 
 export const useHomeStore = defineStore("home", () => {
   const browser = useBrowserStore();

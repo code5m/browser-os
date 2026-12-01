@@ -250,10 +250,116 @@ pub fn notes_dir(app: &AppHandle) -> PathBuf {
     d
 }
 
+/// 逻辑操作系统类型（供跨平台常用目录解析使用，便于 headless 单测）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostOs {
+    Windows,
+    MacOS,
+    Linux,
+}
+
+/// 常用目录在"主目录"下的候选相对路径（按语言/发行版可能有多个别名）。
+/// 每个逻辑目录给出：显示名（含图标）+ 候选相对路径数组；解析时取第一个实际存在的。
+///
+/// 平台差异：
+/// - Windows：中文系统磁盘名可能为"桌面/文档/下载…"（老系统），现代系统多为英文；
+///   OneDrive 重定向时目录会落在 `<home>/OneDrive/…`，故两者都作为候选。
+/// - macOS：英文名规范（Desktop/Documents/Downloads/Pictures/Music/Movies）。
+/// - Linux：XDG 约定英文名，部分中文发行版用"桌面/文档/下载…"，两者都作为候选。
+///
+/// 注意：这里返回的是**候选相对路径**，不是绝对路径；解析与去重由
+/// `resolve_common_dirs` 完成（纯逻辑、不碰文件系统之外的东西）。
+pub fn common_dir_candidates(os: HostOs) -> Vec<(&'static str, &'static [&'static str])> {
+    match os {
+        HostOs::Windows => vec![
+            ("📁 桌面", &["Desktop", "桌面"]),
+            ("📄 文档", &["Documents", "文档"]),
+            ("⬇ 下载", &["Downloads", "下载"]),
+            ("🖼 图片", &["Pictures", "图片"]),
+            ("🎵 音乐", &["Music", "音乐"]),
+            ("🎬 视频", &["Videos", "视频"]),
+        ],
+        HostOs::MacOS => vec![
+            ("📁 桌面", &["Desktop"]),
+            ("📄 文档", &["Documents"]),
+            ("⬇ 下载", &["Downloads"]),
+            ("🖼 图片", &["Pictures"]),
+            ("🎵 音乐", &["Music"]),
+            ("🎬 视频", &["Movies"]),
+        ],
+        HostOs::Linux => vec![
+            ("📁 桌面", &["Desktop", "桌面"]),
+            ("📄 文档", &["Documents", "文档"]),
+            ("⬇ 下载", &["Downloads", "下载"]),
+            ("🖼 图片", &["Pictures", "图片"]),
+            ("🎵 音乐", &["Music", "音乐"]),
+            ("🎬 视频", &["Videos", "视频"]),
+        ],
+    }
+}
+
+/// 当前编译目标的操作系统（用于运行时选择候选集）。
+pub fn current_os() -> HostOs {
+    #[cfg(target_os = "windows")]
+    {
+        HostOs::Windows
+    }
+    #[cfg(target_os = "macos")]
+    {
+        HostOs::MacOS
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        HostOs::Linux
+    }
+}
+
+/// 根据用户主目录解析出"显示名 → 绝对路径"的常用目录列表。
+///
+/// - 每个逻辑目录按候选顺序取第一个 `is_dir()` 成立者；与 `<home>/OneDrive` 下的
+///   重定向目录同样支持（Windows 场景）。
+/// - 返回顺序稳定，**归一化掉重复路径**（如 桌面 与 OneDrive/桌面 命中同一路径时只留一个）。
+/// - 接收 `exists` 回调而非直接调用文件系统，便于 headless 单测覆盖各平台。
+pub fn resolve_common_dirs<F>(os: HostOs, home: &Path, exists: F) -> Vec<(String, PathBuf)>
+where
+    F: Fn(&Path) -> bool,
+{
+    let mut out: Vec<(String, PathBuf)> = Vec::new();
+    let mut seen: Vec<PathBuf> = Vec::new();
+    // Windows 的 OneDrive 重定向：主目录下再挂一层 OneDrive 作为搜索根。
+    let extra_roots: Vec<PathBuf> = match os {
+        HostOs::Windows => vec![home.join("OneDrive")],
+        _ => Vec::new(),
+    };
+    for (label, candidates) in common_dir_candidates(os) {
+        let mut hit: Option<PathBuf> = None;
+        for root in std::iter::once(home.to_path_buf()).chain(extra_roots.iter().cloned()) {
+            for rel in candidates {
+                let path = root.join(rel);
+                if exists(&path) {
+                    hit = Some(path);
+                    break;
+                }
+            }
+            if hit.is_some() {
+                break;
+            }
+        }
+        if let Some(path) = hit {
+            if !seen.iter().any(|p| p == &path) {
+                seen.push(path.clone());
+                out.push((label.to_string(), path));
+            }
+        }
+    }
+    out
+}
+
 /// M0-3.c：写/删类命令的允许根目录。
 ///
 /// 取值与 `get_start_dirs` 对外承诺的入口保持一致（主目录 / 桌面 / 文档 / 下载 /
-/// 成果工作区 / 笔记目录），否则文件管理器会出现「能列出来却写不进去」的不一致。
+/// 图片 / 音乐 / 视频 / 成果工作区 / 笔记目录），否则文件管理器会出现
+/// 「能列出来却写不进去」的不一致。两处共用 `resolve_common_dirs` 作为单一真源。
 /// 效果是：仍可在这些用户目录内正常增删改名，但 `../` 逃逸、符号链接逃逸、
 /// 以及写到 `/etc`、`/usr`、其他用户目录等均被拒绝。
 ///
@@ -263,9 +369,10 @@ pub fn notes_dir(app: &AppHandle) -> PathBuf {
 pub fn allowed_roots(app: &AppHandle) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
     if let Ok(home) = app.path().home_dir() {
+        // 主目录整体为根（覆盖其下所有常用子目录，含本地化别名与 OneDrive 重定向）。
         roots.push(home.clone());
-        for sub in ["Desktop", "Documents", "Downloads"] {
-            roots.push(home.join(sub));
+        for (_label, path) in resolve_common_dirs(current_os(), &home, |p| p.is_dir()) {
+            roots.push(path);
         }
     }
     roots.push(workspace_dir(app));
@@ -814,6 +921,83 @@ pub fn load_audit(app: &AppHandle) -> Vec<AuditEntry> {
 pub fn record_lifecycle(app: &AppHandle, event: &'static str) {
     if event == "main-window-created-and-shown" {
         log_audit(app, "lifecycle", event.into());
+    }
+}
+
+#[cfg(test)]
+mod common_dir_tests {
+    use super::*;
+
+    /// 用集合模拟"哪些路径存在"，不触碰真实文件系统。
+    fn fs_with(existing: &[&str]) -> impl Fn(&Path) -> bool {
+        let set: Vec<PathBuf> = existing.iter().map(PathBuf::from).collect();
+        move |p: &Path| set.iter().any(|x| x == p)
+    }
+
+    #[test]
+    fn windows_uses_english_names_and_localized_aliases() {
+        let home = Path::new("C:/Users/test");
+        let existing = [
+            "C:/Users/test/Desktop",
+            "C:/Users/test/文档",
+            "C:/Users/test/Downloads",
+        ];
+        let got = resolve_common_dirs(HostOs::Windows, home, fs_with(&existing));
+        assert_eq!(got.len(), 3, "只解析实际存在的目录");
+        assert_eq!(got[0].0, "📁 桌面");
+        assert_eq!(got[0].1, Path::new("C:/Users/test/Desktop"));
+        assert_eq!(got[1].0, "📄 文档");
+        assert_eq!(got[1].1, Path::new("C:/Users/test/文档"), "中文别名须命中");
+    }
+
+    #[test]
+    fn windows_onedrive_redirect_is_discovered() {
+        let home = Path::new("C:/Users/test");
+        let existing = ["C:/Users/test/OneDrive/Desktop", "C:/Users/test/OneDrive/文档"];
+        let got = resolve_common_dirs(HostOs::Windows, home, fs_with(&existing));
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].1, Path::new("C:/Users/test/OneDrive/Desktop"));
+        assert!(got.iter().all(|(_, p)| p.starts_with(home)));
+    }
+
+    #[test]
+    fn macos_uses_movies_not_videos() {
+        let specs = common_dir_candidates(HostOs::MacOS);
+        let video = specs.iter().find(|(label, _)| *label == "🎬 视频").unwrap();
+        assert_eq!(video.1, &["Movies"]);
+    }
+
+    #[test]
+    fn linux_accepts_both_xdg_english_and_localized_names() {
+        let home = Path::new("/home/test");
+        let existing = ["/home/test/桌面", "/home/test/Downloads", "/home/test/图片"];
+        let got = resolve_common_dirs(HostOs::Linux, home, fs_with(&existing));
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[0].1, Path::new("/home/test/桌面"));
+        assert_eq!(got[1].1, Path::new("/home/test/Downloads"));
+    }
+
+    #[test]
+    fn duplicates_are_collapsed_and_missing_dirs_skipped() {
+        let home = Path::new("/home/test");
+        // 桌面英文与中文别名被模拟为同一路径时，只保留一条。
+        let existing = ["/home/test/Desktop", "/home/test/Desktop"];
+        let got = resolve_common_dirs(HostOs::Linux, home, fs_with(&existing));
+        assert_eq!(got.len(), 1, "去重后只留一条");
+        let empty = resolve_common_dirs(HostOs::Linux, home, fs_with(&[]));
+        assert!(empty.is_empty(), "目录都不存在时返回空列表");
+    }
+
+    #[test]
+    fn all_platforms_cover_six_common_dirs() {
+        for os in [HostOs::Windows, HostOs::MacOS, HostOs::Linux] {
+            let specs = common_dir_candidates(os);
+            assert_eq!(specs.len(), 6, "每个平台都应覆盖六个常用目录");
+            for (label, candidates) in specs {
+                assert!(!label.is_empty());
+                assert!(!candidates.is_empty(), "{label} 至少要有一个候选名");
+            }
+        }
     }
 }
 

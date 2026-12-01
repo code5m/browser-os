@@ -340,9 +340,15 @@ pub fn get_start_dirs(app: AppHandle, webview: tauri::Webview) -> Vec<DirEntry> 
     };
     if let Ok(home) = app.path().home_dir() {
         add("🏠 主目录", &home);
-        add("📁 桌面", &home.join("Desktop"));
-        add("📄 文档", &home.join("Documents"));
-        add("⬇ 下载", &home.join("Downloads"));
+        // 跨平台常用目录：与 allowed_roots 共用同一解析真源（含本地化别名 /
+        // OneDrive 重定向），保证「能列出来就能点进去用」。
+        for (label, path) in
+            crate::workspace::resolve_common_dirs(crate::workspace::current_os(), &home, |p| {
+                p.is_dir()
+            })
+        {
+            add(&label, &path);
+        }
     }
     // 应用工作区
     let ws = crate::workspace::workspace_dir(&app);
