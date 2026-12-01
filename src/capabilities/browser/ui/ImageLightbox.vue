@@ -99,7 +99,11 @@ let winListener: ((e: KeyboardEvent) => void) | null = null;
 const binder = createKeyBinder(
   {
     add: (h) => {
-      winListener = (e: KeyboardEvent) => h(e.key);
+      winListener = (e: KeyboardEvent) => {
+        // Keep Shift for "+"; system shortcuts and IME input are not preview actions.
+        if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+        h(e.key);
+      };
       window.addEventListener("keydown", winListener);
     },
     remove: () => {
