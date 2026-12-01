@@ -288,6 +288,30 @@ class Observer:
         except self.psutil.NoSuchProcess:
             return True
 
+    def sampled_process_retirement(self, identities):
+        # None means the observer could not be frozen, not that no processes remain.
+        if identities is None:
+            return {"status": "unverified", "inspected_count": 0,
+                    "still_running_pids": [], "unverified_pids": []}
+        still_running, unverified = [], []
+        for identity in identities:
+            try:
+                if not self.original_process_retired(identity):
+                    still_running.append(identity[0])
+            except (self.psutil.Error, OSError):
+                unverified.append(identity[0])
+        if still_running:
+            status = "still_running"
+        elif unverified:
+            status = "unverified"
+        elif identities:
+            status = "retired"
+        else:
+            status = "none_sampled"
+        return {"status": status, "inspected_count": len(identities),
+                "still_running_pids": sorted(still_running),
+                "unverified_pids": sorted(unverified)}
+
     def grab(self):
         if sys.platform == "linux":
             return self.ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("RGB")
@@ -559,9 +583,10 @@ def main():
         demand(frozen["native_terminal"] is not None and frozen["native_terminal"].get("ok") is True
                and len(frozen["stages"]) == len(STAGES) and process.returncode == 0,
                "native driver did not finish all pixel stages and exit cleanly")
-        for identity in frozen["identities"]:
-            demand(observer.original_process_retired(identity),
-                   "original native process still exists: %d" % identity[0])
+        retirement = observer.sampled_process_retirement(frozen["identities"])
+        evidence["sampled_process_retirement"] = retirement
+        demand(retirement["status"] == "retired",
+               "sampled native process retirement not proven: " + retirement["status"])
         demand(digest(exe) == observer.expected_hash, "installed executable changed during run")
         evidence["status"] = "DESKTOP_VISIBILITY_FIXTURE_PASS"
     except Exception as error:
@@ -580,7 +605,12 @@ def main():
                 evidence["observer_error"] = "observer snapshot unavailable; handler still active"
             else:
                 evidence.update({key: value for key, value in frozen.items() if key != "identities"})
-        if process is not None and process.poll() is None:
+            if "sampled_process_retirement" not in evidence:
+                evidence["sampled_process_retirement"] = observer.sampled_process_retirement(
+                    frozen["identities"] if frozen is not None else None)
+        retirement_status = evidence.get("sampled_process_retirement", {}).get("status")
+        if (process is not None and process.poll() is None
+                or retirement_status in {"still_running", "unverified"}):
             evidence["cleanup_pending"] = True
         # Retain the disposable profile even on success. A separate manual
         # cleanup can verify no unsampled descendants or broker remain.
