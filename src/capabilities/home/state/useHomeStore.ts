@@ -72,9 +72,8 @@ export const useHomeStore = defineStore("home", () => {
           silent: true,
         })) seeded++;
       }
-      save();
-      // 只有真正播到目录才写标记；空结果（后端暂不可用）留待下次启动重试。
-      if (seeded > 0) localStorage.setItem(DIRS_SEEDED_KEY, "1");
+      // 空结果和保存失败都留待下次启动重试。
+      if (seeded > 0 && save()) localStorage.setItem(DIRS_SEEDED_KEY, "1");
     } catch {}
   }
 
@@ -109,11 +108,14 @@ export const useHomeStore = defineStore("home", () => {
     } catch {}
     return [];
   }
-  function save() {
+  function save(): boolean {
     try {
       // HOME_NO_SECRET_PERSIST：只落库非敏感主页元数据，app 命令体**不写**浏览器存储。
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toPersisted(shortcuts)));
-    } catch {}
+      return true;
+    } catch {
+      return false;
+    }
   }
   function saveRecents() {
     try {
