@@ -177,7 +177,8 @@ try {
   $proc = Start-Process -FilePath $exe -PassThru
   $failureStage = 'wait_for_main_window'
   $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-  $windowFound = $false
+  $observedWindowHandle = [IntPtr]::Zero
+  $observedWindowTitle = $null
   while ((Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 500
     $proc.Refresh()
@@ -186,12 +187,14 @@ try {
       $exitCode = $proc.ExitCode
       throw "BrowserOS exited before window creation. ExitCode=$exitCode"
     }
-    if ($proc.MainWindowHandle -ne [IntPtr]::Zero) {
-      $windowFound = $true
+    $candidateHandle = $proc.MainWindowHandle
+    if ($candidateHandle -ne [IntPtr]::Zero) {
+      $observedWindowTitle = $proc.MainWindowTitle
+      $observedWindowHandle = $candidateHandle
       break
     }
   }
-  if (-not $windowFound) {
+  if ($observedWindowHandle -eq [IntPtr]::Zero) {
     $failureStage = 'window_timeout'
     throw 'WINDOW_SMOKE_PENDING: release process did not expose a top-level window.'
   }
@@ -203,8 +206,8 @@ try {
     executable = $exe
     sha256 = $hash
     pid = $proc.Id
-    window_handle = $proc.MainWindowHandle.ToInt64()
-    window_title = $proc.MainWindowTitle
+    window_handle = $observedWindowHandle.ToInt64()
+    window_title = $observedWindowTitle
     started_at = $started.ToString('o')
   }
   if ($CaptureScreenshot) {
@@ -223,7 +226,12 @@ public static class BrowserOSWindowRect {
 '@
       Add-Type -TypeDefinition $source -ErrorAction Stop
       $rect = New-Object BrowserOSWindowRect+RECT
-      if (-not [BrowserOSWindowRect]::GetWindowRect($proc.MainWindowHandle,[ref]$rect)) {
+      # Capture only the same observed window if the process still owns it.
+      $proc.Refresh()
+      if ($proc.HasExited -or $proc.MainWindowHandle -ne $observedWindowHandle) {
+        throw 'Observed main window is no longer current; screenshot not captured.'
+      }
+      if (-not [BrowserOSWindowRect]::GetWindowRect($observedWindowHandle,[ref]$rect)) {
         throw 'Cannot query main window rectangle'
       }
       $width = $rect.Right - $rect.Left
