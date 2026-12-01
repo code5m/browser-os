@@ -42,11 +42,27 @@ warn() { WARNINGS=$((WARNINGS + 1)); printf '[WARN] %s\n' "$*"; }
 fail() { FAILURES=$((FAILURES + 1)); printf '[FAIL] %s\n' "$*"; }
 hint() { printf '       -> %s\n' "$*"; }
 
-cleanup() {
-  if [[ -n "$OWN_PID" ]] && kill -0 "$OWN_PID" 2>/dev/null; then
-    kill "$OWN_PID" 2>/dev/null || true
-    wait "$OWN_PID" 2>/dev/null || true
+stop_owned_client() {
+  local pid="$OWN_PID" attempt
+  [[ -n "$pid" ]] || return 0
+  # This is the child launched by this script. Do not retry or escalate TERM.
+  OWN_PID=""
+  if kill -0 "$pid" 2>/dev/null; then
+    kill -TERM "$pid" 2>/dev/null || true
+    for ((attempt = 0; attempt < 20; attempt++)); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.5
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+      hint "Verification client pid=$pid did not stop within 10 seconds. Check and close it before retrying." >&2
+      return 1
+    fi
   fi
+  wait "$pid" 2>/dev/null || true
+}
+
+cleanup() {
+  stop_owned_client || true
 }
 trap cleanup EXIT
 
@@ -408,16 +424,17 @@ if [[ "$START_CLIENT" -eq 1 ]]; then
       if [[ "$NATIVE_58_REVIEW" -eq 1 ]]; then
         # End the cold-start process before the isolated effect runner launches
         # its own instance; never route the review to a pre-existing singleton.
-        kill "$OWN_PID" 2>/dev/null || true
-        wait "$OWN_PID" 2>/dev/null || true
-        OWN_PID=""
-        printf '\n== Native 58 installed-GUI side-effect review ==\n'
-        if ! python3 "$ROOT/scripts/native-58-gui-regression.py" \
-          --binary "$CLIENT_BIN" \
-          --evidence-dir "${TMPDIR:-/tmp}/browseros-native-58-evidence"; then
-          fail "Native 58 installed-GUI side-effect review did not pass."
+        if stop_owned_client; then
+          printf '\n== Native 58 installed-GUI side-effect review ==\n'
+          if ! python3 "$ROOT/scripts/native-58-gui-regression.py" \
+            --binary "$CLIENT_BIN" \
+            --evidence-dir "${TMPDIR:-/tmp}/browseros-native-58-evidence"; then
+            fail "Native 58 installed-GUI side-effect review did not pass."
+          else
+            ok "All 58 legacy Native commands produced installed-GUI side-effect evidence."
+          fi
         else
-          ok "All 58 legacy Native commands produced installed-GUI side-effect evidence."
+          fail "Native 58 installed-GUI side-effect review skipped because the cold-start client did not stop."
         fi
       fi
     else
@@ -429,6 +446,8 @@ if [[ "$START_CLIENT" -eq 1 ]]; then
     fi
   fi
 fi
+
+stop_owned_client || fail "Cold-start client did not stop after verification."
 
 printf '\n== Result ==\n'
 if [[ "$FAILURES" -gt 0 ]]; then
