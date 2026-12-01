@@ -52,7 +52,7 @@ const gitWorkspaceComp = computed(() => preferHistory.value && gitHistoryComp.va
             <div class="title">{{ r.name }} ({{ r.provider }})</div>
             <div class="meta">{{ r.remote_url }}</div>
           </div>
-          <button title="把在资产管理中选中的成果同步到此仓库；不是 Git 分支推送" @click="rp.requestSync(r.id)">同步所选资产</button>
+          <button title="把在资产管理中选中的成果同步到此仓库；不是 Git 分支推送" :disabled="rp.preparingSync || rp.busy || !!rp.preview" @click="rp.requestSync(r.id)">同步所选资产</button>
         </li>
         <EmptyState v-if="!rp.repos.length" as="li" text="还没配置仓库" />
       </ul>

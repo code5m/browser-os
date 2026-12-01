@@ -27,6 +27,7 @@ export const useRepoStore = defineStore("repo", () => {
   });
   const preview = ref<SyncPreview | null>(null);
   const busy = ref(false);
+  const preparingSync = ref(false);
   const job = ref<SyncJob | null>(null);
   let activeSyncJobId: string | null = null;
 
@@ -57,14 +58,22 @@ export const useRepoStore = defineStore("repo", () => {
     layout.showToast("仓库已保存（token 仅存密钥库）");
   }
   async function requestSync(repoId: string) {
+    if (preparingSync.value || busy.value || preview.value) return;
     // 跨域读：同步消费 Artifact 多选（selection 真源归 useArtifactStore）
     const ids = [...useArtifactStore().selected];
     if (!ids.length) {
       layout.showToast("请先勾选要同步的成果");
       return;
     }
-    preview.value = await bridge.requestSync({ artifactIds: ids, repoId });
-    layout.showToast("已生成待确认同步任务，请确认后推送");
+    preparingSync.value = true;
+    try {
+      preview.value = await bridge.requestSync({ artifactIds: ids, repoId });
+      layout.showToast("已生成待确认同步任务，请确认后推送");
+    } catch {
+      layout.showToast("未能生成同步预览，请检查仓库配置后重试。");
+    } finally {
+      preparingSync.value = false;
+    }
   }
   async function confirmSync() {
     if (!preview.value || busy.value) return;
@@ -114,6 +123,7 @@ export const useRepoStore = defineStore("repo", () => {
     form,
     preview,
     busy,
+    preparingSync,
     job,
     loadRepos,
     saveRepo,
