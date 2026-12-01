@@ -83,6 +83,21 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
+native_review_preflight() {
+  python3 "$ROOT/scripts/native-58-gui-regression.py" --preflight-only
+}
+
+if [[ "$NATIVE_58_REVIEW" -eq 1 ]]; then
+  if [[ "$START_CLIENT" -eq 0 || "$INSTALL" -eq 0 ]]; then
+    fail "--native-58-review requires --install and the installed GUI cold-start check."
+    exit 2
+  fi
+  if ! native_review_preflight; then
+    fail "Native 58 preflight failed before building or installing."
+    exit 2
+  fi
+fi
+
 printf '== mvp-browser-os installed client verification ==\n'
 printf 'Project: %s\n\n' "$ROOT"
 
@@ -156,16 +171,6 @@ if [[ "$BUILD" -eq 1 ]]; then
     fi
     ok "Locked frontend dependencies restored."
   fi
-fi
-
-if [[ "$NATIVE_58_REVIEW" -eq 1 && ( "$START_CLIENT" -eq 0 || "$INSTALL" -eq 0 ) ]]; then
-  fail "--native-58-review requires --install and the installed GUI cold-start check."
-  exit 2
-fi
-
-if [[ "$NATIVE_58_REVIEW" -eq 1 && -z "${DISPLAY:-}" ]]; then
-  fail "--native-58-review requires an isolated Xvfb DISPLAY; refusing to touch the user's clipboard."
-  exit 2
 fi
 
 if [[ "$RESOURCE_MINUTES" -gt 0 && ( "$START_CLIENT" -eq 0 || "$INSTALL" -eq 0 ) ]]; then
@@ -266,7 +271,15 @@ if [[ "$INSTALL" -eq 1 ]]; then
   elif [[ "$FAILURES" -gt 0 ]]; then
     fail "Install skipped because earlier checks already failed."
   else
-    stop_existing_instances
+    if [[ "$NATIVE_58_REVIEW" -eq 1 ]]; then
+      # An isolated display does not authorize closing another BrowserOS session.
+      if ! native_review_preflight; then
+        fail "Native 58 preflight failed; stopping before package installation."
+        exit 2
+      fi
+    else
+      stop_existing_instances
+    fi
     if [[ "$FAILURES" -eq 0 ]]; then
       if sudo apt install --reinstall -y "$DEB_PATH"; then
         ok "Deb package installed."

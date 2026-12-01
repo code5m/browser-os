@@ -105,29 +105,45 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self._send(200, "application/json", "{}")
 
 
+def review_environment_ready() -> bool:
+    display = os.environ.get("DISPLAY", "")
+    try:
+        processes = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=True).stdout.splitlines()
+        running = subprocess.run(["pgrep", "-x", "mvp-browser-os"], capture_output=True, text=True)
+    except (OSError, subprocess.SubprocessError):
+        print("NATIVE_58_GUI_RESULT=FAIL could not check Xvfb and existing BrowserOS processes")
+        return False
+
+    xvfb_pattern = re.compile(r"(?:^|\s)(?:\S*/)?Xvfb\s+" + re.escape(display) + r"(?:\s|$)")
+    if not display or not any(xvfb_pattern.search(row) for row in processes):
+        print("NATIVE_58_GUI_RESULT=FAIL a real isolated Xvfb display is required; refusing access to the user's clipboard")
+        return False
+    if running.returncode == 0:
+        print("NATIVE_58_GUI_RESULT=FAIL another BrowserOS process is already running; refusing to disturb it")
+        return False
+    if running.returncode != 1:
+        print("NATIVE_58_GUI_RESULT=FAIL could not check existing BrowserOS processes")
+        return False
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--evidence-dir", type=Path, default=Path("/tmp/browseros-native-58"))
     parser.add_argument("--binary", type=Path, default=Path("/usr/bin/mvp-browser-os"))
     parser.add_argument("--timeout", type=int, default=165)
+    parser.add_argument("--preflight-only", action="store_true", help="Check the environment without launching or writing evidence.")
     args = parser.parse_args()
-    evidence = args.evidence_dir.resolve()
-    evidence.mkdir(parents=True, exist_ok=True)
+    if not review_environment_ready():
+        return 2
+    if args.preflight_only:
+        return 0
     binary = args.binary.resolve()
     if not binary.is_file():
         print(f"NATIVE_58_GUI_RESULT=FAIL missing installed binary: {binary}")
         return 2
-    running = subprocess.run(["pgrep", "-x", "mvp-browser-os"], capture_output=True, text=True)
-    if running.returncode == 0:
-        print("NATIVE_58_GUI_RESULT=FAIL another BrowserOS process is already running; refusing to disturb it")
-        return 2
-
-    display = os.environ.get("DISPLAY", "")
-    processes = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, check=True).stdout.splitlines()
-    xvfb_pattern = re.compile(r"(?:^|\s)(?:\S*/)?Xvfb\s+" + re.escape(display) + r"(?:\s|$)")
-    if not display or not any(xvfb_pattern.search(row) for row in processes):
-        print("NATIVE_58_GUI_RESULT=FAIL a real isolated Xvfb display is required; refusing access to the user's clipboard")
-        return 2
+    evidence = args.evidence_dir.resolve()
+    evidence.mkdir(parents=True, exist_ok=True)
     state = EvidenceState()
     handler = type("Native58Handler", (Handler,), {"state": state})
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
