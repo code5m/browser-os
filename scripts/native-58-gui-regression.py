@@ -127,26 +127,41 @@ def review_environment_ready() -> bool:
     return True
 
 
+def evidence_directory_empty(evidence: Path, *, allow_missing: bool = False) -> bool:
+    try:
+        if next(evidence.iterdir(), None) is None:
+            return True
+    except FileNotFoundError:
+        if allow_missing and not evidence.is_symlink():
+            return True
+        print(f"NATIVE_58_GUI_RESULT=FAIL evidence directory is unavailable: {evidence}")
+        return False
+    except OSError as error:
+        print(f"NATIVE_58_GUI_RESULT=FAIL could not inspect evidence directory {evidence}: {error}")
+        return False
+    print(f"NATIVE_58_GUI_RESULT=FAIL evidence directory is not empty: {evidence}; choose a fresh --evidence-dir")
+    return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--evidence-dir", type=Path, default=Path("/tmp/browseros-native-58"))
+    parser.add_argument("--evidence-dir", type=Path, help="Evidence output directory (default: /tmp/browseros-native-58).")
     parser.add_argument("--binary", type=Path, default=Path("/usr/bin/mvp-browser-os"))
     parser.add_argument("--timeout", type=int, default=165)
-    parser.add_argument("--preflight-only", action="store_true", help="Check the environment without launching or writing evidence.")
+    parser.add_argument("--preflight-only", action="store_true", help="Check the environment and any explicit evidence destination without writing evidence.")
     args = parser.parse_args()
     if not review_environment_ready():
         return 2
     if args.preflight_only:
-        return 0
+        return 0 if args.evidence_dir is None or evidence_directory_empty(args.evidence_dir, allow_missing=True) else 2
     binary = args.binary.resolve()
     if not binary.is_file():
         print(f"NATIVE_58_GUI_RESULT=FAIL missing installed binary: {binary}")
         return 2
-    evidence = args.evidence_dir.resolve()
+    evidence = (args.evidence_dir or Path("/tmp/browseros-native-58")).resolve()
     try:
         evidence.mkdir(parents=True, exist_ok=True)
-        if any(evidence.iterdir()):
-            print(f"NATIVE_58_GUI_RESULT=FAIL evidence directory is not empty: {evidence}; choose a fresh --evidence-dir")
+        if not evidence_directory_empty(evidence):
             return 2
         # Retain the marker so concurrent or later runs cannot share the same evidence.
         with (evidence / ".native-58-run").open("x", encoding="utf-8"):

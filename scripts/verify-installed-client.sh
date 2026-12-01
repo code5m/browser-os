@@ -15,6 +15,7 @@ PREBUILT_FRONTEND=0
 START_CLIENT=1
 RESOURCE_MINUTES=0
 NATIVE_58_REVIEW=0
+NATIVE_58_EVIDENCE_DIR="${TMPDIR:-/tmp}/browseros-native-58-evidence"
 FAILURES=0
 WARNINGS=0
 OWN_PID=""
@@ -84,7 +85,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 native_review_preflight() {
-  python3 "$ROOT/scripts/native-58-gui-regression.py" --preflight-only
+  python3 "$ROOT/scripts/native-58-gui-regression.py" \
+    --preflight-only --evidence-dir "$NATIVE_58_EVIDENCE_DIR"
 }
 
 if [[ "$NATIVE_58_REVIEW" -eq 1 ]]; then
@@ -94,6 +96,7 @@ if [[ "$NATIVE_58_REVIEW" -eq 1 ]]; then
   fi
   if ! native_review_preflight; then
     fail "Native 58 preflight failed before building or installing."
+    hint "If the evidence directory is already in use, set TMPDIR to a fresh directory and retry."
     exit 2
   fi
 fi
@@ -448,7 +451,7 @@ if [[ "$START_CLIENT" -eq 1 ]]; then
           printf '\n== Native 58 installed-GUI side-effect review ==\n'
           if ! python3 "$ROOT/scripts/native-58-gui-regression.py" \
             --binary "$CLIENT_BIN" \
-            --evidence-dir "${TMPDIR:-/tmp}/browseros-native-58-evidence"; then
+            --evidence-dir "$NATIVE_58_EVIDENCE_DIR"; then
             fail "Native 58 installed-GUI side-effect review did not pass."
           else
             ok "All 58 legacy Native commands produced installed-GUI side-effect evidence."
