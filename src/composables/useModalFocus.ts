@@ -17,10 +17,11 @@ export function useModalFocus(root: Ref<HTMLElement | null>, options: ModalFocus
   }
 
   function focusInitial(el: HTMLElement): void {
+    const preferred = el.querySelector<HTMLButtonElement>("button[data-modal-initial-focus]:not(:disabled)");
     const primary = variant === "confirm" || variant === "danger"
       ? el.querySelector<HTMLElement>("button.primary:not([disabled]), button.danger:not([disabled]), [data-modal-primary]:not([disabled])")
       : null;
-    (primary ?? focusableList(el)[0] ?? el).focus();
+    (preferred ?? primary ?? focusableList(el)[0] ?? el).focus();
   }
 
   function activate(el: HTMLElement): void {
