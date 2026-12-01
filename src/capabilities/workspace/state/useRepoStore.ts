@@ -28,6 +28,7 @@ export const useRepoStore = defineStore("repo", () => {
   const preview = ref<SyncPreview | null>(null);
   const busy = ref(false);
   const job = ref<SyncJob | null>(null);
+  let activeSyncJobId: string | null = null;
 
   async function loadRepos() {
     repos.value = await bridge.listRepos();
@@ -68,11 +69,17 @@ export const useRepoStore = defineStore("repo", () => {
   async function confirmSync() {
     if (!preview.value || busy.value) return;
     const jobId = preview.value.job_id;
+    activeSyncJobId = jobId;
     busy.value = true;
     try {
-      job.value = await bridge.confirmSync({ jobId });
-      if (busy.value) layout.showToast("推送中…");
+      const running = await bridge.confirmSync({ jobId });
+      // The worker can emit its final state before the invoke reply arrives.
+      if (activeSyncJobId !== jobId) return;
+      job.value = running;
+      layout.showToast("推送中…");
     } catch {
+      if (activeSyncJobId !== jobId) return;
+      activeSyncJobId = null;
       busy.value = false;
       if (preview.value?.job_id === jobId) clearPreview();
       // Do not retry automatically: a transport failure does not prove no push occurred.
@@ -84,9 +91,11 @@ export const useRepoStore = defineStore("repo", () => {
     preview.value = null;
   }
   function onSyncCompleted(j: SyncJob) {
+    if (activeSyncJobId !== null && activeSyncJobId !== j.id) return;
+    activeSyncJobId = null;
     busy.value = false;
     job.value = j;
-    preview.value = null;
+    if (preview.value?.job_id === j.id) clearPreview();
     loadRepos();
     layout.showToast(j.status === "success" ? "✅ 推送成功" : `❌ 推送失败: ${j.error ?? ""}`);
   }
