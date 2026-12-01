@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useImagePreviewStore } from "../state/useImagePreviewStore";
 import { createKeyBinder, keyAction } from "../../../utils/imagePreview";
@@ -16,6 +16,36 @@ const preview = useImagePreviewStore();
 const current = computed(() => preview.current);
 const atFirst = computed(() => preview.index <= 0);
 const atLast = computed(() => preview.index >= preview.count - 1);
+const dialog = ref<HTMLElement | null>(null);
+const closeButton = ref<HTMLButtonElement | null>(null);
+let returnFocus: HTMLElement | null = null;
+
+watch(
+  () => Boolean(preview.open && current.value),
+  async (visible, _wasVisible, onCleanup) => {
+    let stale = false;
+    onCleanup(() => { stale = true; });
+    const active = document.activeElement;
+    if (visible) {
+      returnFocus = active instanceof HTMLElement && active !== document.body ? active : null;
+      await nextTick();
+      if (!stale && (document.activeElement === active || document.activeElement === document.body)) {
+        closeButton.value?.focus({ preventScroll: true });
+      }
+      return;
+    }
+
+    const opener = returnFocus;
+    returnFocus = null;
+    // If focus already moved elsewhere, leave it there.
+    if (!opener || (!dialog.value?.contains(active) && active !== document.body)) return;
+    await nextTick();
+    if (!stale && opener.isConnected && document.activeElement === document.body) {
+      opener.focus({ preventScroll: true });
+    }
+  },
+  { immediate: true },
+);
 
 function handleKey(key: string) {
   const action = keyAction(key);
@@ -98,7 +128,7 @@ function onMouseUp() {
 
 <template>
   <div v-if="preview.open && current" class="modal-mask img-lightbox" @click.self="preview.close()">
-    <div class="lb">
+    <div ref="dialog" class="lb" role="dialog" aria-label="图片预览">
       <div class="lb-bar">
         <span class="lb-count">{{ preview.index + 1 }} / {{ preview.count }}</span>
         <span class="lb-dim">{{ current.sizeText }} · {{ current.bytesText }}</span>
@@ -109,7 +139,7 @@ function onMouseUp() {
           <button type="button" @click.stop="preview.zoomIn()" title="放大">+</button>
           <button type="button" @click.stop="preview.resetZoom()" title="复位">复位</button>
         </div>
-        <button class="lb-close" type="button" @click.stop="preview.close()" title="关闭 (ESC)">✕</button>
+        <button ref="closeButton" class="lb-close" type="button" @click.stop="preview.close()" aria-label="关闭图片预览" title="关闭 (ESC)">✕</button>
       </div>
 
       <div
