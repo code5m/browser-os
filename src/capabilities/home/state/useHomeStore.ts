@@ -32,9 +32,9 @@ export type { HomeShortcut, HomeRecent, HomeArea, HomeAreaView } from "../../../
 
 const STORAGE_KEY = "browser-os-home-shortcuts";
 const RECENTS_KEY = "browser-os-home-recents-v1";
-// v3：跨平台常用目录扩展到图片/音乐/视频 + 本地化别名 + OneDrive 重定向。
-// 升版让老用户重新播种补到新目录；seedDirShortcuts 按 target 去重，不会重复已有项。
-const DIRS_SEEDED_KEY = "browser-os-home-dirs-seeded-v3";
+// v4：修复 v3 的缺陷——后端 get_start_dirs 返回空时旧逻辑仍写死"已播种"标记，
+// 导致目录永久缺失。v4 只在成功播种 >=1 个目录时才写标记，空结果下次启动会重试。
+const DIRS_SEEDED_KEY = "browser-os-home-dirs-seeded-v4";
 
 export const useHomeStore = defineStore("home", () => {
   const browser = useBrowserStore();
@@ -60,19 +60,21 @@ export const useHomeStore = defineStore("home", () => {
     try {
       if (localStorage.getItem(DIRS_SEEDED_KEY)) return;
       const dirs = await bridge.getStartDirs();
+      let seeded = 0;
       for (const d of dirs) {
         if (shortcuts.some((s) => s.target === d.path)) continue;
         const m = d.name.match(/^(\S+)\s(.+)$/); // "📁 桌面" → icon=📁 name=桌面
-        addShortcut({
+        if (addShortcut({
           type: "dir",
           name: m ? m[2] : d.name,
           target: d.path,
           icon: m ? m[1] : "📁",
           silent: true,
-        });
+        })) seeded++;
       }
-      // 只在快捷方式确实写入存储后标记完成；失败时保留下一次补齐的机会。
-      if (save()) localStorage.setItem(DIRS_SEEDED_KEY, "1");
+      save();
+      // 只有真正播到目录才写标记；空结果（后端暂不可用）留待下次启动重试。
+      if (seeded > 0) localStorage.setItem(DIRS_SEEDED_KEY, "1");
     } catch {}
   }
 
@@ -107,14 +109,11 @@ export const useHomeStore = defineStore("home", () => {
     } catch {}
     return [];
   }
-  function save(): boolean {
+  function save() {
     try {
       // HOME_NO_SECRET_PERSIST：只落库非敏感主页元数据，app 命令体**不写**浏览器存储。
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toPersisted(shortcuts)));
-      return true;
-    } catch {
-      return false;
-    }
+    } catch {}
   }
   function saveRecents() {
     try {
@@ -160,10 +159,7 @@ export const useHomeStore = defineStore("home", () => {
   }
 
   function fileNameFromPath(path: string) {
-    // Native Windows directory entries can use backslashes; POSIX names may contain them literally.
-    const windowsPath = /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("\\\\");
-    const parts = windowsPath ? path.split(/[\\/]/) : path.split("/");
-    return parts.filter(Boolean).pop() || path || "/";
+    return path.replace(/\/+$/, "").split("/").filter(Boolean).pop() || path || "/";
   }
 
   function looksLikeDir(path: string) {

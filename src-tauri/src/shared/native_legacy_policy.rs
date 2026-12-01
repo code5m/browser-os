@@ -22,6 +22,7 @@ pub fn authorize_label(label: &str, command: &str) -> Result<(), String> {
             | "debug_log"
             | "eval_in_tab"
             | "get_default_browser"
+            | "get_start_dirs"
             | "hide_all_webviews"
             | "hide_webview"
             | "issue_intent"
