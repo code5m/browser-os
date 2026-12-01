@@ -67,9 +67,17 @@ export const useRepoStore = defineStore("repo", () => {
   }
   async function confirmSync() {
     if (!preview.value || busy.value) return;
+    const jobId = preview.value.job_id;
     busy.value = true;
-    job.value = await bridge.confirmSync({ jobId: preview.value.job_id });
-    layout.showToast("推送中…");
+    try {
+      job.value = await bridge.confirmSync({ jobId });
+      if (busy.value) layout.showToast("推送中…");
+    } catch {
+      busy.value = false;
+      if (preview.value?.job_id === jobId) clearPreview();
+      // Do not retry automatically: a transport failure does not prove no push occurred.
+      layout.showToast("未收到同步确认，请先核对远端结果，再重新生成预览。");
+    }
   }
   // canonical writer：组件关闭同步预览弹窗（禁止直写 preview；WS-OWNER 守护）
   function clearPreview() {
