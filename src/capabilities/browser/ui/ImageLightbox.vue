@@ -16,6 +16,7 @@ const preview = useImagePreviewStore();
 const current = computed(() => preview.current);
 const atFirst = computed(() => preview.index <= 0);
 const atLast = computed(() => preview.index >= preview.count - 1);
+const currentFailed = computed(() => current.value ? preview.isFailed(current.value.id) : false);
 const dialog = ref<HTMLElement | null>(null);
 const closeButton = ref<HTMLButtonElement | null>(null);
 let returnFocus: HTMLElement | null = null;
@@ -45,6 +46,25 @@ watch(
     }
   },
   { immediate: true },
+);
+
+watch(
+  [() => current.value?.id, currentFailed, atFirst, atLast],
+  async (_state, _previous, onCleanup) => {
+    const active = document.activeElement;
+    if (!preview.open || !active?.matches(".lb-retry, .lb-nav") || !dialog.value?.contains(active)) return;
+
+    let stale = false;
+    onCleanup(() => { stale = true; });
+    await nextTick();
+    if (stale || !preview.open || !dialog.value) return;
+    const focused = document.activeElement;
+    if (focused !== active && focused !== document.body) return;
+    // Retry can unmount; reaching either end can hide the focused arrow.
+    if (!active.isConnected || active.getClientRects().length === 0) {
+      closeButton.value?.focus({ preventScroll: true });
+    }
+  },
 );
 
 function handleKey(key: string) {
@@ -153,7 +173,7 @@ function onMouseUp() {
         @dblclick.stop="preview.toggleZoom()"
       >
         <img
-          v-if="!preview.isFailed(current.id)"
+          v-if="!currentFailed"
           :key="`${current.id}#${preview.retryNonce(current.id)}`"
           class="lb-img"
           :src="assetSrc(current.src)"
