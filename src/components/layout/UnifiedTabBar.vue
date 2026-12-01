@@ -293,20 +293,35 @@ async function revealHere() {
   }
 }
 
-async function copyAbsPath() {
+async function copyContextPath(kind: "absolute" | "relative") {
   const p = contextPath.value;
   context.value = null;
   if (!p) return;
-  await bridge.clipboardWrite(p);
-  layout.showToast("已复制绝对路径");
+  const relative = kind === "relative";
+  let value = p;
+  if (relative) {
+    try {
+      value = relativeOf(p);
+    } catch {
+      layout.showToast("无法生成相对路径，请尝试复制绝对路径");
+      return;
+    }
+  }
+  try {
+    await bridge.clipboardWrite(value);
+  } catch {
+    layout.showToast("无法写入系统剪贴板，请重试");
+    return;
+  }
+  layout.showToast(relative ? "已复制相对路径" : "已复制绝对路径");
 }
 
-async function copyRelPath() {
-  const p = contextPath.value;
-  context.value = null;
-  if (!p) return;
-  await bridge.clipboardWrite(relativeOf(p));
-  layout.showToast("已复制相对路径");
+function copyAbsPath() {
+  return copyContextPath("absolute");
+}
+
+function copyRelPath() {
+  return copyContextPath("relative");
 }
 
 function activateProjectedTab(tab: { key: string }) {
