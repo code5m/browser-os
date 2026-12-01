@@ -134,36 +134,36 @@ export const useImagePreviewStore = defineStore("imagePreview", () => {
     resetView();
   }
 
+  function applyZoom(nextScale: number) {
+    scale.value = nextScale;
+    // At and below 1× panning is disabled, so center the image and end any drag.
+    if (!dragEnabled(nextScale)) {
+      tx.value = 0;
+      ty.value = 0;
+      endDrag();
+    }
+  }
+
   function zoomIn() {
-    scale.value = scaleForButton(scale.value, 1);
+    applyZoom(scaleForButton(scale.value, 1));
   }
 
   function zoomOut() {
-    scale.value = scaleForButton(scale.value, -1);
+    applyZoom(scaleForButton(scale.value, -1));
   }
 
   function resetZoom() {
-    scale.value = 1;
-    tx.value = 0;
-    ty.value = 0;
+    applyZoom(1);
   }
 
   /** 双击：1× → 2×，其余复位到 1×（冻结契约） */
   function toggleZoom() {
-    scale.value = scaleForDoubleClick(scale.value);
-    if (scale.value === 1) {
-      tx.value = 0;
-      ty.value = 0;
-    }
+    applyZoom(scaleForDoubleClick(scale.value));
   }
 
   /** 滚轮缩放：到边界即停，不抛出也不回绕 */
   function wheelZoom(deltaY: number) {
-    scale.value = scaleForWheel(scale.value, deltaY);
-    if (scale.value === 1) {
-      tx.value = 0;
-      ty.value = 0;
-    }
+    applyZoom(scaleForWheel(scale.value, deltaY));
   }
 
   function startDrag(x: number, y: number) {
