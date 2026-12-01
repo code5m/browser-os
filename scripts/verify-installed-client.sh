@@ -357,7 +357,14 @@ fi
 
 if [[ "$START_CLIENT" -eq 1 ]]; then
   CLIENT_BIN="$EXTRACTED_BIN"
-  if [[ "$INSTALL" -eq 1 && -x "$INSTALLED_BIN" && -x "$EXTRACTED_BIN" ]]; then
+  if [[ "$NATIVE_58_REVIEW" -eq 1 ]]; then
+    # Native 58 is installed-binary evidence; never fall back to the extracted client.
+    if [[ ! -x "$INSTALLED_BIN" || ! -x "$EXTRACTED_BIN" ]] || ! cmp -s -- "$INSTALLED_BIN" "$EXTRACTED_BIN"; then
+      fail "Native 58 installed-GUI review requires an installed executable matching the built deb."
+      exit 1
+    fi
+    CLIENT_BIN="$INSTALLED_BIN"
+  elif [[ "$INSTALL" -eq 1 && -x "$INSTALLED_BIN" && -x "$EXTRACTED_BIN" ]]; then
     INSTALLED_SHA="$(sha256sum "$INSTALLED_BIN" | awk '{print $1}')"
     EXTRACTED_SHA="$(sha256sum "$EXTRACTED_BIN" | awk '{print $1}')"
     if [[ "$INSTALLED_SHA" == "$EXTRACTED_SHA" ]]; then
