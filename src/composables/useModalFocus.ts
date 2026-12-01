@@ -10,6 +10,7 @@ export function useModalFocus(root: Ref<HTMLElement | null>, options: ModalFocus
   const variant = options.variant ?? "dialog";
   let previouslyFocused: HTMLElement | null = null;
   let activeEl: HTMLElement | null = null;
+  let focusFrame: number | null = null;
   let keyHandler: ((e: KeyboardEvent) => void) | null = null;
 
   function focusableList(el: HTMLElement): HTMLElement[] {
@@ -23,8 +24,24 @@ export function useModalFocus(root: Ref<HTMLElement | null>, options: ModalFocus
     (primary ?? focusableList(el)[0] ?? el).focus();
   }
 
+  function detachActive(): void {
+    if (focusFrame !== null) {
+      cancelAnimationFrame(focusFrame);
+      focusFrame = null;
+    }
+    if (activeEl && keyHandler) activeEl.removeEventListener("keydown", keyHandler);
+    activeEl = null;
+    keyHandler = null;
+  }
+
   function activate(el: HTMLElement): void {
-    previouslyFocused = (document.activeElement as HTMLElement | null) ?? previouslyFocused;
+    if (activeEl === el) return;
+    // Keep the original opener when a render replaces the dialog root.
+    if (activeEl === null) {
+      const opener = el.ownerDocument.activeElement;
+      previouslyFocused = opener instanceof HTMLElement ? opener : null;
+    }
+    detachActive();
     el.setAttribute("role", ariaRoleForVariant(variant));
     el.setAttribute("aria-modal", "true");
     if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
@@ -46,15 +63,17 @@ export function useModalFocus(root: Ref<HTMLElement | null>, options: ModalFocus
     };
     el.addEventListener("keydown", keyHandler);
     activeEl = el;
-    requestAnimationFrame(() => focusInitial(el));
+    focusFrame = requestAnimationFrame(() => {
+      focusFrame = null;
+      if (activeEl === el && el.isConnected) focusInitial(el);
+    });
   }
 
   function deactivate(): void {
-    if (activeEl && keyHandler) activeEl.removeEventListener("keydown", keyHandler);
-    activeEl = null;
-    keyHandler = null;
-    previouslyFocused?.focus?.();
+    detachActive();
+    const opener = previouslyFocused;
     previouslyFocused = null;
+    if (opener?.isConnected) opener.focus();
   }
 
   watch(
