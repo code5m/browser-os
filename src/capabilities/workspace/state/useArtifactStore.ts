@@ -83,10 +83,19 @@ export const useArtifactStore = defineStore("artifact", () => {
   }
   async function removeArtifact(item: DomainItem) {
     if (!confirm(`删除「${item.title}」？`)) return;
-    await bridge.deleteArtifact(item.id);
+    try {
+      await bridge.deleteArtifact(item.id);
+    } catch {
+      layout.showToast("成果删除未确认，请重试");
+      return;
+    }
     if (pendingOpen?.id === item.id) pendingOpen = null;
     if (current.value?.id === item.id) current.value = null;
-    await loadTree();
+    try {
+      await loadTree();
+    } catch {
+      layout.showToast("成果已删除，但列表刷新失败");
+    }
   }
   function onArtifactContext(e: MouseEvent, item: DomainItem) {
     e.preventDefault();
