@@ -23,7 +23,7 @@ const imageGalleryComp = computed(() => contributionRegistry.getSurfaceContribut
         class="item"
         :class="{ active: art.current && art.current.id === item.id, sel: art.selected.has(item.id) }"
       >
-        <input type="checkbox" :checked="art.selected.has(item.id)" @click.stop="art.toggle(item.id)" />
+        <input type="checkbox" :aria-label="`选择成果：${item.title}`" :checked="art.selected.has(item.id)" @click.stop="art.toggle(item.id)" />
         <button
           type="button"
           class="item-body item-open"
@@ -37,7 +37,7 @@ const imageGalleryComp = computed(() => contributionRegistry.getSurfaceContribut
             <span v-for="t in item.tags" :key="t" class="tag">#{{ t }}</span>
           </span>
         </button>
-        <button class="del" @click.stop="art.removeArtifact(item)">✕</button>
+        <button type="button" class="del" :aria-label="`删除成果：${item.title}`" @click.stop="art.removeArtifact(item)">✕</button>
       </div>
     </div>
     <EmptyState v-if="!art.flatArtifacts.length" text="暂无成果。打开浏览器 → 右键 → 保存选区/整页" />
