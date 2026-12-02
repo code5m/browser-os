@@ -23,6 +23,7 @@ export const useArtifactStore = defineStore("artifact", () => {
   const editTags = ref("");
   const editText = ref("");
   const selected = reactive<Set<string>>(new Set());
+  let pendingOpen: { id: string } | null = null;
 
   // 成果右键菜单状态
   const ctxMenu = reactive<{
@@ -40,11 +41,20 @@ export const useArtifactStore = defineStore("artifact", () => {
 
   // ===== 成果 =====
   async function openArtifact(item: DomainItem) {
-    const art = await bridge.readArtifact(item.id);
-    current.value = art;
-    editTitle.value = art.title;
-    editTags.value = art.tags.join(", ");
-    editText.value = art.text;
+    const request = { id: item.id };
+    pendingOpen = request;
+    try {
+      const art = await bridge.readArtifact(request.id);
+      if (pendingOpen !== request) return;
+      current.value = art;
+      editTitle.value = art.title;
+      editTags.value = art.tags.join(", ");
+      editText.value = art.text;
+    } catch {
+      if (pendingOpen === request) layout.showToast("读取成果失败，请重试");
+    } finally {
+      if (pendingOpen === request) pendingOpen = null;
+    }
   }
   async function saveEdit() {
     if (!current.value) return;
@@ -64,6 +74,7 @@ export const useArtifactStore = defineStore("artifact", () => {
   async function removeArtifact(item: DomainItem) {
     if (!confirm(`删除「${item.title}」？`)) return;
     await bridge.deleteArtifact(item.id);
+    if (pendingOpen?.id === item.id) pendingOpen = null;
     if (current.value?.id === item.id) current.value = null;
     await loadTree();
   }
