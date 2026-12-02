@@ -139,9 +139,22 @@ export const useArtifactStore = defineStore("artifact", () => {
   }
 
   // ===== canonical writers（组件经此写编辑缓冲，禁止直写；WS-OWNER-03 守护）=====
-  function setEditTitle(v: string) { editTitle.value = v; }
-  function setEditTags(v: string) { editTags.value = v; }
-  function setEditText(v: string) { editText.value = v; }
+  // Typing into the visible editor supersedes an older, still-pending open.
+  function setEditTitle(v: string) {
+    if (editTitle.value === v) return;
+    pendingOpen = null;
+    editTitle.value = v;
+  }
+  function setEditTags(v: string) {
+    if (editTags.value === v) return;
+    pendingOpen = null;
+    editTags.value = v;
+  }
+  function setEditText(v: string) {
+    if (editText.value === v) return;
+    pendingOpen = null;
+    editText.value = v;
+  }
 
   return {
     tree,
