@@ -52,16 +52,22 @@ def demand(condition, message):
         raise RuntimeError(message)
 
 
+def require_regular_input(path):
+    path = Path(path)
+    demand(path.is_file(), "expected a regular input file: " + path.name)
+    return path
+
+
 def digest(path):
     h = hashlib.sha256()
-    with Path(path).open("rb") as fh:
+    with require_regular_input(path).open("rb") as fh:
         for block in iter(lambda: fh.read(1024 * 1024), b""):
             h.update(block)
     return h.hexdigest()
 
 
 def read_json(path):
-    with Path(path).open("rb") as fh:
+    with require_regular_input(path).open("rb") as fh:
         raw = fh.read(MAX_JSON + 1)
     demand(len(raw) <= MAX_JSON, "JSON evidence exceeds bound")
     return json.loads(raw.decode("utf-8-sig"))
