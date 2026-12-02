@@ -67,6 +67,22 @@ watch(
   },
 );
 
+function wrapDialogTab(event: KeyboardEvent) {
+  if (event.key !== "Tab" || event.ctrlKey || event.altKey || event.metaKey
+    || event.isComposing || event.defaultPrevented || !dialog.value) return;
+
+  const buttons = Array.from(dialog.value.querySelectorAll<HTMLButtonElement>("button"))
+    .filter((button) => button.tabIndex >= 0 && !button.matches(":disabled") && button.getClientRects().length > 0);
+  const first = buttons[0];
+  const last = buttons[buttons.length - 1];
+  const active = document.activeElement;
+  if (!first || !last) return;
+  if (event.shiftKey ? active === first : active === last) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus({ preventScroll: true });
+  }
+}
+
 function handleKey(key: string) {
   const action = keyAction(key);
   if (!action) return;
@@ -152,7 +168,7 @@ function onMouseUp() {
 
 <template>
   <div v-if="preview.open && current" class="modal-mask img-lightbox" @click.self="preview.close()">
-    <div ref="dialog" class="lb" role="dialog" aria-label="图片预览">
+    <div ref="dialog" class="lb" role="dialog" aria-label="图片预览" @keydown="wrapDialogTab">
       <div class="lb-bar">
         <span class="lb-count">{{ preview.index + 1 }} / {{ preview.count }}</span>
         <span class="lb-dim">{{ current.sizeText }} · {{ current.bytesText }}</span>
