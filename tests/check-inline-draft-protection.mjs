@@ -14,6 +14,7 @@ let approved = false;
 globalThis.confirm = () => approved;
 const {bridge} = await import('../src/bridge.ts');
 const {createPinia, setActivePinia} = await import('pinia');
+const {useLayoutStore} = await import('../src/stores/useLayoutStore.ts');
 const {useFileStore} = await import('../src/capabilities/workspace/state/useFileStore.ts');
 bridge.getStartDirs = async () => [];
 bridge.editorDraftList = async () => [];
@@ -61,4 +62,35 @@ await store.saveInline();
 approved = false;
 store.closeInline();
 assert.equal(store.inlineFile, '');
+// A confirmed save must not announce the next file as saved when the
+// previous file's journal cleanup finishes after navigation.
+const layout = useLayoutStore();
+const saving = store.openFileInline(entry('saving.txt'));
+pending.get('/tmp/saving.txt')('before');
+await saving;
+store.setInlineText('saved bytes');
+const delayedRead = bridge.readFile;
+bridge.readFile = path => path === '/tmp/saving.txt'
+  ? Promise.resolve('saved bytes')
+  : delayedRead(path);
+let signalClearing;
+const clearing = new Promise(resolve => { signalClearing = resolve; });
+let finishClearing;
+const finish = new Promise(resolve => { finishClearing = resolve; });
+bridge.editorDraftClear = async path => {
+  assert.equal(path, '/tmp/saving.txt');
+  signalClearing();
+  await finish;
+};
+const save = store.saveInline();
+await clearing;
+const next = store.openFileInline(entry('next.txt'));
+pending.get('/tmp/next.txt')('not saved');
+await next;
+layout.showToast('next file status');
+finishClearing();
+await save;
+assert.equal(store.inlineFile, '/tmp/next.txt');
+assert.equal(store.inlineText, 'not saved');
+assert.equal(layout.msg, 'next file status');
 console.log('INLINE_DRAFT_PROTECTION=PASS');

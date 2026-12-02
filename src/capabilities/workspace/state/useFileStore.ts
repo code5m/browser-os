@@ -940,8 +940,8 @@ export const useFileStore = defineStore("files", () => {
     } finally {
       releaseSave?.();
     }
-    const stillSameInlineFile = inlineFile.value === path && inlineDocumentRevision === documentRevision;
-    if (stillSameInlineFile) {
+    const ownsInlineSave = () => inlineFile.value === path && inlineDocumentRevision === documentRevision;
+    if (ownsInlineSave()) {
       inlineConflict.value = null;
       inlineSavedText.value = text;
       if (inlineJournalTimer) { clearTimeout(inlineJournalTimer); inlineJournalTimer = null; pendingInlineJournal = null; }
@@ -950,7 +950,7 @@ export const useFileStore = defineStore("files", () => {
     // by the time an earlier encrypted journal operation finishes.
     // A different document now owns the surface. Preserve its predecessor's
     // queued recovery record rather than clearing bytes from a stale completion.
-    if (!stillSameInlineFile) return;
+    if (!ownsInlineSave()) return;
     const currentText = inlineText.value;
     try {
       await queueJournalStrict(() => {
@@ -970,8 +970,9 @@ export const useFileStore = defineStore("files", () => {
       layout.showToast("文件已写入，但草稿恢复记录未能安全更新；请勿关闭当前编辑器: " + String(error).slice(0, 70));
       return;
     }
+    if (!ownsInlineSave()) return;
     if (inlineIsMd.value && !inlineEdit.value) inlineHtml.value = renderMd(inlineText.value);
-    layout.showToast("已保存: " + documentPathName(inlineFile.value));
+    layout.showToast("已保存: " + documentPathName(path));
   }
   function closeInline() {
     if (!canDiscardInline()) return;
