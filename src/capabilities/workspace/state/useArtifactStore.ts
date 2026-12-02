@@ -62,13 +62,23 @@ export const useArtifactStore = defineStore("artifact", () => {
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
-    await bridge.updateArtifact({
-      id: current.value.id,
-      title: editTitle.value,
-      text: editText.value,
-      tags,
-    });
-    await loadTree();
+    try {
+      await bridge.updateArtifact({
+        id: current.value.id,
+        title: editTitle.value,
+        text: editText.value,
+        tags,
+      });
+    } catch {
+      layout.showToast("成果保存未确认，编辑内容仍在，请重试");
+      return;
+    }
+    try {
+      await loadTree();
+    } catch {
+      layout.showToast("成果已保存，但列表刷新失败");
+      return;
+    }
     layout.showToast("已保存编辑");
   }
   async function removeArtifact(item: DomainItem) {
