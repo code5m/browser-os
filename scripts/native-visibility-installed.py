@@ -104,13 +104,39 @@ def verify_install(args, exe):
         demand(installed == "install ok installed\t" + version, "installed package/version mismatch")
         owner = command("dpkg-query", "-S", "/usr/bin/mvp-browser-os")
         demand(owner.split(": ", 1)[0].split(":")[0] == package, "installed file is not package owned")
-        # Extract ONLY the executable to a pipe. No package scripts run.
-        # No shell interpolations or archive paths are written to disk.
+        # Stream the archive, hashing only the executable. No package scripts
+        # run, and no archive paths are extracted to disk.
+        import select
+        import tarfile
+
+        timeout = 30
+        deadline = time.monotonic() + timeout
         tar = subprocess.Popen(["dpkg-deb", "--fsys-tarfile", str(args.deb)], stdout=subprocess.PIPE)
         try:
-            import tarfile
+            fd = tar.stdout.fileno()
+            os.set_blocking(fd, False)
+            ready = select.poll()
+            ready.register(fd, select.POLLIN)
+
+            def remaining():
+                seconds = deadline - time.monotonic()
+                if seconds <= 0:
+                    raise subprocess.TimeoutExpired(tar.args, timeout)
+                return seconds
+
+            class DeadlineReader:
+                def read(self, size):
+                    while True:
+                        if not ready.poll(math.ceil(remaining() * 1000)):
+                            raise subprocess.TimeoutExpired(tar.args, timeout)
+                        try:
+                            return os.read(fd, size)
+                        except BlockingIOError:
+                            continue
+
+            reader = DeadlineReader()
             matches = 0
-            with tarfile.open(fileobj=tar.stdout, mode="r|") as archive:
+            with tarfile.open(fileobj=reader, mode="r|") as archive:
                 for member in archive:
                     if member.name in ("./usr/bin/mvp-browser-os", "usr/bin/mvp-browser-os"):
                         demand(member.isfile() and 0 < member.size <= 1024**3, "invalid package executable")
@@ -120,13 +146,19 @@ def verify_install(args, exe):
                                 h.update(block)
                         demand(h.hexdigest() == expected, "package executable hash mismatch")
                         matches += 1
-            demand(tar.wait(timeout=30) == 0 and matches == 1, "cannot prove package executable")
+            # tarfile can stop at the end marker before dpkg-deb closes the pipe.
+            while reader.read(64 * 1024):
+                pass
+            demand(tar.wait(timeout=remaining()) == 0 and matches == 1, "cannot prove package executable")
         finally:
-            if tar.poll() is None:
-                tar.kill()
-                tar.wait()
             if tar.stdout is not None:
                 tar.stdout.close()
+            if tar.poll() is None:
+                tar.kill()
+                try:
+                    tar.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    print("package reader did not exit after cleanup", file=sys.stderr)
         result.update({"package": package, "package_version": version, "package_sha256": package_hash})
     else:
         demand(args.windows_payload_report is not None and args.deb is None,
