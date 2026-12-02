@@ -90,14 +90,15 @@ export const useArtifactStore = defineStore("artifact", () => {
     ctxMenu.item = null;
   }
   async function ctxReveal() {
-    if (!ctxMenu.item) return;
+    const item = ctxMenu.item;
+    if (!item) return;
+    closeCtx();
     try {
-      await bridge.revealArtifact(ctxMenu.item.id);
+      await bridge.revealArtifact(item.id);
       layout.showToast("已在文件管理器中定位");
     } catch (e: any) {
       layout.showToast("打开目录失败: " + (e?.message ?? e));
     }
-    closeCtx();
   }
   async function ctxOpenSource() {
     const item = ctxMenu.item;
@@ -112,9 +113,10 @@ export const useArtifactStore = defineStore("artifact", () => {
     }
   }
   async function ctxRemove() {
-    if (!ctxMenu.item) return;
-    await removeArtifact(ctxMenu.item);
+    const item = ctxMenu.item;
+    if (!item) return;
     closeCtx();
+    await removeArtifact(item);
   }
   function toggle(id: string) {
     if (selected.has(id)) selected.delete(id);
