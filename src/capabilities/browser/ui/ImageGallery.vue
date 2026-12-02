@@ -59,6 +59,7 @@ const items = computed<PreviewItem[]>(() =>
 const hasSavedImages = computed(() => Array.isArray(props.images) && props.images.some(
   (image) => shouldRenderImage(image) && isSafeRelPath(image.rel_path),
 ));
+const retryingDirectory = ref(false);
 const directoryFailed = computed(() => hasSavedImages.value && !preview.dir && preview.dirError !== null);
 const state = computed(() => galleryState(
   props.loading || (hasSavedImages.value && preview.dirLoading),
@@ -71,8 +72,14 @@ function assetSrc(path: string): string {
   return path ? convertFileSrc(path) : "";
 }
 
-function retryDirectory() {
-  void preview.ensureDir();
+async function retryDirectory() {
+  if (retryingDirectory.value || preview.dirLoading) return;
+  retryingDirectory.value = true;
+  try {
+    await preview.ensureDir();
+  } finally {
+    retryingDirectory.value = false;
+  }
 }
 
 function openAt(i: number) {
@@ -82,14 +89,14 @@ function openAt(i: number) {
 
 <template>
   <div ref="root" class="img-gallery">
-    <!-- 骨架：与空态互斥（loading 优先） -->
-    <div v-if="state === 'loading'" class="skeleton" :style="{ gridTemplateColumns: `repeat(${cols}, 1fr)` }">
-      <div v-for="n in cols" :key="`sk-${n}`" class="sk-cell" />
+    <!-- 重试期间保留同一个按钮，避免再次失败时丢失键盘焦点。 -->
+    <div v-if="!loading && hasSavedImages && !preview.dir && (retryingDirectory || directoryFailed)" class="empty">
+      <div class="empty-text" role="status">{{ retryingDirectory ? '正在重试读取图片目录' : '暂时无法读取图片目录' }}</div>
+      <button class="retry" type="button" :aria-disabled="retryingDirectory || preview.dirLoading" @click="retryDirectory">重试读取图片</button>
     </div>
 
-    <div v-else-if="directoryFailed" class="empty">
-      <div class="empty-text" role="status">暂时无法读取图片目录</div>
-      <button class="retry" type="button" @click="retryDirectory">重试读取图片</button>
+    <div v-else-if="state === 'loading'" class="skeleton" :style="{ gridTemplateColumns: `repeat(${cols}, 1fr)` }">
+      <div v-for="n in cols" :key="`sk-${n}`" class="sk-cell" />
     </div>
 
     <div v-else-if="state === 'empty'" class="empty">
@@ -199,7 +206,12 @@ button.thumb:hover {
   cursor: pointer;
 }
 
-.retry:hover {
+.retry[aria-disabled="true"] {
+  cursor: wait;
+  opacity: 0.75;
+}
+
+.retry:not([aria-disabled="true"]):hover {
   border-color: #4a90d9;
 }
 
