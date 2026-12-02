@@ -144,17 +144,25 @@ export const useArtifactStore = defineStore("artifact", () => {
 
   // 采集当前网页选中内容（对应 prototype 的「＋ 采集选中内容」）
   async function collectSelection() {
+    let savedLabel: string;
     try {
       const sel = (window.getSelection?.()?.toString?.() || "").trim();
       const url = currentBrowserUrl();
       const title = currentBrowserTitle();
       const text = sel || "";
       const art = await bridge.collectSelection({ url, title, html: "", text });
-      await loadTree();
-      layout.showToast("✅ 已保存: " + (art.title || text.slice(0, 18) || "选中内容"));
+      savedLabel = art.title || text.slice(0, 18) || "选中内容";
     } catch (e: any) {
       layout.showToast("采集失败: " + (e?.message ?? e));
+      return;
     }
+    try {
+      await loadTree();
+    } catch {
+      layout.showToast("已采集，但成果列表刷新失败");
+      return;
+    }
+    layout.showToast("✅ 已保存: " + savedLabel);
   }
 
   // ===== canonical writers（组件经此写编辑缓冲，禁止直写；WS-OWNER-03 守护）=====
