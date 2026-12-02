@@ -29,7 +29,7 @@ const imageGalleryComp = computed(() => contributionRegistry.getSurfaceContribut
           class="item-body item-open"
           :aria-current="art.current?.id === item.id ? 'true' : undefined"
           @click="art.openArtifact(item)"
-          @contextmenu="art.onArtifactContext($event, item as any)"
+          @contextmenu="art.onArtifactContext($event, item)"
         >
           <span class="title">{{ item.title }}</span>
           <span class="meta">

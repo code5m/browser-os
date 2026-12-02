@@ -30,7 +30,7 @@ export const useArtifactStore = defineStore("artifact", () => {
     show: boolean;
     x: number;
     y: number;
-    item: Artifact | null;
+    item: DomainItem | null;
   }>({ show: false, x: 0, y: 0, item: null });
 
   const flatArtifacts = computed(() => tree.value.nodes.flatMap((n) => n.items));
@@ -78,12 +78,12 @@ export const useArtifactStore = defineStore("artifact", () => {
     if (current.value?.id === item.id) current.value = null;
     await loadTree();
   }
-  function onArtifactContext(e: MouseEvent, art: Artifact) {
+  function onArtifactContext(e: MouseEvent, item: DomainItem) {
     e.preventDefault();
     ctxMenu.show = true;
     ctxMenu.x = e.clientX;
     ctxMenu.y = e.clientY;
-    ctxMenu.item = art;
+    ctxMenu.item = item;
   }
   function closeCtx() {
     ctxMenu.show = false;
@@ -100,17 +100,20 @@ export const useArtifactStore = defineStore("artifact", () => {
     closeCtx();
   }
   async function ctxOpenSource() {
-    if (!ctxMenu.item) return;
-    try {
-      await bridge.openSource(ctxMenu.item.source_url);
-    } catch (e: any) {
-      layout.showToast("打开链接失败: " + (e?.message ?? e));
-    }
+    const item = ctxMenu.item;
+    if (!item) return;
     closeCtx();
+    try {
+      // Tree items carry only summaries. Resolve this item's saved URL by ID.
+      const artifact = await bridge.readArtifact(item.id);
+      await bridge.openSource(artifact.source_url);
+    } catch {
+      layout.showToast("打开成果来源失败，请重试");
+    }
   }
   async function ctxRemove() {
     if (!ctxMenu.item) return;
-    await removeArtifact({ id: ctxMenu.item.id, title: ctxMenu.item.title } as DomainItem);
+    await removeArtifact(ctxMenu.item);
     closeCtx();
   }
   function toggle(id: string) {
