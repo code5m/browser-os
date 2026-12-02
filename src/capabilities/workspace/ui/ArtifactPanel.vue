@@ -24,13 +24,19 @@ const imageGalleryComp = computed(() => contributionRegistry.getSurfaceContribut
         :class="{ active: art.current && art.current.id === item.id, sel: art.selected.has(item.id) }"
       >
         <input type="checkbox" :checked="art.selected.has(item.id)" @click.stop="art.toggle(item.id)" />
-        <div class="item-body" @click="art.openArtifact(item)" @contextmenu="art.onArtifactContext($event, item as any)">
-          <div class="title">{{ item.title }}</div>
-          <div class="meta">
+        <button
+          type="button"
+          class="item-body item-open"
+          :aria-current="art.current?.id === item.id ? 'true' : undefined"
+          @click="art.openArtifact(item)"
+          @contextmenu="art.onArtifactContext($event, item as any)"
+        >
+          <span class="title">{{ item.title }}</span>
+          <span class="meta">
             {{ item.created_at.slice(0, 10) }}
             <span v-for="t in item.tags" :key="t" class="tag">#{{ t }}</span>
-          </div>
-        </div>
+          </span>
+        </button>
         <button class="del" @click.stop="art.removeArtifact(item)">✕</button>
       </div>
     </div>
@@ -57,3 +63,24 @@ const imageGalleryComp = computed(() => contributionRegistry.getSurfaceContribut
     </div>
   </div>
 </template>
+
+<style scoped>
+.item-open {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+.item-open > .title,
+.item-open > .meta {
+  display: block;
+}
+
+.item-open:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+</style>
