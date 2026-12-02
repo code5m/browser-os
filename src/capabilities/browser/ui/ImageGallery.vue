@@ -7,6 +7,8 @@ import {
   buildPreviewItems,
   galleryState,
   gridColumns,
+  isSafeRelPath,
+  shouldRenderImage,
   type PreviewItem,
 } from "../../../utils/imagePreview";
 
@@ -54,12 +56,23 @@ onBeforeUnmount(() => {
 const items = computed<PreviewItem[]>(() =>
   buildPreviewItems(props.images, preview.dir),
 );
-const state = computed(() => galleryState(props.loading, items.value.length));
+const hasSavedImages = computed(() => Array.isArray(props.images) && props.images.some(
+  (image) => shouldRenderImage(image) && isSafeRelPath(image.rel_path),
+));
+const directoryFailed = computed(() => hasSavedImages.value && !preview.dir && preview.dirError !== null);
+const state = computed(() => galleryState(
+  props.loading || (hasSavedImages.value && preview.dirLoading),
+  items.value.length,
+));
 const cols = computed(() => gridColumns(width.value || 640));
 
 /** 绝对路径 → asset://（唯一的字节读取通道） */
 function assetSrc(path: string): string {
   return path ? convertFileSrc(path) : "";
+}
+
+function retryDirectory() {
+  void preview.ensureDir();
 }
 
 function openAt(i: number) {
@@ -72,6 +85,11 @@ function openAt(i: number) {
     <!-- 骨架：与空态互斥（loading 优先） -->
     <div v-if="state === 'loading'" class="skeleton" :style="{ gridTemplateColumns: `repeat(${cols}, 1fr)` }">
       <div v-for="n in cols" :key="`sk-${n}`" class="sk-cell" />
+    </div>
+
+    <div v-else-if="directoryFailed" class="empty">
+      <div class="empty-text" role="status">暂时无法读取图片目录</div>
+      <button class="retry" type="button" @click="retryDirectory">重试读取图片</button>
     </div>
 
     <div v-else-if="state === 'empty'" class="empty">
