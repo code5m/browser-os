@@ -158,6 +158,20 @@ mod tests {
         assert_eq!(remote_telemetry, 2);
     }
     #[test]
+    fn reviewed_filesystem_and_app_commands_are_main_only() {
+        for name in [
+            "list_dir", "read_file", "read_image_data_url", "write_file",
+            "create_file", "create_dir", "delete_path", "rename_path",
+            "reveal_artifact", "open_source", "launch_app", "fill_browser_credential",
+        ] {
+            assert!(authorize_label("main", name).is_ok(), "{name}");
+            for label in ["tab-1", "grid-0", "browser", "tool-json"] {
+                assert!(authorize_label(label, name).is_err(), "{label}: {name}");
+            }
+        }
+    }
+
+    #[test]
     fn deny_untrusted_tab_grid_and_unknown_commands() {
         assert!(authorize_label("tab-1", "clipboard_write").is_err());
         assert!(authorize_label("grid-2", "eval_in_tab").is_err());

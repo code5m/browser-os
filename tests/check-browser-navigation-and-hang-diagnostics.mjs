@@ -122,4 +122,17 @@ assert.match(codingFacade, /execute_cancelable_with_effect_admission\([\s\S]*?\|
 assert.match(coding, /rig_driver::drive_owned_rig_function_batches\(/);
 assert.match(coding, /ProductionExecution::resume_coding\(\s*&root,\s*&session\.session_id,\s*session\.foundation_task\.as_ref\(\)/);
 assert.match(coding, /execution\.acquire_lease\(\)\?;[\s\S]*?engine::drive_owned_function_batches\([\s\S]*?&execution_lease,\s*8,\s*8/);
+// Shared shell recovery is a fault-only, explicit flow; reading status is not cancellation.
+const tabsUi=src('src/components/layout/UnifiedTabBar.vue');
+assert.match(tabsUi,/v-if="recoveryNeeded && recoveryPanelOpen"/);
+assert.match(tabsUi,/@click="checkTabs\(false\)"/);
+assert.match(tabsUi,/@click="checkTabs\(true\)"/);
+assert.match(tabsUi,/epoch === recoveryPanelEpoch && recoveryPanelOpen\.value && recoveryNeeded\.value/);
+assert.match(tabsUi,/v-if="browser\.tabRecoveryRequired && restartTarget"/);
+assert.match(tabsUi,/v-if="downloadPanelOpen" id="native-download-panel"/);
+assert.match(tabsUi,/!await browser\.tabNew\(\)/);
+assert.match(browser,/view\.recovery_scope !== "renderer" && view\.recovery_scope !== "application"/);
+assert.match(bar,/!await browser\.navigateCurrent\(\)/);
+const omnibox=src('src/utils/omniboxSuggestions.ts');
+assert.ok(omnibox.includes('s.startsWith("\\\\")'), 'Windows rooted/UNC paths must remain local');
 console.log('BROWSER_NAVIGATION_HANG_DIAGNOSTICS_CONTRACT=PASS');

@@ -352,6 +352,17 @@ function onOmniKeydown(e: KeyboardEvent) {
     if (match) chooseSuggestion(match); else onAddrGo();
   }
 }
+async function navigateAddress() {
+  try {
+    if (!await browser.navigateCurrent()) {
+      layout.showToast("网页未打开：浏览器尚未就绪，或导航已被其他操作取代。");
+    }
+  } catch {
+    layout.showToast(browser.tabRecoveryRequired
+      ? "浏览器状态未确认，请先检查页签状态。"
+      : "网页导航失败，请检查网址、网络或浏览器状态。");
+  }
+}
 function onAddrGo() {
   layout.closeNavSection();
   if(addressText.value===contextualAddress.value && layout.mainView!=='browser')return;
@@ -361,7 +372,7 @@ function onAddrGo() {
   // Even an explicitly selected webpage mode must not upload a local path.
   if (isLocalPath(browser.url) || layout.addrMode === "dir")
     void openDirCenter().catch(() => layout.showToast("无法打开目录，请检查路径"));
-  else void browser.navigateCurrent().catch(() => layout.showToast("网页导航失败，请检查网址"));
+  else void navigateAddress();
 }
 function pickDir(p: string) {
   layout.closeNavSection();
@@ -374,7 +385,7 @@ function pickUrl(u: string) {
   layout.closeNavSection();
   addressFocused.value=false;addressText.value=u;
   browser.url = u;
-  void browser.navigateCurrent().catch(() => layout.showToast("网页导航失败，请检查网址"));
+  void navigateAddress();
 }
 // 目录在中央主区展示（与网页同一套展示区域）
 async function openDirCenter() {

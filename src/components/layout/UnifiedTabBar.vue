@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useLayoutStore } from "../../stores/useLayoutStore";
 import { useBrowserStore } from "../../capabilities/browser/public";
-import { ref, computed } from "vue";
+import { ref, computed, watch } from "vue";
 import { useFileStore } from "../../capabilities/workspace/public";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Globe, Plus, X } from '@lucide/vue';
@@ -19,6 +19,25 @@ const context = ref<{ id: string; kind: 'web' | 'module' } | null>(null);
 const tabActions = useUnifiedTabs();
 const projectedTabs = tabActions.projectedTabs;
 const restartTarget = ref<Awaited<ReturnType<typeof browser.inspectNativeDomainRecovery>>>(null);
+const recoveryNeeded = computed(() => browser.tabNativeState === "unknown" || browser.tabRecoveryRequired);
+const recoveryPanelOpen = ref(false);
+const restartInspecting = ref(false);
+let recoveryPanelEpoch = 0;
+function closeRecoveryPanel() {
+  ++recoveryPanelEpoch;
+  recoveryPanelOpen.value = false;
+  restartTarget.value = null;
+}
+watch(recoveryNeeded, needed => { if (!needed) closeRecoveryPanel(); });
+function toggleRecoveryPanel() {
+  if (recoveryPanelOpen.value) closeRecoveryPanel();
+  else if (recoveryNeeded.value) recoveryPanelOpen.value = true;
+}
+async function checkTabs(allowCancellation = false) {
+  if (!recoveryNeeded.value || browser.tabRecoveryBusy || restartInspecting.value) return;
+  restartTarget.value = null;
+  await browser.recoverNativeTabs(allowCancellation);
+}
 const rendererTarget = ref<Awaited<ReturnType<typeof browser.inspectRendererRecovery>>>(null);
 const reopenTarget = ref<{target: NonNullable<Awaited<ReturnType<typeof browser.prepareRendererReopen>>>; address: string} | null>(null);
 const reopening = ref(false);
@@ -158,7 +177,10 @@ async function refreshDownloadInventory(sample?: DownloadOwnerObservation) {
 function toggleDownloadInventory() {
   downloadPanelOpen.value = !downloadPanelOpen.value;
   if (downloadPanelOpen.value) {
-    if(browser.isolatedRendererMode)void refreshDownloadInventory();
+    if (browser.isolatedRendererMode) void refreshDownloadInventory();
+    else if (browser.tabs.some(tab => tab.id === browser.activeTabId) && !taskBusy.value) {
+      void readDownloadTasks({id: browser.activeTabId});
+    }
   } else {
     ++taskEpoch;taskTarget.value=null;taskView.value=null;taskConfirm.value=null;taskNotice.value="";
     ++downloadPanelEpoch;
@@ -214,12 +236,25 @@ async function confirmRendererRetire() {
   if (target) await browser.retireRenderer(target);
 }
 async function prepareDomainRestart() {
-  restartTarget.value = await browser.inspectNativeDomainRecovery();
+  if (!recoveryPanelOpen.value || !recoveryNeeded.value || restartInspecting.value || browser.tabRecoveryBusy) return;
+  const epoch = recoveryPanelEpoch;
+  restartInspecting.value = true;
+  restartTarget.value = null;
+  try {
+    const target = await browser.inspectNativeDomainRecovery();
+    if (epoch === recoveryPanelEpoch && recoveryPanelOpen.value && recoveryNeeded.value) {
+      restartTarget.value = target;
+    }
+  } finally {
+    restartInspecting.value = false;
+  }
 }
 async function confirmDomainRestart() {
   const target = restartTarget.value;
   restartTarget.value = null;
-  if (target) await browser.requestNativeDomainRecovery(target);
+  if (target && recoveryPanelOpen.value && recoveryNeeded.value && !restartInspecting.value) {
+    await browser.requestNativeDomainRecovery(target);
+  }
 }
 
 // Resolve the native window only after an explicit user action so a browser/dev
@@ -331,8 +366,11 @@ function closeProjectedTab(tab: { key: string }) {
   void tabActions.close(tab.key);
 }
 async function newTab() {
-  try { await browser.tabNew(); }
-  catch { layout.showToast("新建页签失败，请重试"); }
+  try {
+    if (!await browser.tabNew()) layout.showToast("未打开新页签：浏览器尚未就绪，或操作已被其他视图取代。");
+  } catch {
+    layout.showToast(browser.tabRecoveryRequired ? "浏览器状态未确认，请先检查页签状态。" : "新建页签失败，请检查浏览器状态后重试。");
+  }
 }
 </script>
 
@@ -357,19 +395,11 @@ async function newTab() {
     </div>
     <button class="tab-new" @click="newTab" title="新建页签"><Plus :size="18"/></button>
     </div>
-    <button v-if="browser.tabNativeState === 'unknown' || browser.tabRecoveryRequired"
-      class="native-recovery" :disabled="browser.tabRecoveryBusy" @click.stop="browser.recoverNativeTabs()"
-      :title="browser.tabRecoveryMessage || '查询原生回执并核对页签，不强制释放执行权'">页签恢复</button>
-    <button v-if="browser.tabRecoveryRequired && !restartTarget"
-      class="native-recovery" :disabled="browser.tabRecoveryBusy" @click.stop="prepareDomainRestart"
-      title="先核对卡住的原生操作，确认恢复影响范围">故障域恢复</button>
-    <template v-if="browser.tabRecoveryRequired && restartTarget">
-      <button class="native-recovery" :disabled="browser.tabRecoveryBusy" @click.stop="confirmDomainRestart"
-        :title="restartTarget.scope === 'renderer' ? '仅回收故障页签，页内未保存状态可能丢失；不重放原操作' : '重启整个应用，未保存会话及编辑状态可能丢失；不重放原操作'">{{ restartTarget.scope === 'renderer' ? '确认回收故障页签' : '确认重启应用（未保存状态可能丢失）' }}</button>
-      <button class="native-recovery" @click.stop="restartTarget = null">取消</button>
-    </template>
-    <span v-if="browser.tabRecoveryMessage && (browser.tabRecoveryRequired || browser.tabNativeState === 'unknown')"
-      class="native-recovery-status" role="status" :title="browser.tabRecoveryMessage">{{browser.tabRecoveryMessage}}</span>
+    <button v-if="recoveryNeeded" class="native-recovery"
+      :aria-expanded="recoveryPanelOpen" aria-controls="browser-recovery-panel"
+      @click.stop="toggleRecoveryPanel" :title="browser.tabRecoveryMessage || '查看浏览器异常与恢复选项'">浏览器异常</button>
+    <button class="download-entry" :aria-expanded="downloadPanelOpen" aria-controls="native-download-panel"
+      @click.stop="toggleDownloadInventory" title="查看下载任务和本机记录">下载</button>
     <div class="titlebar-drag" aria-hidden="true"></div>
     <div class="window-controls" aria-label="窗口控制">
       <button title="最小化" @click.stop="minimizeWindow">−</button>
@@ -377,12 +407,28 @@ async function newTab() {
       <button class="window-close" title="关闭窗口" @click.stop="closeWindow">×</button>
     </div>
   </div>
-  <div class="tab-actions" role="group" aria-label="原生下载管理">
-    <button :aria-expanded="downloadPanelOpen" @click="toggleDownloadInventory">下载管理</button>
-    <template v-if="downloadPanelOpen">
+  <div v-if="recoveryNeeded && recoveryPanelOpen" id="browser-recovery-panel" class="tab-actions" role="group" aria-label="浏览器异常恢复">
+    <strong>浏览器状态需要核对</strong>
+    <span role="status">{{browser.tabRecoveryMessage || '请先检查页签状态。不会自动重放操作。'}}</span>
+    <button :disabled="browser.tabRecoveryBusy || restartInspecting" @click="checkTabs(false)">检查页签状态</button>
+    <button v-if="browser.tabRecoveryRequired" :disabled="browser.tabRecoveryBusy || restartInspecting"
+      @click="checkTabs(true)" title="明确请求取消尚未结束的原生操作；仍需等待原生终态">请求取消未完成操作</button>
+    <button v-if="browser.tabRecoveryRequired && !restartTarget" :disabled="browser.tabRecoveryBusy || restartInspecting"
+      @click="prepareDomainRestart">检查可用的重启选项</button>
+    <template v-if="browser.tabRecoveryRequired && restartTarget">
+      <span>{{restartTarget.scope === 'renderer' ? '只回收故障页签，未保存的页内状态可能丢失。' : '将重启整个应用，未保存的会话与编辑内容可能丢失。'}}</span>
+      <button :disabled="browser.tabRecoveryBusy || restartInspecting" @click="confirmDomainRestart">{{restartTarget.scope === 'renderer' ? '确认回收故障页签' : '确认重启应用'}}</button>
+      <button @click="restartTarget = null">取消重启</button>
+    </template>
+    <button @click="closeRecoveryPanel">收起</button>
+  </div>
+  <div v-if="downloadPanelOpen" id="native-download-panel" class="tab-actions" role="group" aria-label="下载管理">
+    <strong>下载任务</strong>
+    <button @click="toggleDownloadInventory">收起</button>
       <button v-if="browser.isolatedRendererMode" :disabled="downloadPanelBusy||taskBusy" @click="refreshDownloadInventory()">重新查询缓存及回收记录</button>
       <template v-if="!browser.isolatedRendererMode">
-        <button v-for="tab in browser.tabs" :key="tab.id" :disabled="taskBusy" @click="readDownloadTasks({id:tab.id})">{{tab.id}} 的下载任务</button>
+        <span v-if="!browser.tabs.length">当前没有打开的网页，可查看本机下载记录。</span>
+        <button v-for="tab in browser.tabs" :key="tab.id" :title="tab.title || tab.url" :disabled="taskBusy" @click="readDownloadTasks({id:tab.id})">{{tab.title || tab.url || '未命名网页'}} 的下载任务</button>
       </template>
       <span v-if="downloadPanelBusy" role="status">正在核对原生记录…</span>
       <span v-else-if="downloadPanelError" role="status">{{downloadPanelError}}</span>
@@ -433,7 +479,6 @@ async function newTab() {
         </template>
       </div>
       <span>只有明确选择保存才落盘文件名及观察状态；不保存下载 URL 或完整路径。宿主退出后不能控制原下载对象。</span>
-    </template>
   </div>
   <div v-if="context" class="tab-actions" role="menu" @keydown.esc="context = null">
     <button role="menuitem" @click="closeContext()">关闭</button>
@@ -498,7 +543,8 @@ async function newTab() {
 .tab-strip::-webkit-scrollbar{display:none}
 .native-recovery{flex:none;margin:4px;padding:4px 8px;border:1px solid #a97927;border-radius:4px;background:transparent;color:var(--chrome-text,#3c4043);cursor:pointer}
 .renderer-state{flex:none;font-size:10px;color:#a97927;white-space:nowrap}
-.native-recovery-status{font-size:11px;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;align-self:center;color:var(--chrome-text,#3c4043)}
+.download-entry{flex:none;align-self:center;margin:0 3px;padding:4px 8px;border:0;border-radius:5px;background:transparent;color:var(--chrome-text,#3c4043);cursor:pointer;font-size:12px}
+.download-entry:hover,.download-entry[aria-expanded="true"]{background:var(--chrome-hover,#dfe3e8)}
 .titlebar-drag { flex: 1; min-width: 24px; align-self: stretch; cursor: default; }
 .window-controls { display: flex; flex: none; align-items: stretch; align-self:stretch; margin: -3px -6px 0 0; }
 .window-controls button { width: 42px; border: 0; border-radius: 0; background: transparent; display: grid; place-items: center; color:var(--chrome-text,#3c4043); cursor: pointer; }

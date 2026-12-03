@@ -9,7 +9,7 @@ export interface OmniboxItem {
 }
 export function isLocalPath(input: string): boolean {
   const s = input.trim();
-  return s.startsWith("/") || s.startsWith("~") || /^[A-Za-z]:[\\/]/.test(s);
+  return s.startsWith("/") || s.startsWith("~") || s.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(s);
 }
 export function isWebsite(input: string): boolean {
   try {

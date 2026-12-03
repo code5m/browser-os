@@ -29,6 +29,25 @@ assert.deepEqual({guarded,remote,internal},{guarded:56,remote:2,internal:0})
 const full=sourceFiles.filter(x=>x[0].endsWith('native_legacy_policy.rs'))[0][1]
 assert.match(full,/bound_text\(/)
 assert.match(full,/bound_dimension\(/)
+// Check every literal runtime guard call, not only the frozen 58-command debt baseline.
+// A command can be registered in Tauri but still fail at runtime if this list drifts.
+const runtimeAllowlist=full.slice(full.indexOf('if !matches!('),full.indexOf('return Err("NATIVE_LEGACY_UNREVIEWED_COMMAND"'));
+const reviewed=new Set([...runtimeAllowlist.matchAll(/"([a-z][a-z0-9_]*)"/g)].map(m=>m[1]));
+const permissions=readFileSync(join(root,'src-tauri/permissions/default-commands.toml'),'utf8');
+const defaultCommands=new Set([...(permissions.match(/commands\.allow\s*=\s*\[([\s\S]*?)\]/)?.[1]??'').matchAll(/"([a-z][a-z0-9_]*)"/g)].map(m=>m[1]));
+const guardedNames=new Set();
+for(const [path,source] of sourceFiles){
+  for(const match of source.matchAll(/native_legacy_policy::require_main\s*\(\s*&webview\s*,\s*"([a-z][a-z0-9_]*)"\s*,?\s*\)/g)){
+    const name=match[1];
+    guardedNames.add(name);
+    assert.ok(reviewed.has(name),`${path}: ${name} is guarded but absent from the runtime allowlist`);
+    assert.ok(defaultCommands.has(name),`${path}: ${name} is guarded but absent from the main-window ACL`);
+  }
+}
+for(const name of ['list_dir','read_file','read_image_data_url','write_file','create_file','create_dir','delete_path','rename_path','reveal_artifact','open_source','launch_app','fill_browser_credential']){
+  assert.ok(reviewed.has(name)&&defaultCommands.has(name),`missing reviewed main-window command: ${name}`);
+}
+assert.ok(guardedNames.size>=56,'runtime caller audit must not regress to an empty scan');
 assert.match(readFileSync(join(root,'src/capabilities/script/state/useSnippetStore.ts'),'utf8'),/window\.confirm\(/)
 assert.match(readFileSync(join(root,'src/capabilities/session/state/useSessionStore.ts'),'utf8'),/window\.confirm\(/)
 const serverSession=sourceFiles.find(([path])=>path.endsWith('/capabilities/session/commands.rs'))[1]

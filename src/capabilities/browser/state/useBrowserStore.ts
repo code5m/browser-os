@@ -186,12 +186,14 @@ export const useBrowserStore = defineStore("browser", () => {
     if (!tabRecoveryRequired.value || tabRecoveryBusy.value) return null;
     try {
       const view = await bridge.inspectTabMutation();
-      if (!view.domain_recovery_available) {
-        tabRecoveryMessage.value = "尚未达到故障域重启条件，或当前未启用原生监管。请先核对页签。";
+      if (!tabRecoveryRequired.value || tabRecoveryBusy.value) return null;
+      if (!view.domain_recovery_available ||
+          (view.recovery_scope !== "renderer" && view.recovery_scope !== "application")) {
+        tabRecoveryMessage.value = "当前没有已确认的重启选项，请先核对页签状态。";
         return null;
       }
       return { epoch: view.epoch, sequence: view.next_sequence, ticket: view.receipt?.ticket ?? null,
-        scope: view.recovery_scope === "renderer" ? "renderer" : "application" };
+        scope: view.recovery_scope };
     } catch {
       tabRecoveryMessage.value = "无法核对原生故障域，未请求重启。";
       return null;
