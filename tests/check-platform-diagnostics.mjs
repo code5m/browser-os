@@ -49,4 +49,13 @@ const ui=readFileSync(new URL('../src/components/system/SettingsPanel.vue',impor
 assert.ok(ui.includes('WINDOWS_DEFAULT_APPS_SETTINGS_OPENED'));
 assert.ok(!ui.includes('v0.9.10'));
 assert.ok(ui.includes('源码提交与权限指纹一致（不代表已安装产物或 GUI 验收）'));
+// Native UI callback contract: source assertions complement real OS menu
+// acceptance; they do not emulate the host's popup or event delivery.
+const menu=readFileSync(new URL('../src/composables/nativeMenu.ts',import.meta.url),'utf8');
+assert.ok(menu.includes('parentEnabled && entry.enabled !== false'));
+assert.ok(menu.includes('options(entry.children,session,enabled)'));
+assert.ok(menu.includes('!session.active || session.dispatched || !enabled || !action'));
+assert.ok(menu.includes('session.dispatched=true;'));
+assert.ok(menu.includes('session.active=false;'));
+assert.ok(menu.includes('NATIVE_MENU_INVALID_ANCHOR'));
 console.log('OS_PLATFORM_DIAGNOSTICS_SOURCE=PASS (not a native or GUI test)');

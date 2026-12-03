@@ -46,6 +46,7 @@ export const useDatabaseStore = defineStore("database", () => {
   const document = computed(() => documents.value.find(d => d.id === activeDocument.value)!);
   const configs = ref<DbConnectionConfig[]>([]);
   const connecting = ref(false);
+  let connectionListGeneration = 0;
   const activeId = computed({ get:() => document.value.connId, set:(v:string|null) => { document.value.connId = v; } });
   const sql = computed({ get:() => document.value.sql, set:(v:string) => { document.value.sql = v; } });
   const result = computed({ get:() => document.value.result, set:(v:DbResultView|null) => { document.value.result = v; } });
@@ -126,6 +127,7 @@ export const useDatabaseStore = defineStore("database", () => {
         cancellations.some(result => result.status === 'rejected')) {
       throw new Error('DB_CLEANUP_NOT_CONFIRMED');
     }
+    ++connectionListGeneration;
     schemaGeneration += 1;
     resetCompletionCatalog();
     columnsGeneration += 1;
@@ -193,15 +195,19 @@ export const useDatabaseStore = defineStore("database", () => {
   async function refreshConnections() {
     if (!lifecycleActive()) return;
     const lifecycle = databaseLifecycleSnapshot();
+    const revision = ++connectionListGeneration;
+    const requestingDoc = document.value;
+    const owns = () => {
+      const current = databaseLifecycleSnapshot();
+      return current.active && current.generation === lifecycle.generation && revision === connectionListGeneration;
+    };
     try {
       const next = await bridge.dbListConnections();
-      const current = databaseLifecycleSnapshot();
-      if (!current.active || current.generation !== lifecycle.generation) return;
+      if (!owns()) return;
       configs.value = next;
       connections.value = next.map(cfg => ({ id:cfg.id, name:cfg.name, kind:cfg.kind, label:connectionLabel(cfg), allowWrite:cfg.allow_write, enabled:cfg.enabled }));
     } catch(e) {
-      const current = databaseLifecycleSnapshot();
-      if (current.active && current.generation === lifecycle.generation) error.value = describeError(e);
+      if (owns() && documents.value.some(item=>item.id===requestingDoc.id)) requestingDoc.error = describeError(e);
     }
   }
 
@@ -358,6 +364,7 @@ export const useDatabaseStore = defineStore("database", () => {
     if (!lifecycleActive()) return false;
     const lifecycle = databaseLifecycleSnapshot();
     const doc = document.value;
+    const originalConnection = doc.connId;
     if (connecting.value || doc.busy || doc.pending) return false;
     if (form.value.id && documents.value.some(item=>item.connId===form.value.id&&(item.sessionId||item.busy||item.pending||dirtyTable(item.tableData)))) {
       error.value='修改连接前请关闭该连接的查询/事务会话，并处理未保存的表数据';return false;
@@ -379,25 +386,38 @@ export const useDatabaseStore = defineStore("database", () => {
       const res = await bridge.dbConnect(cfg, password);
       const current = databaseLifecycleSnapshot();
       if (!current.active || current.generation !== lifecycle.generation) return false;
-      if (doc.connId !== res.conn_id && (doc.sql.trim() || doc.raw || doc.sessionId)) {
-        if (documents.value.length >= 12) throw new Error('连接已保存；请关闭一个页签后再选择该数据源');
-        const next = makeDoc(++sequence,res.conn_id);documents.value.push(next);activeDocument.value=next.id;
-      } else doc.connId = res.conn_id;
+      if (res.conn_id !== cfg.id) throw new Error("DB_CONNECTION_RECEIPT_MISMATCH");
+      // A native save can finish after navigation. Refresh the global catalog,
+      // but never clear an unrelated document's results or redirect its SQL.
       verifiedConnectionId.value = res.conn_id;
-      risk.value = "unknown";
-      verdict.value = "Unknown";
-      result.value = null;
       await refreshConnections();
+      const refreshed = databaseLifecycleSnapshot();
+      if (!refreshed.active || refreshed.generation !== lifecycle.generation) return false;
+      if (activeDocument.value !== doc.id || !documents.value.some(item=>item.id===doc.id) ||
+          doc.connId !== originalConnection) return true;
+      let target = doc;
+      if (doc.connId !== res.conn_id && (doc.sql.trim() || doc.raw || doc.sessionId || doc.tableData)) {
+        if (documents.value.length >= 12) {
+          doc.error='连接已保存；请关闭一个页签后再选择该数据源';
+          return true;
+        }
+        const next = makeDoc(++sequence,res.conn_id);documents.value.push(next);activeDocument.value=next.id;
+        target = documents.value.find(item=>item.id===next.id)!;
+      } else doc.connId = res.conn_id;
+      target.risk = "unknown";
+      target.verdict = "Unknown";
+      target.result = null;
+      target.raw = null;
       await refreshSchema();
-      if (res.credential_cleanup_pending) error.value='连接已保存并验证；旧凭据清理尚未完成，后续连接管理操作会重试。';
-      return !!activeId.value;
+      if (res.credential_cleanup_pending) target.error='连接已保存并验证；旧凭据清理尚未完成，后续连接管理操作会重试。';
+      return true;
     } catch (e) {
       const current = databaseLifecycleSnapshot();
-      if (current.active && current.generation === lifecycle.generation) error.value = describeError(e);
+      if (current.active && current.generation === lifecycle.generation && documents.value.some(item=>item.id===doc.id)) doc.error = describeError(e);
       return false;
     } finally {
       const current = databaseLifecycleSnapshot();
-      if (current.active && current.generation === lifecycle.generation) busy.value = false;
+      if (current.active && current.generation === lifecycle.generation) connecting.value = false;
     }
   }
 

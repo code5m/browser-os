@@ -119,6 +119,7 @@ export const useGitStore = defineStore("git", () => {
   }
 
   // ===== 只读加载 =====
+  let repositoryGeneration = 0;
   let statusGeneration = 0;
   let branchGeneration = 0;
   let diffGeneration = 0;
@@ -128,7 +129,7 @@ export const useGitStore = defineStore("git", () => {
   registerGitLifecycleBinding({
     canSuspend: () => !busy.value,
     cleanup: () => {
-      ++statusGeneration; ++branchGeneration; ++diffGeneration; ++writeRequestGeneration;
+      ++repositoryGeneration; ++statusGeneration; ++branchGeneration; ++diffGeneration; ++writeRequestGeneration;
       writeRequestInFlight = false;
       statusLoading.value = false;
       branchLoading.value = false;
@@ -154,6 +155,7 @@ export const useGitStore = defineStore("git", () => {
     } catch (e) {
       if (repoId.value !== id || generation !== statusGeneration) return;
       status.value = [];
+      selected.clear();
       statusError.value = redactSecrets(e);
     } finally {
       if (repoId.value === id && generation === statusGeneration) statusLoading.value = false;
@@ -181,7 +183,10 @@ export const useGitStore = defineStore("git", () => {
   async function loadDiff(path?: string | null) {
     if (!lifecycleReady() || !repoId.value) return;
     const id = repoId.value; const generation = ++diffGeneration;
-    if (path !== undefined) activePath.value = path;
+    if (path !== undefined && activePath.value !== path) {
+      activePath.value = path;
+      diff.value = null;
+    }
     diffLoading.value = true;
     diffError.value = null;
     try {
@@ -201,17 +206,24 @@ export const useGitStore = defineStore("git", () => {
 
   async function refreshAll() {
     if (!lifecycleReady() || !repoId.value) return;
+    const id = repoId.value, generation = repositoryGeneration;
     await Promise.all([loadStatus(), loadBranches()]);
-    await loadDiff();
+    if (lifecycleReady() && repoId.value === id && generation === repositoryGeneration) await loadDiff();
   }
 
   async function selectRepo(id: string | null) {
     if (!lifecycleReady() || busy.value) return;
-    ++statusGeneration; ++branchGeneration; ++diffGeneration;
+    ++repositoryGeneration; ++statusGeneration; ++branchGeneration; ++diffGeneration;
     statusLoading.value = false; branchLoading.value = false; diffLoading.value = false;
     // 切仓库等于放弃上一次待确认任务（任务本身在后端 5 分钟后自然过期）
     cancelWrite();
     repoId.value = id;
+    // Never render the previous repository's paths or branch names under a new ID.
+    status.value = [];
+    branches.value = [];
+    statusError.value = null;
+    branchError.value = null;
+    diffError.value = null;
     selected.clear();
     activePath.value = null;
     diff.value = null;
@@ -299,24 +311,31 @@ export const useGitStore = defineStore("git", () => {
     writeError.value = null;
     dangerousAck.value = false;
     const requestGeneration = ++writeRequestGeneration;
+    const requestedRepo = repoId.value;
     writeRequestInFlight = true;
     try {
       const nextPreview = await bridge.requestGitWrite({
-        repoId: repoId.value,
+        repoId: requestedRepo,
         op,
         paths: opts.paths,
         message: opts.message,
         branch: opts.branch,
         checkout: opts.checkout,
       });
-      writeRequestInFlight = false;
-      if (requestGeneration === writeRequestGeneration && repoId.value) preview.value = nextPreview;
+      if (requestGeneration !== writeRequestGeneration || repoId.value !== requestedRepo) return;
+      if (nextPreview.repo_id !== requestedRepo || nextPreview.op !== op) {
+        throw new Error("GIT_PREVIEW_IDENTITY_MISMATCH");
+      }
+      preview.value = nextPreview;
     } catch (e) {
-      writeRequestInFlight = false;
-      if (requestGeneration !== writeRequestGeneration) return;
+      if (requestGeneration !== writeRequestGeneration || repoId.value !== requestedRepo) return;
       preview.value = null;
       writeError.value = redactSecrets(e);
       toast(`${GIT_OP_LABEL[op]}被拒绝: ${writeError.value}`);
+    } finally {
+      // A cancelled request may return after a new review has started.
+      // Only its own generation can release the in-flight guard.
+      if (requestGeneration === writeRequestGeneration) writeRequestInFlight = false;
     }
   }
 

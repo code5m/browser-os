@@ -329,6 +329,31 @@ ok(!redactSecrets("glpat-ABCDEFGH12345678").includes("ABCDEFGH12345678"), "glpat
 ok(redactSecrets("0123456789abcdef0123456789abcdef01234567").includes("0123456789abcdef0123456789abcdef01234567"), "纯小写十六进制 OID 不被误伤");
 ok(redactSecrets("a".repeat(500)).length <= 301, "超长错误串被截断");
 
+section("CP-R6-01 repository and review ownership");
+{
+  git.busy=false;git.cancelWrite();
+  const originalStatus=bridge.gitStatus, originalBranch=bridge.gitBranchList, originalRequest=bridge.requestGitWrite;
+  bridge.gitStatus=async()=>STATE.status;
+  await git.selectRepo("r1");
+  let finish;
+  bridge.gitStatus=async()=>new Promise(resolve=>{finish=resolve;});
+  const switchRepo=git.selectRepo("r2");
+  ok(git.status.length===0 && git.branches.length===0 && git.selectedPaths.length===0,
+    "old repository data is cleared synchronously on switch");
+  finish([]);await switchRepo;
+  let firstDone,secondDone,requests=0;
+  const makePreview=(repo_id,op)=>({repo_id,op,job_id:"fixture",dangerous:false});
+  bridge.requestGitWrite=async()=>{requests++;return new Promise(resolve=>{if(requests===1)firstDone=resolve;else secondDone=resolve;});};
+  const old=git.stage(["a.txt"]);git.cancelWrite();
+  const current=git.stage(["b.txt"]);
+  firstDone(makePreview("r2","stage"));await old;
+  await git.stage(["c.txt"]);
+  ok(requests===2 && git.preview===null,"stale receipt cannot release newer review guard");
+  secondDone(makePreview("other-repo","stage"));await current;
+  ok(git.preview===null && String(git.writeError).includes("GIT_PREVIEW_IDENTITY_MISMATCH"),
+    "preview for a different repository is refused");
+  bridge.gitStatus=originalStatus;bridge.gitBranchList=originalBranch;bridge.requestGitWrite=originalRequest;
+}
 console.log("");
 if (failed > 0) {
   console.log(`check-git-ui-logic: FAILED (${failed} assertion(s))`);

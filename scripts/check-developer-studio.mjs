@@ -77,6 +77,17 @@ try{
   const {useDatabaseStore}=await import(pathToFileURL(path).href);
   const store=useDatabaseStore();await store.refreshConnections();
   eq(store.configs.length,2);
+  {
+    const originalList=bridge.dbListConnections;
+    let finishOld;
+    bridge.dbListConnections=async()=>new Promise(resolve=>{finishOld=resolve;});
+    const oldList=store.refreshConnections();
+    bridge.dbListConnections=async()=>configs;
+    await store.refreshConnections();
+    finishOld([configs[0]]);await oldList;
+    eq(store.configs.length,2);
+    bridge.dbListConnections=originalList;
+  }
   const originalQuery=bridge.dbQuery;
   bridge.dbQuery=async request=>{calls.push(['query',request]);return request.sql.includes('pragma_table_info')?{columns:['name'],rows:[[{text:'id'}],[{text:'mobile'}]],row_count:2}:{columns:['name','type'],rows:[[{text:'users'},{text:'table'}]],row_count:1};};
   store.selectConnection(store.connections[0]);await nextTick();
@@ -107,6 +118,22 @@ try{
   bridge.dbConnect=async(cfg,password)=>{savedConnection={cfg,password};return {conn_id:cfg.id};};
   store.form.name='Edited Source A';eq(await store.connect(''),true);eq(savedConnection.cfg.id,'A');eq(savedConnection.cfg.name,'Edited Source A');eq(savedConnection.password,'');
   bridge.dbConnect=originalConnect;
+  // Delayed connection verification after changing query documents may update
+  // the catalogue, but cannot mutate the newly active document.
+  {
+    let finishConnect;
+    bridge.dbConnect=async cfg=>new Promise(resolve=>{finishConnect=()=>resolve({conn_id:cfg.id});});
+    store.form.name='Delayed Source A';
+    const pending=store.connect('');
+    store.selectConnection(store.connections[1]);await nextTick();
+    const activeB=store.activeDocument;
+    store.document.error='keep this document notice';
+    finishConnect();eq(await pending,true);
+    eq(store.activeDocument,activeB);eq(store.document.connId,'B');
+    eq(store.document.error,'keep this document notice');
+    store.activateDocument(first);await nextTick();
+    bridge.dbConnect=originalConnect;
+  }
   store.setRememberQueries(true);await store.requestRunText('SELECT 7',false);
   eq(store.document.raw.rows[0][0].i64,7);eq(store.queryHistory[0].connId,'A');
   eq(calls.filter(c=>c[0]==='open').at(-1)[1],'A');
