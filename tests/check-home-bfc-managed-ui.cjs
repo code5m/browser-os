@@ -18,6 +18,7 @@ const base=process.env.CODING_UI_URL||'http://127.0.0.1:1433';
   let workingDraft=null;
   let bfcScenario='logged-out',ticketIndex=0,activeTicket='',statusReads=0,finishAttempts=0,finalState='';
   const bfcCalls=[];
+  let serviceScenario='ready';
   const importResult={scan_id:'fixture-scan',pages:1,cards:2,unique:2,gap:0};
   const readbackStatus=(state)=>({
     state,login_status:['logged_out','access_limited'].includes(state)?state:'logged_in',
@@ -41,10 +42,17 @@ const base=process.env.CODING_UI_URL||'http://127.0.0.1:1433';
   });
   await page.exposeFunction('bfcFixtureNative',(method,...args)=>{
     bfcCalls.push([method,args[0]]);
-    if(method==='service')return {
-      online:true,local_only:true,bilibili_network_requests:0,
-      read_snapshot_only:true,complete_snapshot:false,message_code:null,
-    };
+    if(method==='start'){
+      if(serviceScenario==='legacy')throw Error('BFC_SERVICE_PORT_OCCUPIED_UNTRUSTED');
+      return {started:false,managed:false};
+    }
+    if(method==='service'){
+      if(serviceScenario==='ipc-error')throw Error('BFC_SERVICE_STATUS_FAILED');
+      if(serviceScenario==='legacy')return {online:false,local_only:null,bilibili_network_requests:null,
+        read_snapshot_only:null,complete_snapshot:null,message_code:'BFC_LOCAL_PROTOCOL_MISMATCH'};
+      return {online:true,local_only:true,bilibili_network_requests:0,
+        read_snapshot_only:true,complete_snapshot:false,message_code:null};
+    }
     if(method==='begin'){
       assert.equal(args[0],'tab-1','readback must bind the selected official tab');
       activeTicket='fixture-ticket-'+(++ticketIndex);
@@ -97,6 +105,7 @@ const base=process.env.CODING_UI_URL||'http://127.0.0.1:1433';
     bridge.wechatWorkingDraftSave=draft=>window.homeWorkingDraftNative('save',draft);
     bridge.wechatWorkingDraftClear=()=>window.homeWorkingDraftNative('clear');
     bridge.bfcServiceStatus=()=>window.bfcFixtureNative('service');
+    bridge.bfcServiceStart=()=>window.bfcFixtureNative('start');
     bridge.bfcReadbackBegin=tabId=>window.bfcFixtureNative('begin',tabId);
     bridge.bfcReadbackStatus=ticket=>window.bfcFixtureNative('status',ticket);
     bridge.bfcReadbackFinish=ticket=>window.bfcFixtureNative('finish',ticket);
@@ -171,6 +180,25 @@ const base=process.env.CODING_UI_URL||'http://127.0.0.1:1433';
   await page.getByText('本机服务在线',{exact:true}).waitFor();
   assert.equal(bfcCalls.filter(call=>call[0]==='begin').length,0,'mounting or checking the local service must not read an account');
   await page.getByText(/当前 BFC 服务尚未声明完整快照能力/).waitFor();
+  // Cached online status must not authorize opening a replaced listener.
+  serviceScenario='legacy';
+  await page.getByRole('button',{name:/本地 BFC 工作台/}).click();
+  await page.getByText(/本地服务协议版本不兼容/).waitFor();
+  assert.equal(await page.getByRole('button',{name:'开始读取当前账号收藏'}).isDisabled(),true);
+  assert.deepEqual(await page.evaluate(()=>window.calls.filter(call=>call[0]==='open')),[]);
+  await page.getByRole('button',{name:'启动 / 重新连接 BFC'}).click();
+  await page.getByText(/4198 端口已被独立服务占用/).waitFor();
+  assert.equal(bfcCalls.filter(call=>call[0]==='begin').length,0);
+  serviceScenario='ready';
+  await page.getByRole('button',{name:'重新检查服务'}).click();
+  await page.getByText('本机服务在线',{exact:true}).waitFor();
+  serviceScenario='ipc-error';
+  await page.getByRole('button',{name:'重新检查服务'}).click();
+  await page.getByText(/未能获取本地服务状态/).waitFor();
+  assert.equal(await page.getByRole('button',{name:'开始读取当前账号收藏'}).isDisabled(),true);
+  serviceScenario='ready';
+  await page.getByRole('button',{name:'重新检查服务'}).click();
+  await page.getByText('本机服务在线',{exact:true}).waitFor();
   await page.getByRole('button',{name:/本地 BFC 工作台/}).click();
   assert.deepEqual(await page.evaluate(()=>window.calls.slice(-2)),[
     ['view','browser'],['open','http://127.0.0.1:4198/#updates'],

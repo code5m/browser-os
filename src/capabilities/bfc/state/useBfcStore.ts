@@ -94,6 +94,37 @@ function messageForCode(code: string | null | undefined): string {
   return code ? (messages[code] || `读取未完成：${code}`) : "读取未完成。";
 }
 
+function serviceFailureMessage(code: string, detail?: string | null): string {
+  const messages: Record<string, string> = {
+    BFC_SERVICE_PORT_OCCUPIED_UNTRUSTED: "4198 端口已被独立服务占用，但未通过 BrowserOS 身份校验。请核对占用进程及 BFC 固定版本；BrowserOS 不会终止外部进程。",
+    BFC_LOCAL_IDENTITY_UNAVAILABLE: "本地 BFC 身份文件不可读、尚未生成或路径不可信。请核对固定版本服务及双方数据目录，不要手动复制或公开令牌。",
+    BFC_LOCAL_IDENTITY_INVALID: "本地 BFC 身份文件格式或协议版本不匹配，请核对固定版本服务及数据目录。",
+    BFC_LOCAL_PROTOCOL_MISMATCH: "本地服务协议版本不兼容，请安装 BrowserOS 文档指定的 bfc-workbench 固定版本。",
+    BFC_SERVICE_PATH_UNTRUSTED: "本地 BFC 安装或数据路径不安全，请检查绝对路径及符号链接。",
+    BFC_SERVICE_DATA_SOURCE_OVERLAP: "BFC 程序目录与收藏数据目录必须分离，当前配置存在重叠。",
+    BFC_SERVICE_NODE_UNAVAILABLE: "无法定位有效的 Node.js 运行时，请检查 Linux 用户本地 Node.js 或 BROWSEROS_BFC_NODE。",
+    BFC_LOCAL_CONNECTION_NOT_PERSISTENT: "本地服务的 HTTP 响应不符合持续连接认证协议。请升级到文档指定的 bfc-workbench 版本。",
+    BFC_LOCAL_SERVICE_UNTRUSTED: "本地服务未通过身份或只读能力校验。请核对 BFC 版本和数据目录；不会向其传送收藏。",
+    BFC_SERVICE_NOT_INSTALLED: "本机尚未安装 BFC 服务源码，请按本地服务文档安装固定版本的 bfc-workbench。",
+    BFC_SERVICE_SPAWN_FAILED: "无法启动本地 BFC，请检查 Node.js、桌面应用运行环境及服务安装目录。",
+    BFC_LOCAL_SERVICE_UNAVAILABLE: "无法连接本地 BFC，请检查服务是否已启动及 4198 端口。",
+    BFC_WORKBENCH_OPEN_FAILED: "本地工作台未能打开，请重新检查服务后再试。",
+    BFC_SERVICE_STATUS_FAILED: "未能获取本地服务状态，请重新检查；先前的在线状态已失效。",
+    BFC_SERVICE_NOT_READY: "本地 BFC 尚未通过就绪检查，请核对本机安装。",
+  };
+  const reason = detail && detail !== code ? `；核验结果：${messages[detail] || detail}（${detail}）` : "";
+  return `${messages[code] || "本地 BFC 操作未完成。"}（${code}）${reason}`;
+}
+
+function serviceErrorCode(error: unknown, fallback: string): string {
+  return String(error).match(/BFC_[A-Z0-9_]+/)?.[0] || fallback;
+}
+
+function isServiceReady(status: BfcServiceStatus | null): boolean {
+  return status?.online === true && status.local_only === true
+    && status.read_snapshot_only === true && status.bilibili_network_requests === 0;
+}
+
 export const useBfcStore = defineStore("bfc", () => {
   const layout = useLayoutStore();
   const browser = useBrowserStore();
@@ -113,17 +144,41 @@ export const useBfcStore = defineStore("bfc", () => {
   const cancelRequested = ref(false);
   const lastErrorCode = ref("");
   const partialSnapshotWarning = computed(() => serviceStatus.value?.complete_snapshot === false);
+  const serviceReady = computed(() => isServiceReady(serviceStatus.value));
 
   async function refreshService(): Promise<BfcServiceStatus> {
-    const result = await bridge.bfcServiceStatus();
-    serviceStatus.value = result;
-    return result;
+    serviceStatus.value = null;
+    try {
+      const result = await bridge.bfcServiceStatus();
+      serviceStatus.value = result;
+      return result;
+    } catch (error) {
+      // A failed native query cannot preserve an earlier trusted-online result.
+      serviceStatus.value = null;
+      throw error;
+    }
   }
 
+  async function checkService(): Promise<void> {
+    if (serviceBusy.value || busy.value) return;
+    serviceBusy.value = true;
+    serviceMessage.value = "";
+    try {
+      const status = await refreshService();
+      serviceMessage.value = isServiceReady(status)
+        ? "本地 BFC 身份与只读能力已核验。"
+        : serviceFailureMessage(status.message_code || "BFC_SERVICE_NOT_READY");
+    } catch (error) {
+      serviceMessage.value = serviceFailureMessage(serviceErrorCode(error, "BFC_SERVICE_STATUS_FAILED"));
+    } finally {
+      serviceBusy.value = false;
+    }
+  }
 
   // Mounted only after the user enters the BFC view; never part of app boot.
   async function startService(): Promise<void> {
     if (launchServicePromise) return launchServicePromise;
+    if (serviceBusy.value || busy.value) return;
     const attempt = async () => {
       serviceBusy.value = true;
       serviceMessage.value = "";
@@ -132,27 +187,27 @@ export const useBfcStore = defineStore("bfc", () => {
         serviceManaged.value = result.managed;
         // The Windows launcher must finish ACL validation before Node binds.
         // Only the existing authenticated health API proves readiness.
+        const deadline = performance.now() + 30_000;
         for (let i = 0; i < (result.managed ? 60 : 1); i++) {
           const status = await refreshService();
-          if (status.online && status.local_only === true
-            && status.read_snapshot_only === true
-            && status.bilibili_network_requests === 0) {
+          if (isServiceReady(status)) {
             serviceMessage.value = result.managed
               ? "BFC 已按需启动，由 BrowserOS 管理；退出 BrowserOS 时会停止服务。"
               : "已连接独立运行的可信 BFC；该服务不归 BrowserOS 管理，也不会被关闭。";
             return;
           }
-          if (i < 59 && result.managed) await wait(500);
+          if (!result.managed || i >= 59 || performance.now() >= deadline) break;
+          await wait(500);
         }
         const code = serviceStatus.value?.message_code || "BFC_SERVICE_NOT_READY";
-        serviceMessage.value = "本地 BFC 尚未就绪：" + code + "。请检查本机安装。";
+        serviceMessage.value = serviceFailureMessage(code);
       } catch (error) {
-        const code = String(error).match(/BFC_[A-Z0-9_]+/)?.[0] || "BFC_SERVICE_START_FAILED";
-        serviceMessage.value = code === "BFC_SERVICE_NOT_INSTALLED"
-          ? "本机尚未安装 BFC 服务源码，请先安装固定版本的 bfc-workbench。"
-          : "启动 BFC 失败：" + code;
-        serviceManaged.value = false;
-        await refreshService().catch(() => {});
+        const code = serviceErrorCode(error, "BFC_SERVICE_START_FAILED");
+        const status = await refreshService().catch(() => null);
+        serviceMessage.value = isServiceReady(status)
+          ? "重新检查已核验本地 BFC 在线；启动回执异常，服务归属未重新确认。"
+          : serviceFailureMessage(code, status?.message_code);
+        // Only a successful native launch or stop can update the last known ownership.
       } finally {
         serviceBusy.value = false;
       }
@@ -283,28 +338,46 @@ export const useBfcStore = defineStore("bfc", () => {
     }
   }
 
-  async function openLocalUpdates(): Promise<void> {
-    if (!serviceStatus.value?.online) await startService();
-    if (!serviceStatus.value?.online) {
-      layout.showToast("BFC 服务未就绪，无法打开工作台");
-      return;
+  async function openLocalBfc(url: string): Promise<void> {
+    if (busy.value || serviceBusy.value) return;
+    // Opening a local workbench is a user action, but a previously successful
+    // probe cannot establish the identity of the current listener.
+    if (!serviceReady.value) {
+      await startService();
+      if (!serviceReady.value) return;
     }
-    layout.activateView("browser");
-    await browser.tabNew(BFC_UPDATES);
+    if (busy.value || serviceBusy.value) return;
+    serviceBusy.value = true;
+    let navigating = false;
+    try {
+      const status = await refreshService();
+      if (!isServiceReady(status)) {
+        serviceMessage.value = serviceFailureMessage(status.message_code || "BFC_SERVICE_NOT_READY");
+        return;
+      }
+      serviceMessage.value = "本地 BFC 身份与只读能力已核验。";
+      navigating = true;
+      layout.activateView("browser");
+      if (!(await browser.tabNew(url))) throw new Error("BFC_WORKBENCH_OPEN_FAILED");
+    } catch (error) {
+      layout.activateView("bfc");
+      serviceMessage.value = serviceFailureMessage(serviceErrorCode(error, navigating
+        ? "BFC_WORKBENCH_OPEN_FAILED" : "BFC_SERVICE_STATUS_FAILED"));
+    } finally {
+      serviceBusy.value = false;
+    }
+  }
+
+  async function openLocalUpdates(): Promise<void> {
+    await openLocalBfc(BFC_UPDATES);
   }
 
   async function openManualImport(): Promise<void> {
-    if (!serviceStatus.value?.online) await startService();
-    if (!serviceStatus.value?.online) {
-      layout.showToast("BFC 服务未就绪，无法打开离线导入");
-      return;
-    }
-    layout.activateView("browser");
-    await browser.tabNew(BFC_IMPORT);
+    await openLocalBfc(BFC_IMPORT);
   }
 
   async function startReadback(): Promise<void> {
-    if (busy.value) return;
+    if (busy.value || serviceBusy.value) return;
     busy.value = true;
     cancelRequested.value = false;
     phase.value = "checking_service";
@@ -521,6 +594,7 @@ export const useBfcStore = defineStore("bfc", () => {
     busy,
     message,
     serviceStatus,
+    serviceReady,
     serviceBusy,
     serviceManaged,
     serviceMessage,
@@ -531,6 +605,7 @@ export const useBfcStore = defineStore("bfc", () => {
     lastErrorCode,
     partialSnapshotWarning,
     refreshService,
+    checkService,
     startService,
     stopService,
     openBiliPage,

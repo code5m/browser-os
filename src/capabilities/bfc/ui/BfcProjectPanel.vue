@@ -45,12 +45,12 @@ onMounted(() => {
       </header>
 
       <div class="bfc-links">
-        <button type="button" class="bfc-card" @click="bfc.openLocalUpdates">
+        <button type="button" class="bfc-card" :disabled="bfc.busy || bfc.serviceBusy" @click="bfc.openLocalUpdates">
           <span class="bfc-icon" aria-hidden="true">▦</span>
           <span class="bfc-copy"><strong>本地 BFC 工作台</strong><small>查看专题、视频库与已导入的新增候选</small></span>
           <span aria-hidden="true">↗</span>
         </button>
-        <button type="button" class="bfc-card" @click="bfc.openManualImport">
+        <button type="button" class="bfc-card" :disabled="bfc.busy || bfc.serviceBusy" @click="bfc.openManualImport">
           <span class="bfc-icon" aria-hidden="true">⇧</span>
           <span class="bfc-copy"><strong>安全补采 · 离线导入</strong><small>实时读取受限时，使用你自行保存的 HTML / JSON</small></span>
           <span aria-hidden="true">↗</span>
@@ -63,8 +63,8 @@ onMounted(() => {
             <p class="bfc-eyebrow">LOCAL SERVICE</p>
             <h2 id="bfc-service-title">本地服务状态</h2>
           </div>
-          <span class="bfc-pill" :class="{danger:!bfc.serviceStatus?.online}">
-            {{bfc.serviceStatus?.online ? "本机服务在线" : "本机服务不可用"}}
+          <span class="bfc-pill" :class="{danger:!bfc.serviceReady && !bfc.serviceBusy}">
+            {{bfc.serviceBusy ? "正在核验服务" : bfc.serviceReady ? "本机服务在线" : "本机服务不可用"}}
           </span>
         </div>
         <div class="bfc-service-grid">
@@ -78,7 +78,7 @@ onMounted(() => {
         </p>
         <div class="bfc-actions">
           <button type="button" class="bfc-primary" :disabled="bfc.busy || bfc.serviceBusy" @click="bfc.startService">启动 / 重新连接 BFC</button>
-          <button type="button" class="bfc-secondary" :disabled="bfc.serviceBusy" @click="bfc.refreshService">重新检查服务</button>
+          <button type="button" class="bfc-secondary" :disabled="bfc.serviceBusy || bfc.busy" @click="bfc.checkService">重新检查服务</button>
           <button v-if="bfc.serviceManaged" type="button" class="bfc-danger" :disabled="bfc.busy || bfc.serviceBusy" @click="bfc.stopService">停止 BFC 服务</button>
         </div>
         <p v-if="bfc.serviceMessage" class="bfc-description" role="status" aria-live="polite">{{ bfc.serviceMessage }}</p>
@@ -99,7 +99,7 @@ onMounted(() => {
           点击后，BrowserOS 会使用当前 B站页面检查可见登录状态，再读取该账号收藏夹的页面内容和分页。只有总数、分页和 BV 号核对通过后，才会提交到本机 BFC。
         </p>
         <div class="bfc-actions">
-          <button type="button" class="bfc-primary" :disabled="bfc.busy || !bfc.serviceStatus?.online" @click="bfc.startReadback">
+          <button type="button" class="bfc-primary" :disabled="bfc.busy || bfc.serviceBusy || !bfc.serviceReady" @click="bfc.startReadback">
             {{bfc.busy ? "正在处理…" : "开始读取当前账号收藏"}}
           </button>
           <button type="button" class="bfc-secondary" :disabled="bfc.busy" @click="bfc.openBiliPage">打开 B站 / 登录</button>
@@ -156,8 +156,8 @@ onMounted(() => {
           </article>
         </div>
         <div class="bfc-actions">
-          <button type="button" class="bfc-secondary" @click="bfc.openManualImport">打开安全补采</button>
-          <button type="button" class="bfc-secondary" @click="bfc.openLocalUpdates">查看本地新增候选</button>
+          <button type="button" class="bfc-secondary" :disabled="bfc.busy || bfc.serviceBusy" @click="bfc.openManualImport">打开安全补采</button>
+          <button type="button" class="bfc-secondary" :disabled="bfc.busy || bfc.serviceBusy" @click="bfc.openLocalUpdates">查看本地新增候选</button>
         </div>
       </section>
 

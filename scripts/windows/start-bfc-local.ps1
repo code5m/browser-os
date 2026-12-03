@@ -227,4 +227,5 @@ if ($configRules.Count -ne 2 -or
 $env:BILIBILI_FAVORITES_DATA_DIR = $DataDirectory
 $env:BROWSEROS_BFC_DATA_DIR = $DataDirectory
 # Standalone foreground service: stop with Ctrl+C. Port always loopback only.
+$env:PORT = "4198"
 & $nodeExe $entry

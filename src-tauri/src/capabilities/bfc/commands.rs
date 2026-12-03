@@ -341,22 +341,42 @@ impl BfcHttpConnection {
     }
 }
 
+/// Public, read-only preflight. A listener is not trusted merely because
+/// it answers on the expected port. Never send credentials during this probe.
+async fn read_bfc_health(connection: &mut BfcHttpConnection) -> Result<Value, &'static str> {
+    let (status, health) = connection
+        .request_json("GET", BFC_HEALTH_PATH, &[], None)
+        .await?;
+    if status != 200
+        || health.get("ok").and_then(Value::as_bool) != Some(true)
+        || health.get("localOnly").and_then(Value::as_bool) != Some(true)
+        || health.get("bilibiliNetworkRequests").and_then(Value::as_u64) != Some(0)
+    {
+        return Err("BFC_LOCAL_SERVICE_UNTRUSTED");
+    }
+    if health.get("protocolVersion").and_then(Value::as_u64) != Some(BFC_PROTOCOL_VERSION as u64)
+        || health.get("serviceId").and_then(Value::as_str).is_none()
+    {
+        return Err("BFC_LOCAL_PROTOCOL_MISMATCH");
+    }
+    Ok(health)
+}
+
 async fn verify_local_bfc_service(
     connection: &mut BfcHttpConnection,
     identity: &BfcServiceIdentity,
 ) -> Result<(Value, Value), &'static str> {
-    let (health_status, health) = connection
-        .request_json("GET", BFC_HEALTH_PATH, &[], None)
-        .await?;
-    if health_status != 200
-        || health.get("ok").and_then(Value::as_bool) != Some(true)
-        || health.get("localOnly").and_then(Value::as_bool) != Some(true)
-        || health
-            .get("bilibiliNetworkRequests")
-            .and_then(Value::as_u64)
-            != Some(0)
-        || health.get("protocolVersion").and_then(Value::as_u64)
-            != Some(identity.protocol_version as u64)
+    let health = read_bfc_health(connection).await?;
+    verify_bfc_service_after_health(connection, identity, health).await
+}
+
+async fn verify_bfc_service_after_health(
+    connection: &mut BfcHttpConnection,
+    identity: &BfcServiceIdentity,
+    health: Value,
+) -> Result<(Value, Value), &'static str> {
+    if health.get("protocolVersion").and_then(Value::as_u64)
+        != Some(identity.protocol_version as u64)
         || health.get("serviceId").and_then(Value::as_str) != Some(identity.service_id.as_str())
     {
         return Err("BFC_LOCAL_SERVICE_UNTRUSTED");
@@ -554,33 +574,17 @@ pub async fn bfc_service_status(
     webview: Webview,
 ) -> Result<BfcServiceStatus, String> {
     main_only(&app, &webview, "bfc_service_status")?;
-    let identity = match load_bfc_service_identity() {
-        Ok(identity) => identity,
-        Err(code) => {
-            return Ok(BfcServiceStatus {
-                online: false,
-                local_only: None,
-                bilibili_network_requests: None,
-                read_snapshot_only: None,
-                complete_snapshot: None,
-                message_code: Some(code.into()),
-            })
-        }
-    };
-    let mut connection = match BfcHttpConnection::connect(bfc_addr()).await {
-        Ok(connection) => connection,
-        Err(code) => {
-            return Ok(BfcServiceStatus {
-                online: false,
-                local_only: None,
-                bilibili_network_requests: None,
-                read_snapshot_only: None,
-                complete_snapshot: None,
-                message_code: Some(code.into()),
-            })
-        }
-    };
-    match verify_local_bfc_service(&mut connection, &identity).await {
+    // Establish availability and public protocol compatibility before
+    // reporting a missing local identity. An offline service is not an
+    // identity error; a legacy listener is not an authenticated service.
+    let verified = async {
+        let mut connection = BfcHttpConnection::connect(bfc_addr()).await?;
+        let health = read_bfc_health(&mut connection).await?;
+        let identity = load_bfc_service_identity()?;
+        verify_bfc_service_after_health(&mut connection, &identity, health).await
+    }
+    .await;
+    match verified {
         Ok((health, capabilities)) => Ok(BfcServiceStatus {
             online: true,
             local_only: health.get("localOnly").and_then(Value::as_bool),
@@ -975,6 +979,48 @@ mod tests {
         );
         assert!(!observed.iter().any(|request| request.starts_with("POST /api/readback/import ")),
             "snapshot payload must never be sent to a port occupant that cannot prove service identity");
+    }
+
+    #[tokio::test]
+    async fn legacy_bfc_health_without_protocol_is_rejected_before_identity_or_import() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with("GET /api/health "));
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                assert!(!line.to_ascii_lowercase().starts_with("x-browseros-service-token:"));
+            }
+            let body = serde_json::json!({
+                "ok": true, "localOnly": true, "bilibiliNetworkRequests": 0
+            }).to_string();
+            write!(stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{}",
+                body.len(), body).unwrap();
+            stream.flush().unwrap();
+        });
+        let mut connection = BfcHttpConnection::connect(address).await.unwrap();
+        let identity = BfcServiceIdentity {
+            protocol_version: 1,
+            service_id: uuid::Uuid::new_v4().to_string(),
+            token: "a".repeat(64),
+        };
+        assert_eq!(
+            verify_local_bfc_service(&mut connection, &identity).await.unwrap_err(),
+            "BFC_LOCAL_PROTOCOL_MISMATCH"
+        );
+        server.join().unwrap();
     }
 
     #[test]
