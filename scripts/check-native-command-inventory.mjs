@@ -230,7 +230,7 @@ function parseDefined() {
       const full = path.join(dir, e.name);
       if (e.isDirectory()) walk(full);
       else if (e.name.endsWith('.rs')) {
-        results.push(...parseDefinedSource(read(full), path.relative(REPO, full)));
+        results.push(...parseDefinedSource(read(full), path.relative(REPO, full).split(path.sep).join('/')));
       }
     }
   }

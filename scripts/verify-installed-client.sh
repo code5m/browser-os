@@ -19,6 +19,14 @@ NATIVE_58_EVIDENCE_DIR="${TMPDIR:-/tmp}/browseros-native-58-evidence"
 FAILURES=0
 WARNINGS=0
 OWN_PID=""
+PACKAGE_SHA=""
+EXTRACTED_SHA=""
+INSTALLED_SHA=""
+RUNNING_SHA=""
+RUNNING_PID=""
+LAUNCH_KIND="not_run"
+LAUNCH_STATUS="NOT_RUN"
+EVIDENCE_DIR=""
 
 usage() {
   cat <<'EOF'
@@ -302,17 +310,21 @@ else
 fi
 
 if [[ -f "$DEB_PATH" ]]; then
-  rm -rf "$EXTRACT_DIR"
-  mkdir -p "$EXTRACT_DIR"
+  PACKAGE_SHA="$(sha256sum "$DEB_PATH" | awk '{print $1}')"
+  # An extraction failure must never leave a previous executable available.
+  EXTRACT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/browseros-verify-deb.XXXXXXXX")" || exit 1
+  EXTRACTED_BIN="$EXTRACT_DIR/usr/bin/$APP_NAME"
   if dpkg-deb -x "$DEB_PATH" "$EXTRACT_DIR"; then
     ok "Deb package extracted for inspection."
   else
     fail "Cannot extract deb package."
     hint "The package is corrupt or dpkg-deb is unavailable. Rebuild the deb."
+    exit 1
   fi
 fi
 
 if [[ -x "$EXTRACTED_BIN" ]]; then
+  EXTRACTED_SHA="$(sha256sum "$EXTRACTED_BIN" | awk '{print $1}')"
   ok "Package contains executable: $EXTRACTED_BIN"
 else
   fail "Package does not contain executable usr/bin/$APP_NAME."
@@ -322,7 +334,7 @@ fi
 if [[ -x "$INSTALLED_BIN" && -x "$EXTRACTED_BIN" ]]; then
   INSTALLED_SHA="$(sha256sum "$INSTALLED_BIN" | awk '{print $1}')"
   EXTRACTED_SHA="$(sha256sum "$EXTRACTED_BIN" | awk '{print $1}')"
-  if [[ "$INSTALLED_SHA" == "$EXTRACTED_SHA" ]]; then
+  if [[ "$INSTALLED_SHA" =~ ^[a-f0-9]{64}$ && "$INSTALLED_SHA" == "$EXTRACTED_SHA" ]]; then
     ok "Installed /usr/bin binary matches the deb package."
   else
     if [[ "$INSTALL" -eq 1 ]]; then
@@ -373,6 +385,11 @@ fi
 
 if [[ "$START_CLIENT" -eq 1 ]]; then
   CLIENT_BIN="$EXTRACTED_BIN"
+  LAUNCH_KIND="extracted"
+  if [[ "$INSTALLED_SHA" =~ ^[a-f0-9]{64}$ && "$INSTALLED_SHA" == "$EXTRACTED_SHA" ]]; then
+    CLIENT_BIN="$INSTALLED_BIN"
+    LAUNCH_KIND="installed"
+  fi
   if [[ "$NATIVE_58_REVIEW" -eq 1 ]]; then
     # Native 58 is installed-binary evidence; never fall back to the extracted client.
     if [[ ! -x "$INSTALLED_BIN" || ! -x "$EXTRACTED_BIN" ]] || ! cmp -s -- "$INSTALLED_BIN" "$EXTRACTED_BIN"; then
@@ -380,20 +397,22 @@ if [[ "$START_CLIENT" -eq 1 ]]; then
       exit 1
     fi
     CLIENT_BIN="$INSTALLED_BIN"
+    LAUNCH_KIND="installed"
   elif [[ "$INSTALL" -eq 1 && -x "$INSTALLED_BIN" && -x "$EXTRACTED_BIN" ]]; then
     INSTALLED_SHA="$(sha256sum "$INSTALLED_BIN" | awk '{print $1}')"
     EXTRACTED_SHA="$(sha256sum "$EXTRACTED_BIN" | awk '{print $1}')"
-    if [[ "$INSTALLED_SHA" == "$EXTRACTED_SHA" ]]; then
+    if [[ "$INSTALLED_SHA" =~ ^[a-f0-9]{64}$ && "$INSTALLED_SHA" == "$EXTRACTED_SHA" ]]; then
       CLIENT_BIN="$INSTALLED_BIN"
-    elif [[ "$RESOURCE_MINUTES" -gt 0 ]]; then
-      fail "Refusing to benchmark an extracted binary: installed /usr/bin binary does not match the built deb."
+      LAUNCH_KIND="installed"
+    else
+      fail "Refusing to substitute an extracted binary for the requested installed client."
       exit 1
     fi
-  elif [[ "$RESOURCE_MINUTES" -gt 0 ]]; then
-    fail "Refusing to benchmark an extracted binary: installed package executable is missing."
+  elif [[ "$INSTALL" -eq 1 || "$RESOURCE_MINUTES" -gt 0 ]]; then
+    fail "Requested installed-client executable is missing; extracted launch cannot substitute."
     exit 1
   fi
-  printf '\n== Cold-start check from %s ==\n' "$CLIENT_BIN"
+  printf '\n== Cold-start check (%s) from %s ==\n' "$LAUNCH_KIND" "$CLIENT_BIN"
   if [[ -n "$PROCESS_LIST" ]]; then
     fail "Cold-start check skipped because an existing single-instance process is running."
     hint "Stop the listed process, install the new deb if needed, then rerun: bash scripts/verify-installed-client.sh"
@@ -410,7 +429,8 @@ if [[ "$START_CLIENT" -eq 1 ]]; then
     : > "$LOG_FILE"
     WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND="${GDK_BACKEND:-x11}" GTK_USE_PORTAL=0 "$CLIENT_BIN" >"$LOG_FILE" 2>&1 &
     OWN_PID=$!
-    ok "Started extracted package pid=$OWN_PID."
+    RUNNING_PID="$OWN_PID"
+    ok "Started $LAUNCH_KIND package pid=$OWN_PID."
     FOUND=0
     for _ in $(seq 1 24); do
       if grep -q '\[FE\].*vue mounted' "$LOG_FILE" && grep -q 'first-paint probe.*root=ok' "$LOG_FILE"; then
@@ -423,7 +443,22 @@ if [[ "$START_CLIENT" -eq 1 ]]; then
       sleep 0.5
     done
     if [[ "$FOUND" -eq 1 ]]; then
-      ok "Extracted package reached Vue mount and first-paint probe."
+      # /proc/PID/exe identifies the actual running executable inode, not
+      # just the file now installed at the launcher path. Reject old/deleted
+      # executables and unexpected process routes even if startup logs match.
+      RUNNING_EXE="$(readlink "/proc/$OWN_PID/exe" 2>/dev/null || true)"
+      EXPECTED_EXE="$(readlink -f "$CLIENT_BIN" 2>/dev/null || true)"
+      RUNNING_SHA="$(sha256sum "/proc/$OWN_PID/exe" 2>/dev/null | awk '{print $1}')"
+      if [[ -z "$EXPECTED_EXE" || "$RUNNING_EXE" != "$EXPECTED_EXE" || ! "$RUNNING_SHA" =~ ^[a-f0-9]{64}$ || "$RUNNING_SHA" != "$EXTRACTED_SHA" ]] || ! kill -0 "$OWN_PID" 2>/dev/null; then
+        LAUNCH_STATUS="PROCESS_IDENTITY_MISMATCH"
+        fail "Cold-start process identity/hash does not match the selected package."
+        FOUND=0
+      else
+        LAUNCH_STATUS="FIRST_PAINT_PROBE_GUI_PENDING"
+        ok "$LAUNCH_KIND package process identity and first-paint probe matched; GUI_PENDING."
+      fi
+    fi
+    if [[ "$FOUND" -eq 1 ]]; then
       # Real process-tree one-shot evidence after first paint, no additional daemon.
       # Optional evidence must never turn a missing /proc permission into a fake zero.
       if command -v node >/dev/null 2>&1; then
@@ -461,7 +496,8 @@ if [[ "$START_CLIENT" -eq 1 ]]; then
         fi
       fi
     else
-      fail "Extracted package did not report Vue mount + first-paint."
+      if [[ "$LAUNCH_STATUS" == "NOT_RUN" ]]; then LAUNCH_STATUS="STARTUP_PROBE_FAILED"; fi
+      fail "Selected package did not establish process identity + Vue mount + first-paint."
       sed -n '1,160p' "$LOG_FILE" | sed 's/^/       /'
       hint "If logs show ReferenceError/TypeError, fix frontend startup before packaging."
       hint "If logs show an old dev URL or no tauri://localhost, inspect tauri config and single-instance routing."
@@ -471,6 +507,40 @@ if [[ "$START_CLIENT" -eq 1 ]]; then
 fi
 
 stop_owned_client || fail "Cold-start client did not stop after verification."
+
+# Record bounded metadata separately from GUI evidence; a checkout SHA is
+# not a proof that an existing package was built from it.
+EVIDENCE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/browseros-package-evidence.XXXXXXXX")" || exit 1
+CHECKOUT_SHA="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
+if python3 - "$EVIDENCE_DIR/package-process.json" "$CHECKOUT_SHA" "$PACKAGE_SHA" "$EXTRACTED_SHA" "$INSTALLED_SHA" "$RUNNING_SHA" "$RUNNING_PID" "$LAUNCH_KIND" "$LAUNCH_STATUS" "$FAILURES" "$BUILD" <<'PY'
+import json, re, sys
+from datetime import datetime, timezone
+path, checkout, package, extracted, installed, running, pid, kind, status, failures, built = sys.argv[1:]
+def digest(value):
+    return value if re.fullmatch(r"[0-9a-f]{64}", value) else None
+report = {
+    "schema": 1, "platform": "linux",
+    "observed_at": datetime.now(timezone.utc).isoformat(),
+    "checkout_sha": checkout if re.fullmatch(r"[0-9a-f]{40,64}", checkout) else None,
+    "build_requested": built == "1",
+    "package_sha256": digest(package),
+    "extracted_sha256": digest(extracted),
+    "installed_sha256": digest(installed),
+    "running_executable_sha256": digest(running),
+    "pid": int(pid) if pid.isdecimal() else None,
+    "launch_kind": kind, "launch_status": status,
+    "installed_payload_match": bool(digest(installed) and installed == extracted),
+    "failure_count": int(failures), "gui_pass": False,
+}
+with open(path, "x", encoding="utf-8") as handle:
+    json.dump(report, handle, indent=2)
+    handle.write("\n")
+PY
+then
+  ok "Package/process evidence: $EVIDENCE_DIR/package-process.json"
+else
+  fail "Could not write package/process evidence."
+fi
 
 printf '\n== Result ==\n'
 if [[ "$FAILURES" -gt 0 ]]; then

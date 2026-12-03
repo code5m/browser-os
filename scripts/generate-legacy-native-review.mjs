@@ -3,13 +3,13 @@
 // consent evidence row. Installed GUI effects remain explicitly unverified.
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync,writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {join,relative,sep} from 'node:path';
 const root=process.cwd();
 const names=JSON.parse(readFileSync(join(root,'docs/architecture/native-boundary/native-permission-debt-baseline.json'),'utf8')).pending_side_effect_reviews;
 const registry=readFileSync(join(root,'docs/architecture/native-boundary/native-commands.yaml'),'utf8');
 const evidenceFile=join(root,'docs/architecture/native-boundary/legacy-native-58-real-effect-review.json');
 function files(path){return readdirSync(path,{withFileTypes:true}).flatMap(ent=>ent.isDirectory()?files(join(path,ent.name)):ent.name.endsWith('.rs')?[[join(path,ent.name),readFileSync(join(path,ent.name),'utf8')]]:[])}
-const rust=files(join(root,'src-tauri/src'));
+const rust=files(join(root,'src-tauri/src')).map(([file,source])=>[relative(root,file).split(sep).join('/'),source]);
 const confirmed=new Map([['session_delete','bound-one-shot-token-and-confirmed-ui'],['snippet_remove','bound-one-shot-token-and-confirmed-ui'],['set_default_browser','bound-one-shot-token-after-two-step-ui']]);
 const evidence=[];
 for(const name of names){
@@ -100,7 +100,7 @@ for(const name of names){
   assert.match(body,/\.consume\(/);
   assert.match(body,/NATIVE_USER_CONFIRMATION_REQUIRED/);
  }
- evidence.push({command:name,physicalFile:path.slice(root.length+1),declaredEffect:m[1],sourcePolicy:originGuard,
+ evidence.push({command:name,physicalFile:path,declaredEffect:m[1],sourcePolicy:originGuard,
   boundedPrimitiveInputs:primitiveFields.map(field=>field.name),
   opaqueOwnerInputValidation:!remote && /\bVec<|GraphQueryRequest|ScriptParam|Option<.*Value/.test(params)?'owner-specific-validation-not-proven-by-static-test':'none-or-not-required',
   consentMode:confirmation, sourceAndPrimitiveStaticCheck:'PASS',installedGuiSideEffectEvidence:'GUI_PENDING'});

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../', import.meta.url))
 const names=JSON.parse(readFileSync(join(root,'docs/architecture/native-boundary/native-permission-debt-baseline.json'),'utf8')).pending_side_effect_reviews
 const exceptions={report_title:'remote-collect telemetry + origin check',report_resources:'remote-collect telemetry + origin check'}
 function rustPaths(dir){return readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?rustPaths(join(dir,e.name)):e.name.endsWith('.rs')?[join(dir,e.name)]:[])}
-const sourceFiles=rustPaths(join(root,'src-tauri/src')).map(p=>[p,readFileSync(p,'utf8')])
+const sourceFiles=rustPaths(join(root,'src-tauri/src')).map(p=>[relative(root,p).split(sep).join('/'),readFileSync(p,'utf8')])
 let guarded=0,remote=0,internal=0
 for(const name of names){
   const hits=[]
@@ -68,26 +68,43 @@ for(const line of registryText.split(/\r?\n/)){
 const sorted=set=>[...set].sort();
 assert.deepEqual(sorted(reviewed),sorted(guardedNames),'runtime allowlist and literal callsites drift');
 assert.deepEqual(sorted(reviewed),sorted(registryGuarded),'runtime allowlist and explicit registry review drift');
-for(const permissionFile of ['remote-collect.toml','bfc-readback.toml']){
+// Frozen remote telemetry and scoped evidence sets: newly registered
+// commands (even ones outside the legacy guard) must never gain remote ACL
+// access without an explicit review and policy change.
+const approvedRemote = {
+  'remote-collect.toml': ['report_grid_load_failed','report_resources','report_title'],
+  'bfc-readback.toml': ['bfc_readback_submit'],
+};
+for(const permissionFile of Object.keys(approvedRemote)){
   const remoteText=readFileSync(join(root,'src-tauri/permissions',permissionFile),'utf8');
   const body=remoteText.match(/commands\.allow\s*=\s*\[([\s\S]*?)\]/)?.[1];
   assert.notEqual(body,undefined,'missing remote ACL '+permissionFile);
-  for(const match of body.matchAll(/"([a-z][a-z0-9_]*)"/g)){
-    assert.ok(!reviewed.has(match[1]),'main-reviewed command exposed in remote ACL: '+match[1]);
+  const actual=[...body.matchAll(/"([a-z][a-z0-9_]*)"/g)].map(match=>match[1]).sort();
+  assert.deepEqual(actual,approvedRemote[permissionFile],'remote ACL scope drift: '+permissionFile);
+  for(const name of actual){
+    assert.ok(!reviewed.has(name),'main-reviewed command exposed in remote ACL: '+name);
   }
 }
-for(const capFile of ['browser-remote.json','bfc-readback.json']){
-  const cap=JSON.parse(readFileSync(join(root,'src-tauri/capabilities',capFile),'utf8'));
-  assert.ok(!cap.permissions.includes('default-commands'),'remote capability exposes main ACL: '+capFile);
-}
+const remoteCap=JSON.parse(readFileSync(join(root,'src-tauri/capabilities/browser-remote.json'),'utf8'));
+assert.deepEqual(remoteCap.windows,['main','grid-child-*']);
+assert.deepEqual(remoteCap.webviews,['tab-*','grid-*']);
+assert.deepEqual(remoteCap.remote?.urls,['https://*','http://*','http://127.0.0.1:*']);
+assert.deepEqual(remoteCap.permissions,['core:default','remote-collect']);
+const bfcCap=JSON.parse(readFileSync(join(root,'src-tauri/capabilities/bfc-readback.json'),'utf8'));
+assert.deepEqual(bfcCap.windows,['main']);
+assert.deepEqual(bfcCap.webviews,['tab-*']);
+assert.deepEqual(bfcCap.remote?.urls,['https://www.bilibili.com/*','https://space.bilibili.com/*']);
+assert.deepEqual(bfcCap.permissions,['bfc-readback']);
 const devMain=JSON.parse(readFileSync(join(root,'src-tauri/dev-capabilities/main.json'),'utf8'));
 assert.deepEqual(devMain.windows,['main']);
 assert.deepEqual(devMain.remote?.urls,['http://localhost:1421/*']);
 assert.ok(devMain.permissions.includes('default-commands'));
+assert.equal(devMain.local,false);
+assert.equal(devMain.webviews,undefined,'dev main cannot add a remote WebView selector');
 assert.match(readFileSync(join(root,'src/capabilities/script/state/useSnippetStore.ts'),'utf8'),/window\.confirm\(/)
 assert.match(readFileSync(join(root,'src/capabilities/session/state/useSessionStore.ts'),'utf8'),/window\.confirm\(/)
 const serverSession=sourceFiles.find(([path])=>path.endsWith('/capabilities/session/commands.rs'))[1]
-const serverBridge=sourceFiles.find(([path])=>path.endsWith('/bridge.rs'))[1]
+const serverBridge=sourceFiles.find(([path])=>path==='src-tauri/src/bridge.rs')[1]
 const serverAutomation=sourceFiles.find(([path])=>path.endsWith('/bridge/automation_commands.rs'))[1]
 const serverSystem=sourceFiles.find(([path])=>path.endsWith('/bridge/system_commands.rs'))[1]
 assert.ok(serverSession.includes('session_delete:{id}') && serverSession.includes('.consume('))
@@ -104,5 +121,8 @@ assert.match(uiBridge,/snippetRemove: \(id: string, intent: string\)/)
 const acl=JSON.parse(readFileSync(join(root,'src-tauri/capabilities/default.json'),'utf8'))
 assert.deepEqual(acl.windows,['main'])
 assert.ok(!acl.remote)
+assert.notEqual(acl.local,false)
+assert.equal(acl.webviews,undefined,'main ACL cannot add a remote WebView selector')
 assert.ok(acl.permissions.includes('default-commands'))
+assert.deepEqual(devMain.permissions,acl.permissions,'dev/release main permissions must not drift')
 console.log(`NATIVE_LEGACY_SECURITY=PASS registered=${names.length} rust_source_guard=${guarded} remote_origin_guard=${remote} internal_unguarded=${internal} irreversible_ui_confirms=2 os_default_browser_native_consent=1`)

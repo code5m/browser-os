@@ -23,7 +23,7 @@
 
 import { readFileSync, existsSync, statSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { dirname, join, posix } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const RS_GLOB_ROOT = 'src-tauri/src'
@@ -68,7 +68,8 @@ function walk(dir, exts, out = []) {
   return out
 }
 
-const rel = (p) => posix.normalize(p.split(ROOT + '/')[1] || p)
+// Registry paths are repository-relative POSIX strings on every runner.
+const rel = (p) => relative(ROOT, p).split(sep).join('/')
 
 /** 扫描 Rust 中的 #[tauri::command] 函数名 */
 function scanRustCommands() {

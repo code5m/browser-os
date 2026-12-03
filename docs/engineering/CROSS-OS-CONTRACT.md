@@ -59,3 +59,16 @@ Vite 和 Cargo 分别获取 Git HEAD、分支、工作树状态。策略摘要�
 ## 尚待实施或实机核验
 
 完整平台能力接口（浏览器、下载、截图、恢复、文件授权的真实运行态组合）、全域重复业务扫描及需要平台证据的原生重构尚未完成。现有下载/恢复 Owner 保留，不能仅凭源码保证每个平台可用。macOS 的安全路径、隔离、TCC、WKWebView、安装/签名需独立实现和验收；不把现有占位适配器当作支持。发布级自动产物 SHA/PID 证据和跨平台原生/安装/GUI 验收均未执行。本轮状态 SOURCE_CANDIDATE / NOT_RUN / GUI_PENDING。
+
+
+## 专项第二轮：三个源码整改闭环（2026-12-03）
+
+基线 `c4bdaf790ec3aeb0d7b9115578aa9f20b2fe4fa1`。未运行编译、测试、CI、安装或 GUI。
+
+| ID | 已完成的源码事项 | 证据入口 | 验收 |
+|---|---|---|---|
+| CP-R2-01 | 四处 native 审计/门禁统一使用 repository-relative POSIX 路径，修复 Windows 路径分隔符导致的来源匹配和证据路径漂移 | inventory、capability boundaries、legacy security、legacy review generator | NOT_RUN |
+| CP-R2-02 | 冻结 remote telemetry 与 BFC ACL 的精确命令和 capability 范围；核对 dev/release main 权限一致性，阻止非 legacy 命令被误加入远程 ACL | tests/check-native-legacy-security.mjs | NOT_RUN |
+| CP-R2-03 | Linux 安装/解包启动区分、实际 /proc/PID/exe 字节核验及 JSON 证据；Windows smoke 核对实际进程映像路径、磁盘摘要和启动时间 | scripts/verify-installed-client.sh、scripts/windows/verify-installed-browseros.ps1 | NOT_RUN / GUI_PENDING |
+
+Linux 的 package-process.json 仅为观察记录，不是签名或源码到产物的密码学证明。Windows 的进程映像路径加磁盘摘要不等于映射内存字节摘要。现有 Windows NSIS payload 验证及发布流程保持不变；完整发布清单、产物与 Git 构建指纹绑定和 macOS 原生验证仍需完成。任何 smoke 或 first-paint probe 都不得替代 GUI_PASS。

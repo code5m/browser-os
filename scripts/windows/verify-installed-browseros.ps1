@@ -198,6 +198,23 @@ try {
     $failureStage = 'window_timeout'
     throw 'WINDOW_SMOKE_PENDING: release process did not expose a top-level window.'
   }
+  # Validate the process we launched, not merely the executable path supplied
+  # by the caller. Windows observes the process image path and the on-disk
+  # file digest; this is not a hash of mapped executable memory.
+  $failureStage = 'verify_process_image'
+  $proc.Refresh()
+  if ($proc.HasExited) { throw 'WINDOW_SMOKE_PROCESS_EXITED' }
+  $observedExe = $proc.MainModule.FileName
+  if (-not [StringComparer]::OrdinalIgnoreCase.Equals($exe, [IO.Path]::GetFullPath($observedExe))) {
+    throw 'WINDOW_SMOKE_PROCESS_IMAGE_MISMATCH'
+  }
+  $observedHash = (Get-FileHash -LiteralPath $observedExe -Algorithm SHA256).Hash
+  if ($observedHash -cne $hash) { throw 'WINDOW_SMOKE_PROCESS_IMAGE_HASH_MISMATCH' }
+  $observedStartTime = $proc.StartTime.ToUniversalTime().ToString('o')
+  $proc.Refresh()
+  if ($proc.HasExited -or $proc.MainWindowHandle -ne $observedWindowHandle) {
+    throw 'WINDOW_SMOKE_PROCESS_OR_WINDOW_CHANGED'
+  }
   $failureStage = 'write_window_receipt'
   $report = [ordered]@{
     status = 'WINDOW_SMOKE_PASS_GUI_PENDING'
@@ -205,6 +222,96 @@ try {
     real_bfc_login_verified = $false
     executable = $exe
     sha256 = $hash
+    observed_process_image_sha256 = $observedHash
+    observed_process_start_utc = $observedStartTime
+    image_evidence_kind = 'process-image-path-and-on-disk-digest'
+    source_sha_claimed = if ($SourceSha -match '^[0-9a-f]{40}
+    window_handle = $observedWindowHandle.ToInt64()
+    window_title = $observedWindowTitle
+    started_at = $started.ToString('o')
+  }
+  if ($CaptureScreenshot) {
+    # Screenshot stays on the local device and can contain private account data.
+    try {
+      Add-Type -AssemblyName System.Drawing
+      $source = @'
+using System;
+using System.Runtime.InteropServices;
+public static class BrowserOSWindowRect {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")]
+  public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+}
+'@
+      Add-Type -TypeDefinition $source -ErrorAction Stop
+      $rect = New-Object BrowserOSWindowRect+RECT
+      # Capture only the same observed window if the process still owns it.
+      $proc.Refresh()
+      if ($proc.HasExited -or $proc.MainWindowHandle -ne $observedWindowHandle) {
+        throw 'Observed main window is no longer current; screenshot not captured.'
+      }
+      if (-not [BrowserOSWindowRect]::GetWindowRect($observedWindowHandle,[ref]$rect)) {
+        throw 'Cannot query main window rectangle'
+      }
+      $width = $rect.Right - $rect.Left
+      $height = $rect.Bottom - $rect.Top
+      if ($width -lt 300 -or $height -lt 200) {
+        throw "Window suspiciously small: $width x $height"
+      }
+      $bitmap = [System.Drawing.Bitmap]::new($width,$height)
+      $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+      try {
+        $graphics.CopyFromScreen($rect.Left,$rect.Top,0,0,$bitmap.Size)
+        $output = Join-Path $EvidenceDir "browseros-window-pid$($proc.Id).png"
+        $bitmap.Save($output,[System.Drawing.Imaging.ImageFormat]::Png)
+        $report.screenshot_local_only = $output
+        $report.window_width = $width
+        $report.window_height = $height
+      } finally {
+        $graphics.Dispose()
+        $bitmap.Dispose()
+      }
+    } catch {
+      $report.screenshot_pending_reason = $_.Exception.Message
+    }
+  }
+  $evidencePath = Join-Path $EvidenceDir "browseros-window-pid$($proc.Id).json"
+  $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $evidencePath -Encoding utf8
+  Write-Host ($report | ConvertTo-Json -Depth 5)
+} catch {
+  $originalError = $_
+  $failure = [ordered]@{
+    status = 'WINDOW_SMOKE_FAILED_GUI_PENDING'
+    gui_pass = $false
+    real_bfc_login_verified = $false
+    stage = $failureStage
+    executable = $exe
+    sha256 = $hash
+    pid = if ($null -ne $proc) { $proc.Id } else { $null }
+    exit_code = $exitCode
+    timeout_seconds = $TimeoutSeconds
+    started_at = $started.ToString('o')
+    finished_at = (Get-Date).ToString('o')
+    error = $originalError.Exception.Message
+  }
+  try {
+    $failurePath = Join-Path $EvidenceDir "browseros-window-failure-$([guid]::NewGuid().ToString('N')).json"
+    [IO.File]::WriteAllText($failurePath, ($failure | ConvertTo-Json -Depth 5),
+      [Text.UTF8Encoding]::new($false))
+    Write-Host "Windows smoke failure evidence: $failurePath"
+  } catch {
+    Write-Warning "Could not save Windows smoke failure evidence: $($_.Exception.Message)" -WarningAction Continue
+  }
+  throw $originalError
+} finally {
+  # Only stop this script's process when explicitly requested. Never stop
+  # other BrowserOS or unrelated user processes.
+  if ($StopLaunched -and $proc -and -not $proc.HasExited) {
+    Stop-Process -Id $proc.Id -ErrorAction SilentlyContinue
+  }
+}
+) { $SourceSha } else { $null }
     pid = $proc.Id
     window_handle = $observedWindowHandle.ToInt64()
     window_title = $observedWindowTitle
