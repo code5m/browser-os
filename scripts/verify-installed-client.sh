@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="mvp-browser-os"
 DEB_DIR="$ROOT/src-tauri/target/release/bundle/deb"
 DEB_PATH=""
-EXTRACT_DIR="${TMPDIR:-/tmp}/mvp-browser-os-verify-deb"
+EXTRACT_DIR=""
 LOG_FILE="${TMPDIR:-/tmp}/mvp-browser-os-verify-startup.log"
 EXTRACTED_BIN="$EXTRACT_DIR/usr/bin/$APP_NAME"
 INSTALLED_BIN="/usr/bin/$APP_NAME"
@@ -55,7 +55,6 @@ stop_owned_client() {
   local pid="$OWN_PID" attempt
   [[ -n "$pid" ]] || return 0
   # This is the child launched by this script. Do not retry or escalate TERM.
-  OWN_PID=""
   if kill -0 "$pid" 2>/dev/null; then
     kill -TERM "$pid" 2>/dev/null || true
     for ((attempt = 0; attempt < 20; attempt++)); do
@@ -68,10 +67,15 @@ stop_owned_client() {
     fi
   fi
   wait "$pid" 2>/dev/null || true
+  OWN_PID=""
 }
 
 cleanup() {
-  stop_owned_client || true
+  # Remove only the directory allocated by this invocation, and only after
+  # its client has stopped. Never remove a caller-supplied extraction path.
+  if stop_owned_client && [[ -n "$EXTRACT_DIR" && -d "$EXTRACT_DIR" ]]; then
+    rm -rf -- "$EXTRACT_DIR"
+  fi
 }
 trap cleanup EXIT
 
@@ -305,6 +309,7 @@ fi
 if [[ ! -f "$DEB_PATH" ]]; then
   fail "Deb package not found: $DEB_PATH"
   hint "Run: npm run tauri -- build --bundles deb"
+  exit 1
 else
   ok "Deb package exists: $DEB_PATH"
 fi
@@ -375,7 +380,7 @@ if [[ -n "$PROCESS_LIST" ]]; then
   printf '%s\n' "$PROCESS_LIST" | while read -r pid rest; do
     [[ -z "$pid" ]] && continue
     EXE="$(readlink "/proc/$pid/exe" 2>/dev/null || printf '<unreadable>')"
-    printf '       pid=%s exe=%s cmd=%s\n' "$pid" "$EXE" "$rest"
+    printf '       pid=%s exe=%s\n' "$pid" "$EXE"
   done
   hint "Close the app from the UI, or run: kill <pid>"
   hint "Then rerun this script so the cold-start check is not hijacked by an old instance."
