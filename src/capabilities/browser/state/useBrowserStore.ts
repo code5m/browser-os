@@ -3,6 +3,7 @@ import { ref, reactive, computed, nextTick, watch } from "vue";
 import { bridge, isRendererDownloadObservation, type RendererRecoveryTarget, type RendererReopenTarget, type RendererParkTarget, type RendererState, type RendererDownloadObservation } from "../../../bridge";
 import { WEBVIEW_FREEZE_JS, WEBVIEW_UNFREEZE_JS } from "../../../utils/webviewFreeze";
 import { isBrowserResourceAllowed } from "../resource/guard";
+import { projectDownloadCapability, validDomainRecoveryTarget, validRendererRecoveryTarget, sameRendererRecoveryTarget, type DownloadCapability } from "../../../application/browserRuntimeContract.mjs";
 import { useLayoutStore } from "../../../stores/useLayoutStore";
 import { classifyNativeTabLoadFailure, recentNativeTabLoadFailure, type NativeTabLoadFailureRecord } from "../model/nativeTabLoadFailure.mjs";
 import { recordRecentUrl } from "../../../composables/recentsNav";
@@ -31,6 +32,10 @@ export const useBrowserStore = defineStore("browser", () => {
   const activeTabId = ref("");
   const nativeTabFailures = new Map<string, NativeTabLoadFailureRecord>();
   const isolatedRendererMode = ref(false);
+  const nativeDownloadCapability = ref<DownloadCapability>({mode:"unknown",adapter:null});
+  // A missing reply is unknown, not embedded mode. Keep one read-only
+  // projection of the reconciled native owner; no second download manager.
+  const downloadCapability = computed(() => nativeDownloadCapability.value);
   const rendererStates = reactive(new Map<string, RendererState | "unknown">());
   const rendererDownloads = reactive(new Map<string, RendererDownloadObservation>());
   // Advisory last native receipt only, never a visibility controller input.
@@ -88,7 +93,7 @@ export const useBrowserStore = defineStore("browser", () => {
       rendererStates.set(id, view.renderer_state);
       rendererVisibilityLabels.delete(id);
       const visibility = view.renderer_last_visibility_receipt;
-      if (visibility && view.renderer_recovery_target?.id === id
+      if (visibility && validRendererRecoveryTarget(view.renderer_recovery_target,id)
           && typeof visibility.visible === "boolean"
           && (view.renderer_state === "ready" || view.renderer_state === "loading")
           && ((visibility.source === "windows_dwm" && visibility.compositor_barrier === true)
@@ -98,7 +103,7 @@ export const useBrowserStore = defineStore("browser", () => {
           + (visibility.visible ? "显示" : "隐藏") + "（非实时像素证据）");
       }
       const download = view.renderer_download;
-      if (isRendererDownloadObservation(download) && view.renderer_recovery_target?.id === id
+      if (isRendererDownloadObservation(download) && validRendererRecoveryTarget(view.renderer_recovery_target,id)
           && view.renderer_recovery_target?.pid === download.pid
           && view.renderer_recovery_target?.spawn_epoch === download.spawn_epoch) {
         rendererDownloads.set(id, download);
@@ -192,8 +197,13 @@ export const useBrowserStore = defineStore("browser", () => {
         tabRecoveryMessage.value = "当前没有已确认的重启选项，请先核对页签状态。";
         return null;
       }
-      return { epoch: view.epoch, sequence: view.next_sequence, ticket: view.receipt?.ticket ?? null,
+      const target = { epoch: view.epoch, sequence: view.next_sequence, ticket: view.receipt?.ticket ?? null,
         scope: view.recovery_scope };
+      if (!validDomainRecoveryTarget(target)) {
+        tabRecoveryMessage.value = "原生故障域身份无效，未开放恢复操作。";
+        return null;
+      }
+      return target;
     } catch {
       tabRecoveryMessage.value = "无法核对原生故障域，未请求重启。";
       return null;
@@ -201,9 +211,16 @@ export const useBrowserStore = defineStore("browser", () => {
   }
 
   async function requestNativeDomainRecovery(target: DomainRecoveryTarget) {
-    if (!tabRecoveryRequired.value || tabRecoveryBusy.value) return;
+    if (!tabRecoveryRequired.value || tabRecoveryBusy.value || !validDomainRecoveryTarget(target)) return;
     tabRecoveryBusy.value = true;
     try {
+      const current = await bridge.inspectTabMutation();
+      if (current.domain_recovery_available !== true || current.epoch !== target.epoch
+          || current.next_sequence !== target.sequence || (current.receipt?.ticket ?? null) !== target.ticket
+          || current.recovery_scope !== target.scope) {
+        tabRecoveryMessage.value = "原恢复确认已失效，请重新核对故障域。";
+        return;
+      }
       await bridge.requestTabDomainRecovery(target.epoch, target.sequence, target.ticket, target.scope);
       tabRecoveryMessage.value = target.scope === "renderer"
         ? "已请求回收原故障页签进程；核对回执后可重新激活，不会重放原操作。"
@@ -239,6 +256,7 @@ export const useBrowserStore = defineStore("browser", () => {
   async function recoverNativeTabs(allowCancellation = true) {
     if (tabRecoveryBusy.value) return;
     tabRecoveryBusy.value = true;
+    nativeDownloadCapability.value = {mode:"unknown",adapter:null};
     ++metadataEpoch;
     // Recovery supersedes all queued user intents. Do not dispatch one while
     // the native snapshot is being reconciled.
@@ -314,6 +332,7 @@ export const useBrowserStore = defineStore("browser", () => {
         if (!byId.has(id)) nativeTabFailures.delete(id);
       }
       isolatedRendererMode.value = view.isolated_renderer_mode === true;
+      nativeDownloadCapability.value = projectDownloadCapability(view);
       if (isolatedRendererMode.value) {
         for (const id of byId.keys()) rendererStates.set(id, "unknown");
       }
@@ -537,7 +556,7 @@ export const useBrowserStore = defineStore("browser", () => {
       layout.showToast("无法核实独立页签原生身份，未请求回收。");
       return null;
     }
-    if (view.renderer_recovery_target?.id === id) return view.renderer_recovery_target;
+    if (validRendererRecoveryTarget(view.renderer_recovery_target,id)) return view.renderer_recovery_target;
     layout.showToast(view.renderer_state === "cleanup_pending"
       ? "原进程域尚在回收中，请等待并重新核对。"
       : "该页签当前没有独立宿主，可尝试重新激活。");
@@ -656,7 +675,16 @@ export const useBrowserStore = defineStore("browser", () => {
   async function retireRenderer(target: RendererRecoveryTarget) {
     try {
       await mutateTabs(async () => {
-        if (!isBrowserResourceAllowed() || !tabs.some(tab => tab.id === target.id)) return;
+        if (!isBrowserResourceAllowed() || !isolatedRendererMode.value
+            || !validRendererRecoveryTarget(target,target.id)) return;
+        const tab = tabs.find(item => item.id === target.id);
+        if (!tab) return;
+        const view = await refreshRendererState(target.id);
+        if (!sameRendererRecoveryTarget(view?.renderer_recovery_target,target)
+            || !tabs.some(item => item === tab)) {
+          layout.showToast("原页签进程身份已变化，未执行回收，请重新核对。");
+          return;
+        }
         clearRendererState(target.id);
         rendererStates.set(target.id, "unknown");
         await bridge.retireRenderer(target);
@@ -1262,6 +1290,7 @@ export const useBrowserStore = defineStore("browser", () => {
     isBrowserVisible,
     tabNativeState,
     isolatedRendererMode,
+    downloadCapability,
     rendererUnavailable,
     rendererWindowUnavailable,
     rendererStateLabel,

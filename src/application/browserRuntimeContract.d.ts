@@ -1,0 +1,11 @@
+import type { DownloadTaskTarget, DownloadTaskView, DownloadHistoryView, RendererRecoveryTarget } from "../bridge";
+export type DownloadCapability = {mode:"unknown"|"unsupported";adapter:null}|{mode:"embedded"|"isolated";adapter:"webkitgtk"|"webview2"};
+export type DomainRecoveryTarget = {epoch:string;sequence:string;ticket:string|null;scope:"renderer"|"application"};
+export function projectDownloadCapability(view: unknown): DownloadCapability;
+export function canQueryDownloads(capability: DownloadCapability): boolean;
+export function validDownloadTarget(target: unknown, capability: DownloadCapability): target is DownloadTaskTarget;
+export function validDownloadTaskView(view: unknown, target: DownloadTaskTarget, capability: DownloadCapability, dispatched?: boolean): view is DownloadTaskView;
+export function validDownloadHistory(view: unknown): view is DownloadHistoryView;
+export function validRendererRecoveryTarget(target: unknown, id: string): target is RendererRecoveryTarget;
+export function sameRendererRecoveryTarget(current: unknown, reviewed: unknown): boolean;
+export function validDomainRecoveryTarget(target: unknown): target is DomainRecoveryTarget;

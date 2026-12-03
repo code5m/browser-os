@@ -862,6 +862,9 @@ pub(crate) struct OwnerView {
     renderer_reopen_target: Option<RendererReopenTarget>,
     isolated_renderer_mode: bool,
     isolated_renderer_mode_reason: &'static str,
+    // Adapter availability is not proof that a particular WebView registered
+    // its download listener. Each task query must still establish that fact.
+    download_tracking_adapter: Option<&'static str>,
     renderer_state: Option<&'static str>,
     renderer_last_visibility_receipt: Option<crate::grid_ipc::NativeWindowReceipt>,
     // Advisory native counts, not per-transfer state or filesystem access.
@@ -875,10 +878,31 @@ pub(crate) struct OwnerView {
     #[serde(skip_serializing_if = "Option::is_none")]
     download_history_saved: Option<bool>,
 }
+fn download_tracking_adapter() -> Option<&'static str> {
+    if cfg!(target_os = "linux") {
+        Some("webkitgtk")
+    } else if cfg!(target_os = "windows") {
+        Some("webview2")
+    } else {
+        None
+    }
+}
+
+fn recovery_scope(state: &Owner) -> Option<&'static str> {
+    if state.local_renderer_recovery().is_some() {
+        Some("renderer")
+    } else if supervisor_ready() && state.recovery_target(Instant::now()).is_some() {
+        Some("application")
+    } else {
+        None
+    }
+}
+
 fn snapshot(app: &AppHandle) -> Result<OwnerView, String> {
     let mut view = {
         let mut state = owner()?;
         state.expire_prepared();
+        let scope = recovery_scope(&state);
         OwnerView {
             epoch: state.epoch.clone(),
             next_sequence: state.next_sequence.to_string(),
@@ -887,20 +911,14 @@ fn snapshot(app: &AppHandle) -> Result<OwnerView, String> {
             internal_active: state.internal_active,
             active_known: false,
             active_tab_id: None,
-            domain_recovery_available: state.local_renderer_recovery().is_some()
-                || (supervisor_ready() && state.recovery_target(Instant::now()).is_some()),
-            recovery_scope: if state.local_renderer_recovery().is_some() {
-                Some("renderer")
-            } else if supervisor_ready() && state.recovery_target(Instant::now()).is_some() {
-                Some("application")
-            } else {
-                None
-            },
+            domain_recovery_available: scope.is_some(),
+            recovery_scope: scope,
             renderer_recovery_target: None,
             renderer_park_target: None,
             renderer_reopen_target: None,
             isolated_renderer_mode: super::isolated_tabs::mode_enabled(),
             isolated_renderer_mode_reason: super::isolated_tabs::mode_reason(),
+            download_tracking_adapter: download_tracking_adapter(),
             renderer_state: None,
             renderer_last_visibility_receipt: None,
             renderer_download: None,
@@ -923,10 +941,9 @@ fn snapshot(app: &AppHandle) -> Result<OwnerView, String> {
         view.active_known = false;
         view.active_tab_id = None;
     }
-    if !state.matches_view(&view)
-        || (state.local_renderer_recovery().is_none()
-            && (!supervisor_ready() || state.recovery_target(Instant::now()).is_none()))
-    {
+    // Scope can disappear or change while metadata is collected. Never
+    // return a stale actionable scope, even if a different one is available.
+    if !state.matches_view(&view) || recovery_scope(&state) != view.recovery_scope {
         view.domain_recovery_available = false;
         view.recovery_scope = None;
     }
@@ -1452,8 +1469,8 @@ pub(crate) async fn tab_mutation(
                 let pid = pid.filter(|v| *v > 0).ok_or("DOWNLOAD_OWNER_STALE")?;
                 let epoch = spawn_epoch
                     .as_deref()
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .filter(|v| *v > 0)
+                    .and_then(|text| text.parse::<u64>().ok()
+                        .filter(|v| *v > 0 && v.to_string() == text))
                     .ok_or("DOWNLOAD_OWNER_STALE")?;
                 let binding = app
                     .state::<crate::AppState>()
@@ -2121,6 +2138,7 @@ mod tests {
             renderer_reopen_target: None,
             isolated_renderer_mode: false,
             isolated_renderer_mode_reason: "fixture",
+            download_tracking_adapter: None,
             renderer_state: None,
             renderer_last_visibility_receipt: None,
             renderer_download: None,

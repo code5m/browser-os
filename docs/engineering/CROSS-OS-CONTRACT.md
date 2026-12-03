@@ -72,3 +72,16 @@ Vite 和 Cargo 分别获取 Git HEAD、分支、工作树状态。策略摘要�
 | CP-R2-03 | Linux 安装/解包启动区分、实际 /proc/PID/exe 字节核验及 JSON 证据；Windows smoke 核对实际进程映像路径、磁盘摘要和启动时间 | scripts/verify-installed-client.sh、scripts/windows/verify-installed-browseros.ps1 | NOT_RUN / GUI_PENDING |
 
 Linux 的 package-process.json 仅为观察记录，不是签名或源码到产物的密码学证明。Windows 的进程映像路径加磁盘摘要不等于映射内存字节摘要。现有 Windows NSIS payload 验证及发布流程保持不变；完整发布清单、产物与 Git 构建指纹绑定和 macOS 原生验证仍需完成。任何 smoke 或 first-paint probe 都不得替代 GUI_PASS。
+
+
+## 专项第三轮：浏览器运行态契约（2026-12-03）
+
+基线 `9cc9c4ebeaada1b3884830787d90eb8afe572ab4`。三个独立源码事项如下；所有回归源码 NOT_RUN。
+
+| ID | 实际修改 | 验收状态 |
+|---|---|---|
+| CP-R3-01 | Rust Browser Owner 声明已编入的下载适配器，前端从已核对 Owner 快照投影 unknown/unsupported/embedded/isolated；旧客户端缺字段不猜测普通模式，不显示可操作下载入口 | NOT_RUN |
+| CP-R3-02 | 下载任务和历史共享严格运行时校验（平台、任务 ID、u64、文件名、历史去重、状态及允许的控制集合）；重新查询库存撤销旧任务确认，保留原生准入复查与未知结果语义 | NOT_RUN |
+| CP-R3-03 | 故障域快照二次核对相同 scope；确认前复查 epoch/sequence/ticket/scope，单页签回收前复查 PID/代次与逻辑页签身份；不自动替换用户已确认目标 | NOT_RUN |
+
+复用 `tab_mutation`、原有 download adapter、现有 Browser Store；不新增 IPC 命令，不改变原生热路径、权限或 CI 工作流。适配器声明仅表示代码具备查询路径，不证明实际监听注册、每个下载对象支持控制或完整平台 GUI 可用。macOS 下载原生适配尚未实现；截图能力、全域重复业务收敛、发布证据及三平台实际验收仍需独立完成。

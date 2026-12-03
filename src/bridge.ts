@@ -138,6 +138,7 @@ type TabOwnerView = {
   renderer_reopen_target?: RendererReopenTarget | null;
   isolated_renderer_mode?: boolean;
   isolated_renderer_mode_reason?: string;
+  download_tracking_adapter?: "webkitgtk" | "webview2" | null;
   renderer_state?: RendererState | null;
   /** Last native window-system receipt, not live pixel/occlusion proof. */
   renderer_last_visibility_receipt?: {

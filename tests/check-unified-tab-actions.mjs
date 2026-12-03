@@ -7,6 +7,7 @@ import { parse as parseSfc } from "@vue/compiler-sfc";
 import { createTabCoordinator } from "../src/application/tabCoordinator.mjs";
 import { projectTabResources } from "../src/application/tabResourceProjection.mjs";
 import * as documentPaths from "../src/application/documentPaths.mjs";
+import * as browserRuntimeContract from "../src/application/browserRuntimeContract.mjs";
 
 // Exercise the actual Layout/Browser owners with controlled native completions.
 // This does not run Tauri, install an application, or infer native GUI acceptance.
@@ -68,6 +69,7 @@ function fixture(options = {}) {
   };
   const browserModule = owner("src/capabilities/browser/state/useBrowserStore.ts", {
     "../../../bridge": { bridge: native },
+    "../../../application/browserRuntimeContract.mjs": browserRuntimeContract,
     "../../../utils/nativeSurfaceSync": owner("src/utils/nativeSurfaceSync.ts", {}),
     "../../../utils/webviewFreeze": { WEBVIEW_FREEZE_JS: "", WEBVIEW_UNFREEZE_JS: "" },
     "../resource/guard": { isBrowserResourceAllowed: () => availability.browser },
@@ -234,20 +236,24 @@ function callerView(store) {
   await assert.rejects(browser.tabNew("https://new.test"), /TAB_NATIVE_OPERATION_STALLED/);
   assert.ok(!calls.some(([kind]) => kind === "new" || kind === "close"));
   let requested = [];
+  const epoch = "12345678-1234-4234-8234-123456789abc";
+  const ticket = "12345678-1234-4234-8234-123456789abd";
   native.requestTabDomainRecovery = async (...args) => { requested.push(args); };
   assert.equal(await browser.inspectNativeDomainRecovery(), null);
   assert.deepEqual(requested, []);
-  native.inspectTabMutation = async () => ({epoch:"reload-epoch",next_sequence:"7",
-    internal_active:false,active_known:false,active_tab_id:null,
-    domain_recovery_available:true,receipt:{ticket:"old-ticket",phase:"unknown"}});
+  const reviewedView = {epoch,next_sequence:"7",internal_active:false,active_known:false,active_tab_id:null,
+    domain_recovery_available:true,recovery_scope:"application",receipt:{ticket,phase:"unknown"}};
+  native.inspectTabMutation = async () => reviewedView;
   const target = await browser.inspectNativeDomainRecovery();
-  assert.equal(target.ticket, "old-ticket");
+  assert.equal(target.ticket, ticket);
   assert.deepEqual(requested, [], "inspection must not request a restart");
-  native.inspectTabMutation = async () => ({epoch:"reload-epoch",next_sequence:"8",
-    domain_recovery_available:true,recovery_scope:"renderer",receipt:{ticket:"different-ticket",phase:"unknown"}});
+  native.inspectTabMutation = async () => ({...reviewedView,next_sequence:"8",recovery_scope:"renderer"});
   await browser.requestNativeDomainRecovery(target);
-  assert.deepEqual(requested, [["reload-epoch","7","old-ticket","application"]],
-    "confirmation must carry the inspected target, not a silently substituted one");
+  assert.deepEqual(requested, [], "stale confirmation must not dispatch a restart");
+  native.inspectTabMutation = async () => reviewedView;
+  await browser.requestNativeDomainRecovery(target);
+  assert.deepEqual(requested, [[epoch,"7",ticket,"application"]],
+    "confirmation carries the original inspected target after exact recheck");
   assert.equal(browser.tabRecoveryRequired, true, "a request is not a domain exit receipt");
 }
 {
