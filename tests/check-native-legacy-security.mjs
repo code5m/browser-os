@@ -48,6 +48,42 @@ for(const name of ['list_dir','read_file','read_image_data_url','write_file','cr
   assert.ok(reviewed.has(name)&&defaultCommands.has(name),`missing reviewed main-window command: ${name}`);
 }
 assert.ok(guardedNames.size>=56,'runtime caller audit must not regress to an empty scan');
+// Reverse reconciliation: a reviewed name must have a real literal guard call,
+// an explicit registry entry, main ACL and no remote ACL. Registration alone
+// never grants access, and no new runtime review is inferred from an ACL.
+const registryText=readFileSync(join(root,'docs/architecture/native-boundary/native-commands.yaml'),'utf8');
+const registryGuarded=new Set();
+let commandName=null;
+for(const line of registryText.split(/\r?\n/)){
+  const name=line.match(/^ {2}([a-z][a-z0-9_]*):\s*$/);
+  if(name){commandName=name[1];continue;}
+  if(/^\S/.test(line))commandName=null;
+  if(/^ {4}runtime_guard:\s*/.test(line)){
+    assert.ok(commandName,'runtime_guard outside command entry');
+    assert.match(line,/^ {4}runtime_guard: "legacy-main"\s*$/);
+    assert.ok(!registryGuarded.has(commandName),'duplicate runtime_guard '+commandName);
+    registryGuarded.add(commandName);
+  }
+}
+const sorted=set=>[...set].sort();
+assert.deepEqual(sorted(reviewed),sorted(guardedNames),'runtime allowlist and literal callsites drift');
+assert.deepEqual(sorted(reviewed),sorted(registryGuarded),'runtime allowlist and explicit registry review drift');
+for(const permissionFile of ['remote-collect.toml','bfc-readback.toml']){
+  const remoteText=readFileSync(join(root,'src-tauri/permissions',permissionFile),'utf8');
+  const body=remoteText.match(/commands\.allow\s*=\s*\[([\s\S]*?)\]/)?.[1];
+  assert.notEqual(body,undefined,'missing remote ACL '+permissionFile);
+  for(const match of body.matchAll(/"([a-z][a-z0-9_]*)"/g)){
+    assert.ok(!reviewed.has(match[1]),'main-reviewed command exposed in remote ACL: '+match[1]);
+  }
+}
+for(const capFile of ['browser-remote.json','bfc-readback.json']){
+  const cap=JSON.parse(readFileSync(join(root,'src-tauri/capabilities',capFile),'utf8'));
+  assert.ok(!cap.permissions.includes('default-commands'),'remote capability exposes main ACL: '+capFile);
+}
+const devMain=JSON.parse(readFileSync(join(root,'src-tauri/dev-capabilities/main.json'),'utf8'));
+assert.deepEqual(devMain.windows,['main']);
+assert.deepEqual(devMain.remote?.urls,['http://localhost:1421/*']);
+assert.ok(devMain.permissions.includes('default-commands'));
 assert.match(readFileSync(join(root,'src/capabilities/script/state/useSnippetStore.ts'),'utf8'),/window\.confirm\(/)
 assert.match(readFileSync(join(root,'src/capabilities/session/state/useSessionStore.ts'),'utf8'),/window\.confirm\(/)
 const serverSession=sourceFiles.find(([path])=>path.endsWith('/capabilities/session/commands.rs'))[1]
@@ -68,4 +104,5 @@ assert.match(uiBridge,/snippetRemove: \(id: string, intent: string\)/)
 const acl=JSON.parse(readFileSync(join(root,'src-tauri/capabilities/default.json'),'utf8'))
 assert.deepEqual(acl.windows,['main'])
 assert.ok(!acl.remote)
+assert.ok(acl.permissions.includes('default-commands'))
 console.log(`NATIVE_LEGACY_SECURITY=PASS registered=${names.length} rust_source_guard=${guarded} remote_origin_guard=${remote} internal_unguarded=${internal} irreversible_ui_confirms=2 os_default_browser_native_consent=1`)

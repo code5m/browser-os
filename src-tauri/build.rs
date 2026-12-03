@@ -46,7 +46,48 @@ fn prepare_windows_lsp_runtime() {
     );
 }
 
+// Use independent native source provenance; do not copy the frontend stamp.
+fn source_identity() {
+    use std::process::Command;
+    let repo = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"))
+        .parent().expect("repository").to_path_buf();
+    let git = |args: &[&str]| -> Option<String> {
+        let out = Command::new("git").args(args).current_dir(&repo).output().ok()?;
+        if !out.status.success() { return None; }
+        Some(String::from_utf8(out.stdout).ok()?.trim().to_owned())
+    };
+    // Support ordinary checkouts, worktrees and detached CI checkouts.
+    for name in ["HEAD", "index", "packed-refs"] {
+        if let Some(path) = git(&["rev-parse", "--git-path", name]) {
+            println!("cargo:rerun-if-changed={}", repo.join(path).display());
+        }
+    }
+    if let Some(reference) = git(&["symbolic-ref", "--quiet", "HEAD"]) {
+        if let Some(path) = git(&["rev-parse", "--git-path", &reference]) {
+            println!("cargo:rerun-if-changed={}", repo.join(path).display());
+        }
+    }
+    for input in ["src", "permissions", "capabilities", "dev-capabilities",
+        "../src", "../vite.config.ts", "../package.json", "../docs/architecture/native-boundary/native-commands.yaml"] {
+        println!("cargo:rerun-if-changed={input}");
+    }
+    let commit = git(&["rev-parse", "HEAD"])
+        .filter(|s| (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .unwrap_or_default();
+    let branch = git(&["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .filter(|s| !s.chars().any(char::is_control)).unwrap_or_default();
+    let tree = match git(&["status", "--porcelain", "--untracked-files=normal"]) {
+        Some(s) if s.is_empty() => "clean",
+        Some(_) => "dirty",
+        None => "unknown",
+    };
+    println!("cargo:rustc-env=BROWSEROS_BUILD_COMMIT={commit}");
+    println!("cargo:rustc-env=BROWSEROS_BUILD_BRANCH={branch}");
+    println!("cargo:rustc-env=BROWSEROS_BUILD_TREE={tree}");
+}
+
 fn main() {
+    source_identity();
     // Vite uses hashed asset names. Track the directory recursively so a new
     // frontend build cannot silently reuse a binary with stale embedded assets.
     println!("cargo:rerun-if-changed=../dist");

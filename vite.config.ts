@@ -2,12 +2,13 @@ import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { compactXtermPrivateChunk } from "./scripts/compact-xterm-private-chunk.mjs";
 import { compactVueScopeIds } from "./scripts/compact-vue-scope-ids.mjs";
+import { frontendBuildIdentity } from "./scripts/browseros-build-identity.mjs";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [vue(), compactXtermPrivateChunk(), compactVueScopeIds()],
   // All 71 in-repository Vue SFCs use <script setup>; omit unused Options API
   // support from the production runtime rather than raising bundle-size limits.
-  define: { __VUE_OPTIONS_API__: false },
+  define: { __VUE_OPTIONS_API__: false, __BROWSEROS_FRONTEND_BUILD__: JSON.stringify(frontendBuildIdentity(mode)) },
   clearScreen: false,
   server: {
     port: 1421,
@@ -83,4 +84,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

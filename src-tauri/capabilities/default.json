@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "默认能力：主窗口 + 浏览器子窗口均可调桥命令与终端",
+  "description": "默认能力：仅本地主窗口；远程子 WebView 使用单独的受限权限集",
   "windows": [
     "main"
   ],

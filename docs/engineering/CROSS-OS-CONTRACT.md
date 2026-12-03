@@ -1,0 +1,61 @@
+# BrowserOS 跨操作系统契约与验收矩阵
+
+适用 Windows / Linux / macOS 预适配。来源基线 `a6bf96b86866b3e9f3c547e77713a08a75da81de`；本轮仅源码候选整改，未运行构建、测试、门禁、安装或 Actions。保留 ADR-20261125 和现有锁定规则。
+
+## 共享边界与平台差异
+
+| 域 | 共享权威 | 平台适配边界 | 当前状态 |
+|---|---|---|---|
+| Browser | Rust Browser Owner、页签状态与回执 | WebView2 / WebKitGTK / WKWebView | Windows/Linux 已有实现，macOS 未验收 |
+| 文件 | Workspace Owner、授权根、冲突与草稿保护 | Windows 句柄、Linux 文件描述符、macOS 安全访问待专项 | 不承诺任意外部写者 CAS |
+| 下载 | Native download observation、历史与任务状态 | 各 WebView 下载接口；controls 以实际任务返回为准 | 不根据 OS 猜测暂停/取消；未知终态不冒充完成 |
+| 恢复 | 原生回执、代次、权威故障域 | 进程监管与隔离 | 未确认故障或无恢复资格不得开放按钮 |
+| 资源 | 共享预算与调度 | Windows Job Object、Linux cgroup、macOS 待验证 | 不宣称等价硬上限 |
+| AI / MCP / Skills | 现有 Foundation、Owner、模型/工具/审批契约 | 系统执行、凭证、进程传输 | 不新增第三运行时 |
+| Git / DB / 终端 | 原有 Capability Owner / public API | 平台进程和受保护存储 | 不复制业务 Store |
+| 窗口 / 快捷键 | Vue Shell、逻辑像素、操作语义 | Win32、GTK、AppKit | 锁定 GTK 热路径保留 |
+| 发布 | 同一源码、证据绑定、独立验收 | NSIS/MSI、DEB/RPM、DMG/PKG 目标 | macOS 未发布、未验证 |
+
+## 源码门禁
+
+- `native-commands.yaml` 中 `runtime_guard: "legacy-main"` 仅记录已进入现有明确审核集合的 69 个命令；不等于所有命令均获得授权。新增命令需显式审核，不能从登记或 ACL 自动生成运行时授权。
+- 现有 inventory、command-set consistency、native legacy security 三组门禁共同覆盖 Rust 定义/注册、前端调用、权限与已审查运行时 guard；新增正反向一致性、远程 ACL 不得包含 main-only 命令、dev main 限定回环地址检查。它们是静态契约检查，不是完整运行时安全证明。
+- `npm run check:os-platform-contract` 运行上述既有门禁及诊断投影回归。保留 `check:multiplatform` 作为内容发布平台检查，不混淆操作系统。
+- 不修改工作流触发器、门禁阈值、Rust Owner 或锁定原生 WebView 布局与生命周期。Windows/Linux 工作流继续复用既有 `windows-linux-v2-experimental.yml` 和 Developer Feedback；macOS 新 lane 必须在实际目标机验证后登记。
+
+## 构建指纹与发布证据
+
+Vite 和 Cargo 分别获取 Git HEAD、分支、工作树状态。策略摘要为有序文件路径和 LF 规范化内容的 SHA-256。原生通过已经受限的 resource_stats 返回只读元数据，不扩张 IPC 授权。运行时显示实际目标 OS/arch、Rust crate 版本、渲染 IPC 协议、构建模式及引擎家族（不是引擎实测版本）。无 Git、dirty、debug、缺字段均不能判为正式一致。指纹相同仅证明所报告源码/策略匹配，不是签名、产物校验或 GUI PASS。
+
+发布必须分别记录每个平台：源 commit、前端/原生指纹、协议、构建模式、安装包 SHA-256、安装入口及运行 PID、安装后冷启动证据、验证日志、GUI 截图。不同 OS 的二进制哈希不要求相同；同一平台的安装包和实际安装产物证据必须匹配。不得删除用户数据来替代旧进程诊断。
+
+## 20 项验收（初始均 NOT_RUN）
+
+记录真实运行后填写证据链接、commit、产物 hash、时间与结果。macOS 为待接入目标，不计入 Windows/Linux PASS。
+
+| ID | 级别 | 操作及判据 | Windows | Linux | macOS |
+|---|---|---|---|---|---|
+| OS01 | P0 | 安装版冷启动、网页加载和真实绘制 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS02 | P0 | 新建/切换/关闭页签；普通关闭不弹窗 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS03 | P0 | 前进/后退/刷新；原生回执与网页实际状态 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS04 | P0 | 授权文本读取成功，未授权读取拒绝 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS05 | P0 | 目录访问及无权限诊断 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS06 | P0 | 图片预览懒加载、错误状态 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS07 | P0 | 中文/空格/Unicode 路径；大小写语义按文件系统 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS08 | P0 | 文件创建/保存/冲突；草稿保持 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS09 | P0 | 重命名/移动/删除与确认 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS10 | P0 | 越权、符号链接/重解析点、祖先替换拒绝 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS11 | P0 | 远程 tab/grid 调主窗口命令拒绝，受限回传正常 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS12 | P0 | 下载、取消、实际 controls 与未知终态 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS13 | P0 | 页签故障恢复、迟到回执、旧代次隔离 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS14 | P0 | 资源预算、进程退出与系统级限制证据 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS15 | P0 | 发布模式、前后端指纹、无 dev server、安装入口 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS16 | P0 | 覆盖升级，旧进程不接管，核对安装产物 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS17 | P1 | AI Agent、MCP、Skills、审批及取消 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS18 | P1 | 快捷键/窗口/默认浏览器真实动作 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS19 | P1 | 长时间运行与资源回收 | NOT_RUN | NOT_RUN | NOT_RUN |
+| OS20 | P1 | 高 DPI、多屏、窗口/网页几何 | NOT_RUN | NOT_RUN | NOT_RUN |
+
+## 尚待实施或实机核验
+
+完整平台能力接口（浏览器、下载、截图、恢复、文件授权的真实运行态组合）、全域重复业务扫描及需要平台证据的原生重构尚未完成。现有下载/恢复 Owner 保留，不能仅凭源码保证每个平台可用。macOS 的安全路径、隔离、TCC、WKWebView、安装/签名需独立实现和验收；不把现有占位适配器当作支持。发布级自动产物 SHA/PID 证据和跨平台原生/安装/GUI 验收均未执行。本轮状态 SOURCE_CANDIDATE / NOT_RUN / GUI_PENDING。

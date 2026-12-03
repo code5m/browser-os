@@ -189,7 +189,7 @@ pub(crate) fn renderer_label(index: u32) -> String {
     }
 }
 
-const RENDERER_PROTOCOL: &str = "browseros-renderer-v6";
+pub(crate) const RENDERER_PROTOCOL: &str = "browseros-renderer-v6";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct NativeDocumentStamp {

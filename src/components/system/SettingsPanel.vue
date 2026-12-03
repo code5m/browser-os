@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted, ref } from "vue";
+import { computed, defineAsyncComponent, onMounted, ref } from "vue";
+import type { NativeBuildIdentity } from "../../types";
+import { compareBuildIdentity, defaultBrowserAction, nativeErrorMessage, type FrontendBuildIdentity } from "../../application/platformDiagnostics.mjs";
 const EngineeringHealthPanel = defineAsyncComponent(() => import("./EngineeringHealthPanel.vue"));
 const AgentRuntimeExperimentPanel = defineAsyncComponent(() => import("./AgentRuntimeExperimentPanel.vue"));
 const AiConfiguration = defineAsyncComponent(() => import("./AiConfiguration.vue"));
@@ -11,6 +13,25 @@ import { useLayoutStore } from "../../stores/useLayoutStore";
 const settings = useSettingsStore();
 const healthOpen = ref(false);
 const layout = useLayoutStore();
+declare const __BROWSEROS_FRONTEND_BUILD__: FrontendBuildIdentity;
+const frontendIdentity = typeof __BROWSEROS_FRONTEND_BUILD__ === "undefined" ? null : __BROWSEROS_FRONTEND_BUILD__;
+const nativeIdentity = ref<NativeBuildIdentity | null>(null);
+const diagnosticBusy = ref(false);
+const buildStatus = computed(() => compareBuildIdentity(frontendIdentity, nativeIdentity.value));
+const browserAction = computed(() => defaultBrowserAction(nativeIdentity.value));
+const buildStatusText = computed(() => ({
+  unknown: "原生或前端构建信息不可用（旧客户端或读取失败）",
+  mismatch: "前端与原生构建指纹不匹配，请核对安装包及旧进程",
+  unverified: "来源或构建模式未能确认；不作为正式发布验收",
+  "matching-source": "源码提交与权限指纹一致（不代表已安装产物或 GUI 验收）",
+})[buildStatus.value]);
+async function refreshBuildIdentity() {
+  if (diagnosticBusy.value) return;
+  diagnosticBusy.value = true;
+  try { nativeIdentity.value = (await bridge.resourceStats()).build_identity ?? null; }
+  catch { nativeIdentity.value = null; }
+  finally { diagnosticBusy.value = false; }
+}
 
 // M1-4：默认浏览器设置。硬约束：只有在用户点击按钮并二次确认后才调用
 // set_default_browser；应用安装/启动路径绝不触碰系统默认浏览器。
@@ -22,13 +43,12 @@ async function refreshDefaultBrowser() {
   try {
     defaultBrowser.value = await bridge.getDefaultBrowser();
   } catch (e) {
-    defaultBrowser.value = "（查询失败）";
-    // eslint-disable-next-line no-console
-    console.warn("[settings] get_default_browser failed", e);
+    defaultBrowser.value = nativeErrorMessage(e, "无法查询系统默认浏览器");
   }
 }
 
 async function onSetDefault() {
+  if (browserAction.value === 'unknown' || browserAction.value === 'unsupported') return;
   if (!confirming.value) {
     confirming.value = true;
     return;
@@ -38,16 +58,24 @@ async function onSetDefault() {
   try {
     const intent = await bridge.nativeIssueIntent('set_default_browser');
     const desktop = await bridge.setDefaultBrowser(intent);
-    layout.showToast(`✅ 已设为默认浏览器（${desktop}）`);
+    if (desktop === "WINDOWS_DEFAULT_APPS_SETTINGS_OPENED") {
+      layout.showToast("已打开系统默认应用设置；请手动选择 BrowserOS 后重新查询");
+    } else {
+      layout.showToast("系统默认浏览器设置已提交，请核对查询结果");
+    }
     await refreshDefaultBrowser();
   } catch (e) {
-    layout.showToast("❌ 设为默认浏览器失败: " + String(e));
+    layout.showToast(nativeErrorMessage(e, "设为默认浏览器失败"));
   } finally {
     setting.value = false;
   }
 }
 
-onMounted(refreshDefaultBrowser);
+onMounted(async () => {
+  await refreshBuildIdentity();
+  if (browserAction.value === 'unsupported') defaultBrowser.value = '当前平台尚未实现';
+  else await refreshDefaultBrowser();
+});
 </script>
 
 <template>
@@ -117,22 +145,25 @@ onMounted(refreshDefaultBrowser);
       </div>
       <div class="setting-item">
         <label>设为默认</label>
-        <button class="default-btn" :disabled="setting" @click="onSetDefault">
+        <button v-if="browserAction === 'direct' || browserAction === 'system-settings'" class="default-btn" :disabled="setting || diagnosticBusy" @click="onSetDefault">
           {{
             setting
               ? "设置中…"
               : confirming
                 ? "确认修改系统默认浏览器？再次点击确认"
-                : "将本应用设为系统默认浏览器"
+                : browserAction === "system-settings" ? "打开系统默认应用设置" : "将本应用设为系统默认浏览器"
           }}
         </button>
+        <span v-if="browserAction === 'unsupported' || browserAction === 'unknown'" role="status">{{ browserAction === "unsupported" ? "当前平台尚未实现" : "原生能力未确认" }}</span>
         <button v-if="confirming" class="cancel-btn" @click="confirming = false">
           取消
         </button>
       </div>
       <div class="setting-desc">
-        仅点击上方按钮并二次确认后，才会通过 xdg-settings 修改系统默认浏览器
-        （仅接管 http/https 链接）；应用安装与启动过程不会自动更改。
+        <span v-if="browserAction === 'system-settings'">经二次确认后打开系统设置，由用户手动选择默认浏览器；打开设置并不代表已完成。</span>
+        <span v-else-if="browserAction === 'direct'">经二次确认后由原生系统适配器提交默认浏览器设置（仅 http/https）。</span>
+        <span v-else>当前能力不可用或尚未确认。</span>
+        应用安装与启动过程不会自动更改默认浏览器。
       </div>
     </div>
 
@@ -159,8 +190,22 @@ onMounted(refreshDefaultBrowser);
     <div class="settings-section">
       <div class="section-title">关于</div>
       <div class="setting-item">
-        <label>版本</label>
-        <span>v0.9.10</span>
+        <label>原生版本</label>
+        <span>{{ nativeIdentity?.version || "未知" }}</span>
+      </div>
+      <div class="setting-item"><label>操作系统</label><span>{{ nativeIdentity ? nativeIdentity.platform + " / " + nativeIdentity.arch : "未知" }}</span></div>
+      <div class="setting-item"><label>引擎类型</label><span>{{ nativeIdentity?.engine_family || "未知" }}</span></div>
+      <div class="setting-item"><label>渲染 IPC</label><span>{{ nativeIdentity?.renderer_protocol || "未知" }}</span></div>
+      <div class="setting-item"><label>构建模式</label><span>{{ frontendIdentity?.mode || "未知" }} / {{ nativeIdentity?.mode || "未知" }}</span></div>
+      <div class="setting-item"><label>源码分支</label><span class="build-value">{{ nativeIdentity?.branch || "未知或 detached" }}</span></div>
+      <div class="setting-item"><label>前端提交</label><span class="build-value">{{ frontendIdentity?.commit || "未知" }} · {{ frontendIdentity?.tree || "unknown" }}</span></div>
+      <div class="setting-item"><label>原生提交</label><span class="build-value">{{ nativeIdentity?.commit || "未知" }} · {{ nativeIdentity?.tree || "unknown" }}</span></div>
+      <div class="setting-item"><label>前端策略</label><span class="build-value">{{ frontendIdentity?.policy_sha256 || "未知" }}</span></div>
+      <div class="setting-item"><label>原生策略</label><span class="build-value">{{ nativeIdentity?.policy_sha256 || "未知" }}</span></div>
+      <div class="setting-item">
+        <span role="status" class="setting-desc">{{ buildStatusText }}</span>
+        <button type="button" class="default-btn" :disabled="diagnosticBusy" @click="refreshBuildIdentity">{{ diagnosticBusy ? "查询中…" : "刷新诊断" }}</button>
+        <button type="button" class="default-btn" :disabled="diagnosticBusy" @click="refreshDefaultBrowser">重新查询默认浏览器</button>
       </div>
     </div>
   </div>
@@ -235,6 +280,11 @@ onMounted(refreshDefaultBrowser);
   color: #2b6cb0;
   font-family: monospace;
   font-weight: 600;
+}
+.build-value {
+  font-family: monospace;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .mono-text {
   font-family: monospace;

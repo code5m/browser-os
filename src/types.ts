@@ -382,7 +382,22 @@ export interface ProcStat {
 }
 
 // 应用资源统计（主进程树 + 每宫格子进程树）
+export interface NativeBuildIdentity {
+  commit: string | null;
+  branch: string | null;
+  tree: string;
+  policy_sha256: string;
+  version: string;
+  platform: string;
+  arch: string;
+  mode: string;
+  renderer_protocol: string;
+  engine_family: string;
+  default_browser_action: "direct" | "system-settings" | "unsupported";
+}
 export interface ResourceStats {
+  // Optional for old installed native binaries; missing is unverified, not PASS.
+  build_identity?: NativeBuildIdentity;
   mem_total_mb: number;
   mem_available_mb: number;
   app_total_mb: number;

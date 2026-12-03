@@ -91,6 +91,7 @@ commands:
     current_boundary: "Capability-owned Developer Studio native module"
     target_boundary: "Capability-owned Developer Studio native module"
   open_browser:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/browser_commands.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -101,6 +102,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   close_browser:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/browser_commands.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -111,6 +113,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   position_browser:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/browser_commands.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -121,6 +124,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   hide_webview:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/browser_commands.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -131,6 +135,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   hide_all_webviews:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/browser_commands.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -141,6 +146,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   debug_log:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/framework/commands.rs"
     owner: "framework"
     category: "FRAMEWORK_NATIVE_SERVICE"
@@ -221,6 +227,7 @@ commands:
     current_boundary: "browser capture owner retains admission through engine callback or confirmed independent process-domain retirement and storage, including lost IPC"
     target_boundary: "browser-owned native capture API with no remote page IPC"
   list_tab_resources:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/browser/commands.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -231,6 +238,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   clear_tab_resources:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/browser/commands.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -241,6 +249,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   get_resource_capture_settings:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/browser/commands.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -251,6 +260,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   set_resource_capture_settings:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/browser/commands.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -261,6 +271,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   session_save:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/session/commands.rs"
     owner: "session"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -273,6 +284,7 @@ commands:
     current_boundary: "migrated to capabilities/session/commands.rs (native-physical-batch-session)"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   session_discard:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/session/commands.rs"
     owner: "session"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -283,6 +295,7 @@ commands:
     current_boundary: "migrated to capabilities/session/commands.rs (native-physical-batch-session)"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   session_list:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/session/commands.rs"
     owner: "session"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -295,6 +308,7 @@ commands:
     current_boundary: "migrated to capabilities/session/commands.rs (native-physical-batch-session)"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   session_get:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/session/commands.rs"
     owner: "session"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -307,6 +321,7 @@ commands:
     current_boundary: "migrated to capabilities/session/commands.rs (native-physical-batch-session)"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   session_delete:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/session/commands.rs"
     owner: "session"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -319,6 +334,7 @@ commands:
     current_boundary: "migrated to capabilities/session/commands.rs (native-physical-batch-session)"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   session_export:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/session/commands.rs"
     owner: "session"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -331,6 +347,7 @@ commands:
     current_boundary: "migrated to capabilities/session/commands.rs (native-physical-batch-session)"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   session_restore:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/session/commands.rs"
     owner: "session"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -343,6 +360,7 @@ commands:
     current_boundary: "migrated to capabilities/session/commands.rs (native-physical-batch-session)"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   flush_sessions:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/session/commands.rs"
     owner: "session"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -353,6 +371,7 @@ commands:
     current_boundary: "migrated to capabilities/session/commands.rs (native-physical-batch-session)"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   get_session_policy:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/session/commands.rs"
     owner: "session"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -365,6 +384,7 @@ commands:
     current_boundary: "migrated to capabilities/session/commands.rs (native-physical-batch-session)"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   set_session_policy:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/session/commands.rs"
     owner: "session"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -487,6 +507,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   issue_intent:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge.rs"
     owner: "workbench"
     category: "FRAMEWORK_NATIVE_SERVICE"
@@ -817,6 +838,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   snippet_list:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/automation_commands.rs"
     owner: "script"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -827,6 +849,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   snippet_add:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/automation_commands.rs"
     owner: "script"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -837,6 +860,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   snippet_update:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/automation_commands.rs"
     owner: "script"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -847,6 +871,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   snippet_remove:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/automation_commands.rs"
     owner: "script"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -917,6 +942,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   add_bookmark:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"
     owner: "bookmark"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -927,6 +953,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   list_bookmarks:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"
     owner: "bookmark"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -937,6 +964,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   remove_bookmark:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"
     owner: "bookmark"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -957,6 +985,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   list_dir:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"
     owner: "workspace"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -967,6 +996,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   read_file:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"
     owner: "workspace"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -977,6 +1007,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   read_image_data_url:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"
     owner: "workspace"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1177,6 +1208,7 @@ commands:
     current_boundary: "capability-owned workspace CAS file adapter"
     target_boundary: "capability-owned workspace CAS file adapter"
   write_file:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"
     owner: "workspace"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1187,6 +1219,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   reveal_artifact:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"
     owner: "workspace"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1197,6 +1230,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   open_source:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"
     owner: "workspace"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1207,6 +1241,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   get_start_dirs:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"
     owner: "workspace"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1219,6 +1254,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   create_file:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"
     owner: "workspace"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1229,6 +1265,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   create_dir:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"
     owner: "workspace"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1239,6 +1276,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   delete_path:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"
     owner: "workspace"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1249,6 +1287,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   rename_path:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"
     owner: "workspace"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1259,6 +1298,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   clipboard_read:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/shared/clipboard.rs"
     owner: "clipboard"
     category: "SHARED_NATIVE_INFRASTRUCTURE"
@@ -1269,6 +1309,7 @@ commands:
     current_boundary: "shared/clipboard.rs（Pilot 15 从 bridge.rs 迁出）"
     target_boundary: "shared native adapter module (declare + gate)"
   clipboard_write:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/shared/clipboard.rs"
     owner: "clipboard"
     category: "SHARED_NATIVE_INFRASTRUCTURE"
@@ -1351,6 +1392,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   launch_app:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/framework/commands.rs"
     owner: "apps"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1363,6 +1405,7 @@ commands:
     current_boundary: "framework/commands.rs（Native Physical Boundary 分解迁入）"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   tab_new:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/tab_runtime.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1373,6 +1416,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   tab_close:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/tab_runtime.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1383,6 +1427,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   tab_open:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/tab_runtime.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1393,6 +1438,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   tab_position:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/tab_runtime.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1413,6 +1459,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   resource_stats:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/tab_runtime.rs"
     owner: "framework"
     category: "FRAMEWORK_NATIVE_SERVICE"
@@ -1423,6 +1470,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   set_tab_hibernation:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/tab_runtime.rs"
     owner: "settings"
     category: "FRAMEWORK_NATIVE_SERVICE"
@@ -1433,6 +1481,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   tab_list:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/tab_runtime.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1443,6 +1492,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   tab_set_title:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/tab_runtime.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1453,6 +1503,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   tab_go_back:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/tab_runtime.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1463,6 +1514,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   tab_go_forward:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/tab_runtime.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1473,6 +1525,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   tab_reload:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/tab_runtime.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1483,6 +1536,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   eval_in_tab:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/tab_runtime.rs"
     owner: "framework"
     category: "FRAMEWORK_NATIVE_SERVICE"
@@ -1503,6 +1557,7 @@ commands:
     current_boundary: "Browser-owned host receipt adapter; existing tab lifecycle implementation reused"
     target_boundary: "ADR-20261125 D01; native terminal receipt and quarantined unknown outcome"
   tab_activate:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/tab_runtime.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1563,6 +1618,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   take_pending_open_urls:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/system_commands.rs"
     owner: "workbench"
     category: "FRAMEWORK_NATIVE_SERVICE"
@@ -1573,6 +1629,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   get_default_browser:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/system_commands.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1583,6 +1640,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   set_default_browser:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/system_commands.rs"
     owner: "browser"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1593,6 +1651,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   m0_ready:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/system_commands.rs"
     owner: "workbench"
     category: "FRAMEWORK_NATIVE_SERVICE"
@@ -1893,6 +1952,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   skill_parse:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/skill/commands.rs"
     owner: "skill"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1903,6 +1963,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   skill_validate:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/skill/commands.rs"
     owner: "skill"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1913,6 +1974,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   skill_permission_preview:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/skill/commands.rs"
     owner: "skill"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1943,6 +2005,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   fill_browser_credential:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/credential_commands.rs"
     owner: "credential"
     category: "SECURITY_INFRASTRUCTURE"
@@ -1983,6 +2046,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   graph_query:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/graph/commands.rs"
     owner: "graph"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -1993,6 +2057,7 @@ commands:
     current_boundary: "capabilities/graph/commands.rs（Native Physical Boundary 分解迁入）"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   graph_node_get:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/graph/commands.rs"
     owner: "graph"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -2003,6 +2068,7 @@ commands:
     current_boundary: "capabilities/graph/commands.rs（Native Physical Boundary 分解迁入）"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   graph_stats:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/graph/commands.rs"
     owner: "graph"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -2143,6 +2209,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   list_tools:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/tools/tools.rs"
     owner: "tools"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -2153,6 +2220,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   open_tool:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/tools/tools.rs"
     owner: "tools"
     category: "CAPABILITY_NATIVE_ADAPTER"
@@ -2163,6 +2231,7 @@ commands:
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
   close_tools:
+    runtime_guard: "legacy-main"
     file: "src-tauri/src/capabilities/tools/tools.rs"
     owner: "tools"
     category: "CAPABILITY_NATIVE_ADAPTER"

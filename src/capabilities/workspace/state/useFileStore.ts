@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref, reactive, computed, watch, nextTick } from "vue";
 import { bridge } from "../../../bridge";
+import { nativeErrorMessage } from "../../../application/platformDiagnostics.mjs";
 import { useLayoutStore, type ViewChangeCommit } from "../../../stores/useLayoutStore";
 import { openTerminalAt } from "../../../composables/terminalNav";
 import { renderMd } from "../../../utils/markdown";
@@ -657,7 +658,7 @@ export const useFileStore = defineStore("files", () => {
       treeChildren.set(path, await bridge.listDir(path));
     } catch (e: any) {
       treeChildren.delete(path);
-      treeErrors.set(path, e?.message ?? String(e));
+      treeErrors.set(path, nativeErrorMessage(e, "无法读取目录，请检查访问权限"));
     } finally {
       treeLoading.delete(path);
     }
@@ -915,7 +916,7 @@ export const useFileStore = defineStore("files", () => {
       await rememberOpenedFile(entry);
       return true;
     } catch (e: any) {
-      if (ownsRead()) layout.showToast("读取失败: " + (e?.message ?? e));
+      if (ownsRead()) layout.showToast(nativeErrorMessage(e, "无法读取该文件，请检查访问权限或文件格式"));
       return false;
     }
   }
@@ -1254,7 +1255,7 @@ export const useFileStore = defineStore("files", () => {
       editingFile.value = !markdown;
       return true;
     } catch (error: any) {
-      if (ownsRead()) layout.showToast("读取失败: " + (error?.message ?? error));
+      if (ownsRead()) layout.showToast(nativeErrorMessage(error, "无法读取该文件，请检查访问权限或文件格式"));
       return false;
     }
   }

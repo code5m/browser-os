@@ -66,7 +66,8 @@
     "check:async-bootstrap": "node tests/check-async-production-bootstrap.mjs",
     "check:lifecycle-perf-fixtures": "node scripts/measure-lifecycle-comparison.mjs --self-test",
     "check:native-effect-audit": "node scripts/check-native-owner-effect-audit.mjs --self-test && node scripts/check-native-owner-effect-audit.mjs --check && node scripts/check-native-58-gui-contract.mjs",
-    "check:native-legacy-security": "node tests/check-native-legacy-security.mjs",
+    "check:native-legacy-security": "node tests/check-native-legacy-security.mjs && node tests/check-platform-diagnostics.mjs",
+    "check:os-platform-contract": "node scripts/check-native-command-inventory.mjs && python3 scripts/check-command-set-consistency.py && npm run check:native-legacy-security",
     "check:studio-folding": "node tests/check-studio-folding.mjs && node tests/check-workbench-fold-persistence.mjs"
   },
   "dependencies": {

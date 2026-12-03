@@ -449,6 +449,7 @@ pub struct ProcStat {
 
 #[derive(Clone, serde::Serialize)]
 pub struct ResourceStats {
+    pub(crate) build_identity: crate::shared::build_identity::BuildIdentity,
     pub mem_total_mb: u64,
     pub mem_available_mb: u64,
     /// Observed application process tree RSS, including all live renderers.
@@ -798,6 +799,7 @@ fn resource_stats_for_owners(
         .min(crate::grid_ipc::MAX_ISOLATED_TAB_RENDERERS.saturating_sub(isolated_tabs.len()));
     let hibernated_count = state.hibernated_tabs.lock().unwrap().len();
     ResourceStats {
+        build_identity: crate::shared::build_identity::current(),
         mem_total_mb: total.unwrap_or(0),
         mem_available_mb: available.unwrap_or(0),
         app_total_mb: app_total_kb as f64 / 1024.0,
