@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { compareBuildIdentity, defaultBrowserAction, nativeErrorMessage, projectCaptureCapabilities, captureModeAvailable } from '../src/application/platformDiagnostics.mjs';
+import { compareBuildIdentity, defaultBrowserAction, nativeErrorMessage, projectCaptureCapabilities, captureModeAvailable, secureFileAdapter } from '../src/application/platformDiagnostics.mjs';
 import { POLICY_FILES } from '../scripts/browseros-build-identity.mjs';
 const commit='a'.repeat(40), policy_sha256='b'.repeat(64);
 const frontend={commit,policy_sha256,tree:'clean',mode:'production'};
@@ -21,6 +21,11 @@ assert.match(nativeErrorMessage('NATIVE_LEGACY_UNREVIEWED_COMMAND'),/权限配�
 assert.match(nativeErrorMessage('FILE_READ_DENIED: /private/secret'),/无法读取该文件/);
 assert.ok(!nativeErrorMessage('FILE_READ_DENIED: /private/secret').includes('secret'));
 assert.equal(nativeErrorMessage('unrecognized password=secret','fallback'),'fallback');
+assert.equal(secureFileAdapter(null),'unknown');
+assert.equal(secureFileAdapter({...native,secure_file_adapter:null}),'unsupported');
+assert.equal(secureFileAdapter({...native,secure_file_adapter:'linux-dirfd'}),'linux-dirfd');
+assert.equal(secureFileAdapter({...native,secure_file_adapter:'windows-handle'}),'windows-handle');
+assert.equal(secureFileAdapter({...native,secure_file_adapter:'guess'}),'unknown');
 const caps={current_document:true,independent_address:true,interactive_address:true,max_png_bytes:33554432,max_dimension_px:16384,max_pixels:16000000,isolated_memory_bytes:2147483648,isolated_deadline_seconds:60,interactive_wait_seconds:600};
 assert.deepEqual(projectCaptureCapabilities(caps),caps);
 assert.equal(projectCaptureCapabilities(undefined),null);

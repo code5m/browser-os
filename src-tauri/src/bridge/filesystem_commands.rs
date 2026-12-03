@@ -113,6 +113,7 @@ pub async fn list_dir(
     path: String,
 ) -> Result<Vec<DirEntry>, String> {
     crate::shared::native_legacy_policy::require_main(&webview, "list_dir")?;
+    crate::capabilities::workspace::safe_paths::require_secure_adapter()?;
     crate::capabilities::workspace::FILESYSTEM_IO
         .run(move || {
             let roots = workspace::allowed_roots(&app);
@@ -161,6 +162,7 @@ pub async fn read_file(
     path: String,
 ) -> Result<String, String> {
     crate::shared::native_legacy_policy::require_main(&webview, "read_file")?;
+    crate::capabilities::workspace::safe_paths::require_secure_adapter()?;
     crate::capabilities::workspace::FILESYSTEM_IO
         .run(move || {
             let roots = workspace::allowed_roots(&app);
@@ -207,6 +209,7 @@ pub async fn read_image_data_url(
     path: String,
 ) -> Result<String, String> {
     crate::shared::native_legacy_policy::require_main(&webview, "read_image_data_url")?;
+    crate::capabilities::workspace::safe_paths::require_secure_adapter()?;
     crate::capabilities::workspace::FILESYSTEM_IO
         .run(move || read_image_data_url_blocking(app, path))
         .await
@@ -276,6 +279,7 @@ pub async fn write_file(
     content: String,
 ) -> Result<(), String> {
     crate::shared::native_legacy_policy::require_main(&webview, "write_file")?;
+    crate::capabilities::workspace::safe_paths::require_secure_adapter()?;
     crate::security_policy::check_text_field(
         "content",
         &content,
@@ -372,6 +376,7 @@ pub async fn create_file(
     content: Option<String>,
 ) -> Result<(), String> {
     crate::shared::native_legacy_policy::require_main(&webview, "create_file")?;
+    crate::capabilities::workspace::safe_paths::require_secure_adapter()?;
     if let Some(content) = &content {
         crate::security_policy::check_text_field(
             "content",
@@ -413,6 +418,7 @@ pub async fn create_dir(
     path: String,
 ) -> Result<(), String> {
     crate::shared::native_legacy_policy::require_main(&webview, "create_dir")?;
+    crate::capabilities::workspace::safe_paths::require_secure_adapter()?;
     crate::capabilities::workspace::FILESYSTEM_IO
         .run(move || create_dir_blocking(app, path))
         .await
@@ -452,6 +458,7 @@ pub async fn delete_path(
     path: String,
 ) -> Result<(), String> {
     crate::shared::native_legacy_policy::require_main(&webview, "delete_path")?;
+    crate::capabilities::workspace::safe_paths::require_secure_adapter()?;
     crate::capabilities::workspace::FILESYSTEM_IO
         .run(move || delete_path_blocking(app, path))
         .await
@@ -487,6 +494,7 @@ pub async fn rename_path(
     new_name: String,
 ) -> Result<(), String> {
     crate::shared::native_legacy_policy::require_main(&webview, "rename_path")?;
+    crate::capabilities::workspace::safe_paths::require_secure_adapter()?;
     crate::capabilities::workspace::FILESYSTEM_IO
         .run(move || rename_path_blocking(app, path, new_name))
         .await

@@ -24,3 +24,5 @@ export interface CaptureCapabilities {
 }
 export function projectCaptureCapabilities(value: unknown): CaptureCapabilities | null;
 export function captureModeAvailable(capabilities: CaptureCapabilities | null, mode: CaptureMode): boolean;
+
+export function secureFileAdapter(native: NativeBuildIdentity | null): "linux-dirfd" | "windows-handle" | "unsupported" | "unknown";

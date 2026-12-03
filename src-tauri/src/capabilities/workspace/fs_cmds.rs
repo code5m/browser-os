@@ -43,8 +43,8 @@ fn move_path_blocking(app: AppHandle, src: String, dst_dir: String) -> Result<()
     // Linux uses renameat2 with pinned dirfds; Windows uses
     // SetFileInformationByHandle(FileRenameInfo, ReplaceIfExists=false)
     // against verified source/destination handles. Other OSes fail closed.
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    return Err("FILE_MOVE_PLATFORM_UNSUPPORTED".into());
+    super::safe_paths::require_secure_adapter()
+        .map_err(|_| "FILE_MOVE_PLATFORM_UNSUPPORTED".to_owned())?;
     let src_p = std::path::Path::new(&src);
     if !src_p.exists() {
         return Err("源路径不存在".into());

@@ -784,7 +784,8 @@ fn capture_capabilities() -> CaptureCapabilities {
     use crate::shared::capture_limits::*;
     // Secure publication requires the Linux/Windows root-anchored adapter.
     // Compiled capability is not proof of live tab or delegated kernel budget.
-    let supported = cfg!(any(target_os = "linux", target_os = "windows"));
+    let supported = cfg!(any(target_os = "linux", target_os = "windows"))
+        && crate::capabilities::workspace::safe_paths::secure_adapter().is_some();
     CaptureCapabilities {
         current_document: supported,
         independent_address: supported,

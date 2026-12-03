@@ -394,6 +394,7 @@ export interface NativeBuildIdentity {
   renderer_protocol: string;
   engine_family: string;
   default_browser_action: "direct" | "system-settings" | "unsupported";
+  secure_file_adapter?: "linux-dirfd" | "windows-handle" | null;
 }
 export interface ResourceStats {
   // Optional for old installed native binaries; missing is unverified, not PASS.

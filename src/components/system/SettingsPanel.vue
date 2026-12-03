@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref } from "vue";
 import type { NativeBuildIdentity } from "../../types";
-import { compareBuildIdentity, defaultBrowserAction, nativeErrorMessage, type FrontendBuildIdentity } from "../../application/platformDiagnostics.mjs";
+import { compareBuildIdentity, defaultBrowserAction, nativeErrorMessage, secureFileAdapter, type FrontendBuildIdentity } from "../../application/platformDiagnostics.mjs";
 const EngineeringHealthPanel = defineAsyncComponent(() => import("./EngineeringHealthPanel.vue"));
 const AgentRuntimeExperimentPanel = defineAsyncComponent(() => import("./AgentRuntimeExperimentPanel.vue"));
 const AiConfiguration = defineAsyncComponent(() => import("./AiConfiguration.vue"));
@@ -19,6 +19,7 @@ const nativeIdentity = ref<NativeBuildIdentity | null>(null);
 const diagnosticBusy = ref(false);
 const buildStatus = computed(() => compareBuildIdentity(frontendIdentity, nativeIdentity.value));
 const browserAction = computed(() => defaultBrowserAction(nativeIdentity.value));
+const fileAdapter = computed(() => secureFileAdapter(nativeIdentity.value));
 const buildStatusText = computed(() => ({
   unknown: "原生或前端构建信息不可用（旧客户端或读取失败）",
   mismatch: "前端与原生构建指纹不匹配，请核对安装包及旧进程",
@@ -195,6 +196,8 @@ onMounted(async () => {
       </div>
       <div class="setting-item"><label>操作系统</label><span>{{ nativeIdentity ? nativeIdentity.platform + " / " + nativeIdentity.arch : "未知" }}</span></div>
       <div class="setting-item"><label>引擎类型</label><span>{{ nativeIdentity?.engine_family || "未知" }}</span></div>
+      <div class="setting-item"><label>安全文件适配器</label><span>{{ ({"linux-dirfd":"Linux 授权目录描述符","windows-handle":"Windows 授权句柄","unsupported":"当前平台未实现","unknown":"原生能力未确认"})[fileAdapter] }}</span></div>
+      <div class="setting-desc">适配器已编入不代表目录已授权；每次文件操作仍需原生检查。</div>
       <div class="setting-item"><label>渲染 IPC</label><span>{{ nativeIdentity?.renderer_protocol || "未知" }}</span></div>
       <div class="setting-item"><label>构建模式</label><span>{{ frontendIdentity?.mode || "未知" }} / {{ nativeIdentity?.mode || "未知" }}</span></div>
       <div class="setting-item"><label>源码分支</label><span class="build-value">{{ nativeIdentity?.branch || "未知或 detached" }}</span></div>

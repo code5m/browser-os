@@ -15,6 +15,7 @@ pub(crate) struct BuildIdentity {
     pub renderer_protocol: String,
     pub engine_family: String,
     pub default_browser_action: String,
+    pub secure_file_adapter: Option<&'static str>,
 }
 
 fn nonempty(value: &'static str) -> Option<String> {
@@ -57,6 +58,7 @@ pub(crate) fn current() -> BuildIdentity {
         mode: if cfg!(debug_assertions) { "debug" } else { "release" }.to_owned(),
         renderer_protocol: crate::grid_ipc::RENDERER_PROTOCOL.to_owned(),
         engine_family: if cfg!(target_os = "windows") { "WebView2" } else if cfg!(target_os = "linux") { "WebKitGTK" } else if cfg!(target_os = "macos") { "WKWebView (unverified)" } else { "unknown" }.to_owned(),
+        secure_file_adapter: crate::capabilities::workspace::safe_paths::secure_adapter(),
         default_browser_action: if cfg!(target_os = "windows") { "system-settings" } else if cfg!(target_os = "linux") { "direct" } else { "unsupported" }.to_owned(),
     }).clone()
 }

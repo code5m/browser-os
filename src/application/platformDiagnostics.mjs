@@ -5,6 +5,8 @@ const messages = Object.freeze({
   NATIVE_LEGACY_SOURCE_DENIED: '当前操作来源不受信任',
   LIST_DIR_DENIED: '无法访问该目录',
   FILE_READ_DENIED: '无法读取该文件',
+  FILE_SECURE_ADAPTER_UNSUPPORTED: '当前系统没有安全文件访问适配器',
+  FILE_MOVE_PLATFORM_UNSUPPORTED: '当前系统不支持安全移动',
   FILE_POST_SAVE_CONFLICT: '文件已被其他程序修改',
   DEFAULT_BROWSER_PLATFORM_UNSUPPORTED: '当前系统暂不支持该功能',
   WINDOWS_DEFAULT_BROWSER_LOOKUP_FAILED: '无法查询系统默认浏览器',
@@ -51,4 +53,11 @@ export function projectCaptureCapabilities(value) {
 export function captureModeAvailable(capabilities, mode) {
   return ['current_document','independent_address','interactive_address'].includes(mode)
     && capabilities?.[mode] === true;
+}
+
+// Older native binaries without the field remain unknown.
+export function secureFileAdapter(native) {
+  const adapter = native?.secure_file_adapter;
+  if (adapter === null) return 'unsupported';
+  return adapter === 'linux-dirfd' || adapter === 'windows-handle' ? adapter : 'unknown';
 }

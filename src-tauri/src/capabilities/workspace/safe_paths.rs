@@ -3,6 +3,21 @@
 //! rename uses those pinned directory descriptors. If unavailable, fail closed.
 use std::path::{Path, PathBuf};
 
+/// Adapter compiled into this host, NOT authorization for any directory or
+/// proof of successful native I/O. Unsupported hosts must fail closed.
+pub(crate) fn secure_adapter() -> Option<&'static str> {
+    if cfg!(target_os = "linux") {
+        Some("linux-dirfd")
+    } else if cfg!(target_os = "windows") {
+        Some("windows-handle")
+    } else {
+        None
+    }
+}
+pub(crate) fn require_secure_adapter() -> Result<(), String> {
+    secure_adapter().map(|_| ()).ok_or_else(|| "FILE_SECURE_ADAPTER_UNSUPPORTED".to_owned())
+}
+
 /// A bounded snapshot of one native file object. Identity is opaque and only
 /// meaningful together with its authorized root and exact content. This is not
 /// a durable lock against arbitrary external writers.
