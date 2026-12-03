@@ -4,6 +4,7 @@
 //! Public commands are re-exported by `bridge.rs`; Tauri registration and
 //! frontend invoke names remain unchanged.
 
+use crate::capabilities::workspace::safe_paths as safe_fs;
 use super::*;
 
 /// M1-2: 新增或更新一条收藏。同 URL 视为更新。
@@ -127,16 +128,16 @@ fn list_dir_blocking(
     roots: Vec<std::path::PathBuf>,
 ) -> Result<Vec<DirEntry>, String> {
     let dir = crate::security_policy::check_path_within_roots(&path, &roots)
-        .map_err(|e| e.to_string())?;
+        .map_err(safe_fs::policy_error)?;
     if !dir.exists() {
-        return Err("路径不存在".into());
+        return Err("FILE_NOT_FOUND".into());
     }
     if !dir.is_dir() {
-        return Err("不是目录".into());
+        return Err("FILE_NOT_DIRECTORY".into());
     }
     // Keep enumeration and metadata anchored to an authorized OS handle.
     let mut entries = crate::capabilities::workspace::safe_paths::list_directory(&dir, &roots)
-        .map_err(|e| format!("LIST_DIR_DENIED: {e}"))?
+        .map_err(|e| safe_fs::operation_error(e, "LIST_DIR_DENIED"))?
         .into_iter()
         .map(|(name, is_dir, size)| DirEntry {
             path: dir.join(&name).to_string_lossy().into_owned(),
@@ -174,14 +175,14 @@ pub async fn read_file(
 fn read_file_blocking(path: String, roots: Vec<std::path::PathBuf>) -> Result<String, String> {
     const MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
     let canonical = crate::security_policy::check_path_within_roots(&path, &roots)
-        .map_err(|e| e.to_string())?;
+        .map_err(safe_fs::policy_error)?;
     let bytes = crate::capabilities::workspace::safe_paths::read_regular(
         &canonical,
         &roots,
         MAX_TEXT_BYTES,
     )
-    .map_err(|e| format!("FILE_READ_DENIED: {e}"))?;
-    String::from_utf8(bytes).map_err(|_| "文件不是 UTF-8 文本".into())
+    .map_err(|e| safe_fs::operation_error(e, "FILE_READ_DENIED"))?;
+    String::from_utf8(bytes).map_err(|_| "FILE_TEXT_ENCODING_INVALID".into())
 }
 
 fn image_mime_from_path(path: &std::path::Path) -> Option<&'static str> {
@@ -220,11 +221,11 @@ fn read_image_data_url_blocking(app: AppHandle, path: String) -> Result<String, 
     const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
     let roots = workspace::allowed_roots(&app);
     let p = crate::security_policy::check_path_within_roots(&path, &roots)
-        .map_err(|e| e.to_string())?;
-    let mime = image_mime_from_path(&p).ok_or("不支持的图片格式")?;
+        .map_err(safe_fs::policy_error)?;
+    let mime = image_mime_from_path(&p).ok_or("FILE_IMAGE_FORMAT_UNSUPPORTED")?;
     let bytes =
         crate::capabilities::workspace::safe_paths::read_regular(&p, &roots, MAX_IMAGE_BYTES)
-            .map_err(|_| "图片读取被拒绝或超过 8MB".to_string())?;
+            .map_err(|e| safe_fs::operation_error(e, "FILE_IMAGE_READ_DENIED"))?;
     Ok(format!(
         "data:{};base64,{}",
         mime,
@@ -253,10 +254,10 @@ fn write_file_authorized(
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or("FILE_NAME_INVALID")?;
-    sp::check_path_component(name).map_err(|e| e.to_string())?;
+    sp::check_path_component(name).map_err(safe_fs::policy_error)?;
     let parent = requested.parent().ok_or("FILE_PARENT_INVALID")?;
     let authorized_parent =
-        sp::check_path_within_roots(&parent.to_string_lossy(), roots).map_err(|e| e.to_string())?;
+        sp::check_path_within_roots(&parent.to_string_lossy(), roots).map_err(safe_fs::policy_error)?;
     let target = authorized_parent.join(name);
     match native::read_regular(&target, roots, sp::MAX_HTML_BYTES) {
         Ok(before) => {
@@ -264,7 +265,7 @@ fn write_file_authorized(
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             native::create_new_file(&target, roots, content)
-                .map_err(|_| "FILE_CREATE_DENIED".to_string())
+                .map_err(|e| safe_fs::operation_error(e, "FILE_CREATE_DENIED"))
         }
         Err(_) => Err("FILE_READ_DENIED".into()),
     }
@@ -285,7 +286,7 @@ pub async fn write_file(
         &content,
         crate::security_policy::MAX_HTML_BYTES,
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(safe_fs::policy_error)?;
     crate::capabilities::workspace::FILESYSTEM_IO
         .run(move || write_file_blocking(app, path, content))
         .await
@@ -293,7 +294,7 @@ pub async fn write_file(
 
 fn write_file_blocking(app: AppHandle, path: String, content: String) -> Result<(), String> {
     use crate::security_policy as sp;
-    sp::check_text_field("content", &content, sp::MAX_HTML_BYTES).map_err(|e| e.to_string())?;
+    sp::check_text_field("content", &content, sp::MAX_HTML_BYTES).map_err(safe_fs::policy_error)?;
     let roots = workspace::allowed_roots(&app);
     write_file_authorized(&path, &roots, content.as_bytes())
 }
@@ -397,17 +398,17 @@ fn create_file_blocking(
 ) -> Result<(), String> {
     use crate::security_policy as sp;
     let p = std::path::PathBuf::from(&path);
-    let name = p.file_name().and_then(|n| n.to_str()).ok_or("文件名无效")?;
-    sp::check_path_component(name).map_err(|e| e.to_string())?;
+    let name = p.file_name().and_then(|n| n.to_str()).ok_or("FILE_NAME_INVALID")?;
+    sp::check_path_component(name).map_err(safe_fs::policy_error)?;
     let roots = workspace::allowed_roots(&app);
-    let parent = p.parent().ok_or("父目录不存在")?;
+    let parent = p.parent().ok_or("FILE_PARENT_INVALID")?;
     let authorized = sp::check_path_within_roots(&parent.to_string_lossy(), &roots)
-        .map_err(|e| e.to_string())?;
+        .map_err(safe_fs::policy_error)?;
     let target = authorized.join(name);
     let bytes = content.unwrap_or_default();
-    sp::check_text_field("content", &bytes, sp::MAX_HTML_BYTES).map_err(|e| e.to_string())?;
+    sp::check_text_field("content", &bytes, sp::MAX_HTML_BYTES).map_err(safe_fs::policy_error)?;
     crate::capabilities::workspace::safe_paths::create_new_file(&target, &roots, bytes.as_bytes())
-        .map_err(|e| format!("安全创建文件失败（父目录必须已存在）: {e}"))
+        .map_err(|e| safe_fs::operation_error(e, "FILE_CREATE_DENIED"))
 }
 
 /// 新建目录（递归创建父目录）。
@@ -427,27 +428,27 @@ pub async fn create_dir(
 fn create_dir_blocking(app: AppHandle, path: String) -> Result<(), String> {
     use crate::security_policy as sp;
     let p = std::path::PathBuf::from(&path);
-    let name = p.file_name().and_then(|n| n.to_str()).ok_or("目录名无效")?;
-    sp::check_path_component(name).map_err(|e| e.to_string())?;
+    let name = p.file_name().and_then(|n| n.to_str()).ok_or("FILE_NAME_INVALID")?;
+    sp::check_path_component(name).map_err(safe_fs::policy_error)?;
     let roots = workspace::allowed_roots(&app);
     if !p.is_absolute()
         || p.components()
             .any(|part| matches!(part, std::path::Component::ParentDir))
     {
-        return Err("目录路径必须是绝对路径且不可包含 ..".into());
+        return Err("FILE_PATH_INVALID".into());
     }
-    let mut ancestor = p.parent().ok_or("父目录不存在")?;
+    let mut ancestor = p.parent().ok_or("FILE_PARENT_INVALID")?;
     while !ancestor.exists() {
-        ancestor = ancestor.parent().ok_or("目录路径无效")?;
+        ancestor = ancestor.parent().ok_or("FILE_PATH_INVALID")?;
     }
     let authorized = sp::check_path_within_roots(&ancestor.to_string_lossy(), &roots)
-        .map_err(|e| e.to_string())?;
-    let relative = p.strip_prefix(ancestor).map_err(|_| "目录路径无效")?;
+        .map_err(safe_fs::policy_error)?;
+    let relative = p.strip_prefix(ancestor).map_err(|_| "FILE_PATH_INVALID")?;
     crate::capabilities::workspace::safe_paths::create_directory_all(
         &authorized.join(relative),
         &roots,
     )
-    .map_err(|e| format!("安全创建目录失败: {e}"))
+    .map_err(|e| safe_fs::operation_error(e, "FILE_CREATE_DENIED"))
 }
 
 /// 删除文件或目录（递归删除）。
@@ -468,19 +469,19 @@ fn delete_path_blocking(app: AppHandle, path: String) -> Result<(), String> {
     use crate::security_policy as sp;
     let p = std::path::PathBuf::from(&path);
     if !p.exists() {
-        return Err("路径不存在".into());
+        return Err("FILE_NOT_FOUND".into());
     }
     // Both recursive directory deletion and single-file deletion must use
     // authorized parent handles. A path-only recursive remover can be raced
     // by a junction/symlink replacement after the root preflight check.
     let roots = crate::workspace::allowed_roots(&app);
-    let canonical = sp::check_delete_target(&path, &roots).map_err(|e| e.to_string())?;
+    let canonical = sp::check_delete_target(&path, &roots).map_err(safe_fs::policy_error)?;
     if canonical.is_dir() {
         crate::capabilities::workspace::safe_paths::remove_tree(&canonical, &roots)
-            .map_err(|e| format!("安全删除目录失败: {e}"))?;
+            .map_err(|e| safe_fs::operation_error(e, "FILE_DELETE_DENIED"))?;
     } else {
         crate::capabilities::workspace::safe_paths::remove_regular(&canonical, &roots)
-            .map_err(|e| format!("安全删除失败: {e}"))?;
+            .map_err(|e| safe_fs::operation_error(e, "FILE_DELETE_DENIED"))?;
     }
     Ok(())
 }
@@ -504,16 +505,16 @@ fn rename_path_blocking(app: AppHandle, path: String, new_name: String) -> Resul
     use crate::security_policy as sp;
     let p = std::path::PathBuf::from(&path);
     if !p.exists() {
-        return Err("路径不存在".into());
+        return Err("FILE_NOT_FOUND".into());
     }
     // 新名称必须是不含分隔符的单一分量，否则 `parent.join(new_name)` 会变成跨目录移动。
-    sp::check_path_component(&new_name).map_err(|e| e.to_string())?;
+    sp::check_path_component(&new_name).map_err(safe_fs::policy_error)?;
     let roots = crate::workspace::allowed_roots(&app);
-    let canonical = sp::check_path_within_roots(&path, &roots).map_err(|e| e.to_string())?;
-    let parent = canonical.parent().ok_or("无法取得父目录")?;
+    let canonical = sp::check_path_within_roots(&path, &roots).map_err(safe_fs::policy_error)?;
+    let parent = canonical.parent().ok_or("FILE_PARENT_INVALID")?;
     let dst = parent.join(new_name.trim());
     if dst.exists() {
-        return Err("目标名称已存在".into());
+        return Err("FILE_ALREADY_EXISTS".into());
     }
     crate::capabilities::workspace::safe_paths::rename_no_replace(
         &canonical,
@@ -521,7 +522,7 @@ fn rename_path_blocking(app: AppHandle, path: String, new_name: String) -> Resul
         std::ffi::OsStr::new(new_name.trim()),
         &roots,
     )
-    .map_err(|e| format!("安全重命名失败: {e}"))
+    .map_err(|e| safe_fs::operation_error(e, "FILE_RENAME_DENIED"))
 }
 
 // ====== 剪贴板 ======

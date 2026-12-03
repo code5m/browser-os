@@ -18,6 +18,30 @@ pub(crate) fn require_secure_adapter() -> Result<(), String> {
     secure_adapter().map(|_| ()).ok_or_else(|| "FILE_SECURE_ADAPTER_UNSUPPORTED".to_owned())
 }
 
+/// Stable workspace IPC errors. Do not propagate private paths, allowed-root
+/// lists, symlink destinations, or arbitrary OS error strings to the UI.
+pub(crate) fn policy_error(error: crate::security_policy::PolicyError) -> String {
+    use crate::security_policy::PolicyError::*;
+    match error {
+        UnresolvablePath(_) => "FILE_PATH_UNRESOLVABLE",
+        PathOutsideAllowedRoots { .. } | SymlinkEscape { .. } => "FILE_ROOT_DENIED",
+        DangerousPathComponent(_) => "FILE_NAME_INVALID",
+        RefuseToDeleteRoot { .. } => "FILE_DELETE_ROOT_DENIED",
+        PayloadTooLarge { .. } | HtmlTooLarge { .. } => "FILE_PAYLOAD_TOO_LARGE",
+        _ => "FILE_POLICY_DENIED",
+    }.to_owned()
+}
+
+pub(crate) fn operation_error(error: std::io::Error, fallback: &'static str) -> String {
+    use std::io::ErrorKind::*;
+    match error.kind() {
+        NotFound => "FILE_NOT_FOUND",
+        AlreadyExists => "FILE_ALREADY_EXISTS",
+        Unsupported => "FILE_OPERATION_UNSUPPORTED",
+        _ => fallback,
+    }.to_owned()
+}
+
 /// A bounded snapshot of one native file object. Identity is opaque and only
 /// meaningful together with its authorized root and exact content. This is not
 /// a durable lock against arbitrary external writers.

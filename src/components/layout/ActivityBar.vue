@@ -15,7 +15,7 @@ import { addHomeDirectoryShortcut } from "../../capabilities/home/public";
 import { redactSecrets } from "../../utils/redact";
 import { filterOmnibox, isLocalPath, safeRecentDirs, type OmniboxItem } from "../../utils/omniboxSuggestions";
 import { bridge } from "../../bridge";
-import { projectCaptureCapabilities, captureModeAvailable, type CaptureCapabilities } from "../../application/platformDiagnostics.mjs";
+import { projectCaptureCapabilities, captureModeAvailable, nativeErrorMessage, type CaptureCapabilities } from "../../application/platformDiagnostics.mjs";
 import { contributionRegistry } from "../../capability/contribution/registry";
 import { CONTRIBUTION_SLOTS } from "../../capability/contribution/types";
 import { ArrowLeft, ArrowRight, RotateCw, House, Ellipsis, SlidersHorizontal, ChevronDown, Camera } from '@lucide/vue';
@@ -67,7 +67,7 @@ async function captureCurrentPage(independent = false, interactive = false) {
     }
     layout.showToast(code==='CAPTURE_RECOVERY_REQUIRED'||code==='CAPTURE_OUTCOME_UNKNOWN'||code==='TAB_CONTROL_REPLY_TIMEOUT'
       ? '截图状态未确认，请通过菜单查询或取消截图任务；不会自动重试。'
-      : (interactive?'独立登录截图失败：':independent?'独立地址截图失败：':'整页截图失败：') + code);
+      : nativeErrorMessage(code, (interactive?'独立登录截图失败：':independent?'独立地址截图失败：':'整页截图失败：') + code));
   } finally { capturingPage.value = false; }
 }
 async function recoverCapture() {
@@ -96,7 +96,7 @@ async function recoverCapture() {
       layout.showToast('原截图宿主已回收；请核对页签状态后重新激活。不会重放截图。');
     }else if(receipt.error==='CAPTURE_INTERACTIVE_PROFILE_CLEANUP_FAILED'){
       layout.showToast('独立登录进程已退出，但临时登录资料清理失败；未发布截图。请查看应用日志中的保留目录。');
-    }else{layout.showToast('截图终态：'+(receipt.error||receipt.phase));}
+    }else{layout.showToast(nativeErrorMessage(receipt.error,'截图任务已结束，请核对结果'));}
     if(view.receipt)await bridge.acknowledgeCapture(receipt.ticket);
   }catch{layout.showToast('截图回执尚未确认，请重新查询');}
 }

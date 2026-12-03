@@ -47,18 +47,18 @@ fn move_path_blocking(app: AppHandle, src: String, dst_dir: String) -> Result<()
         .map_err(|_| "FILE_MOVE_PLATFORM_UNSUPPORTED".to_owned())?;
     let src_p = std::path::Path::new(&src);
     if !src_p.exists() {
-        return Err("源路径不存在".into());
+        return Err("FILE_NOT_FOUND".into());
     }
     let dst_p = std::path::Path::new(&dst_dir);
     if !dst_p.is_dir() {
-        return Err("目标必须是目录".into());
+        return Err("FILE_NOT_DIRECTORY".into());
     }
     let roots = crate::workspace::allowed_roots(&app);
-    let src_canon = sp::check_path_within_roots(&src, &roots).map_err(|e| e.to_string())?;
-    let dst_canon = sp::check_path_within_roots(&dst_dir, &roots).map_err(|e| e.to_string())?;
+    let src_canon = sp::check_path_within_roots(&src, &roots).map_err(super::safe_paths::policy_error)?;
+    let dst_canon = sp::check_path_within_roots(&dst_dir, &roots).map_err(super::safe_paths::policy_error)?;
     validate_move_destination(&src_canon, &dst_canon)?;
     super::safe_paths::move_no_replace(&src_canon, &dst_canon, &roots)
-        .map_err(|e| format!("移动失败: {e}"))?;
+        .map_err(|e| super::safe_paths::operation_error(e, "FILE_MOVE_DENIED"))?;
     Ok(())
 }
 

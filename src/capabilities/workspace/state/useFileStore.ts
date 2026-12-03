@@ -162,7 +162,7 @@ export const useFileStore = defineStore("files", () => {
       }
       return true;
     } catch (error) {
-      layout.showToast("冲突副本未确认保存，原草稿保留；请检查目标路径，不会自动覆盖: " + String(error).slice(0, 80));
+      layout.showToast("冲突副本未确认保存，原草稿保留；请检查目标路径，不会自动覆盖。"+nativeErrorMessage(error, "请核对后重试"));
       return false;
     } finally { release?.(); conflictCopyBusy.value = false; }
   }
@@ -197,14 +197,14 @@ export const useFileStore = defineStore("files", () => {
   }
   function queueJournal(action: () => Promise<void>): Promise<void> {
     journalChain = journalChain.then(action).catch((error) => {
-      layout.showToast("草稿加密保存失败，当前修改仍保留在内存中: " + String(error).slice(0, 90));
+      layout.showToast("草稿加密保存失败，当前修改仍保留在内存中。"+nativeErrorMessage(error, "请核对后重试"));
     });
     return journalChain;
   }
   function queueJournalStrict(action: () => Promise<void>): Promise<void> {
     const task = journalChain.then(action);
     journalChain = task.catch((error) => {
-      layout.showToast("草稿加密保存失败，当前修改仍保留在内存中: " + String(error).slice(0, 90));
+      layout.showToast("草稿加密保存失败，当前修改仍保留在内存中。"+nativeErrorMessage(error, "请核对后重试"));
     });
     return task;
   }
@@ -230,7 +230,7 @@ export const useFileStore = defineStore("files", () => {
         : page.items;
       recoveryNextCursor.value = page.next_cursor;
     } catch (error) {
-      recoveryError.value = "无法读取加密草稿目录: " + String(error).slice(0, 100);
+      recoveryError.value = "无法读取加密草稿目录。"+nativeErrorMessage(error, "请核对后重试");
     } finally { recoveryLoading.value = false; }
   }
   async function toggleRecoveryPanel() {
@@ -265,7 +265,7 @@ export const useFileStore = defineStore("files", () => {
       published = true;
       return true;
     } catch (error) {
-      recoveryError.value = "草稿无法恢复，原加密记录仍保留: " + String(error).slice(0, 100);
+      recoveryError.value = "草稿无法恢复，原加密记录仍保留。"+nativeErrorMessage(error, "请核对后重试");
       return false;
     } finally {
       recoveryActionBusy.value = false;
@@ -295,7 +295,7 @@ export const useFileStore = defineStore("files", () => {
       recoverableDrafts.value = recoverableDrafts.value.filter(item => item.recovery_id !== recoveryId);
       await loadRecoverableDrafts();
     } catch (error) {
-      recoveryError.value = "草稿未删除: " + String(error).slice(0, 100);
+      recoveryError.value = "草稿未删除。"+nativeErrorMessage(error, "请核对后重试");
     } finally { recoveryActionBusy.value = false; }
   }
   async function saveRecoveredDraftAs(targetPath: string): Promise<boolean> {
@@ -327,7 +327,7 @@ export const useFileStore = defineStore("files", () => {
       if (recoveryPanelOpen.value) void loadRecoverableDrafts();
       return true;
     } catch (error) {
-      layout.showToast("另存未完成，恢复草稿仍保留；目标须为尚不存在的新文件: " + String(error).slice(0, 80));
+      layout.showToast("另存未完成，恢复草稿仍保留；目标须为尚不存在的新文件。"+nativeErrorMessage(error, "请核对后重试"));
       return false;
     } finally { release?.(); recoverySaving.value = false; }
   }
@@ -431,7 +431,7 @@ export const useFileStore = defineStore("files", () => {
       treeExpanded.add(base); // 展开目标目录让新文件可见
       await refreshTree();
     } catch (e: any) {
-      layout.showToast("新建失败: " + (e?.message ?? e));
+      layout.showToast(nativeErrorMessage(e, "无法安全新建，请检查名称和授权目录"));
     }
     closeFileCtx();
   }
@@ -453,7 +453,7 @@ export const useFileStore = defineStore("files", () => {
       treeExpanded.add(base);
       await refreshTree();
     } catch (e: any) {
-      layout.showToast("新建失败: " + (e?.message ?? e));
+      layout.showToast(nativeErrorMessage(e, "无法安全新建，请检查名称和授权目录"));
     }
     closeFileCtx();
   }
@@ -490,7 +490,7 @@ export const useFileStore = defineStore("files", () => {
       treeExpanded.add(base);
       await refreshTree();
     } catch (e: any) {
-      layout.showToast("新建失败: " + (e?.message ?? e));
+      layout.showToast(nativeErrorMessage(e, "无法安全新建，请检查名称和授权目录"));
     }
   }
   // Refuse path mutations that could orphan or silently replace an active
@@ -568,7 +568,7 @@ export const useFileStore = defineStore("files", () => {
       }
       await refreshTree();
     } catch (e: any) {
-      layout.showToast("删除失败: " + (e?.message ?? e));
+      layout.showToast(nativeErrorMessage(e, "删除结果未确认，请重新检查目录"));
     } finally { releaseMutation(); }
     closeFileCtx();
   }
@@ -599,7 +599,7 @@ export const useFileStore = defineStore("files", () => {
         : "已重命名 → " + name);
       await refreshTree();
     } catch (e: any) {
-      layout.showToast("重命名失败: " + (e?.message ?? e));
+      layout.showToast(nativeErrorMessage(e, "重命名结果未确认，请重新检查目录"));
     } finally { releaseMutation(); }
     closeFileCtx();
   }
@@ -639,7 +639,7 @@ export const useFileStore = defineStore("files", () => {
     try {
       await bridge.revealPath(entry.path);
     } catch (e: any) {
-      layout.showToast("打开失败: " + (e?.message ?? e));
+      layout.showToast(nativeErrorMessage(e, "无法打开文件所在目录"));
     }
   }
   // 文件树右键：终端打开并 cd 到该路径
@@ -851,7 +851,7 @@ export const useFileStore = defineStore("files", () => {
         : "已移动: " + documentPathName(dst));
       await refreshTree();
     } catch (e: any) {
-      layout.showToast("移动失败: " + (e?.message ?? e));
+      layout.showToast(nativeErrorMessage(e, "移动结果未确认，请重新检查目录"));
     } finally { releaseMutation(); }
   }
 
@@ -899,7 +899,7 @@ export const useFileStore = defineStore("files", () => {
         if (!ownsRead()) return false;
         if (drafts.length && confirm("检测到未完成的加密行内草稿，是否恢复？")) recovered = drafts[0];
       } catch (error) {
-        if (ownsRead()) layout.showToast("草稿恢复检查失败，请勿删除原有草稿: " + String(error).slice(0, 70));
+        if (ownsRead()) layout.showToast("草稿恢复检查失败，请勿删除原有草稿。"+nativeErrorMessage(error, "请核对后重试"));
       }
       if (!ownsRead() || !publish()) return false;
       ++inlineDocumentRevision;
@@ -933,7 +933,7 @@ export const useFileStore = defineStore("files", () => {
       releaseSave = documentOwnership.beginSave("workspace-inline", path);
       await saveWithDraft(path, inlineDraftSession, baseline, text);
     } catch (error: any) {
-      void inspectSaveConflict("inline", path, documentRevision, String(error).slice(0, 160));
+      void inspectSaveConflict("inline", path, documentRevision, nativeErrorMessage(error, "保存结果未确认"));
       layout.showToast(!releaseSave && String(error).includes("DOCUMENT_PATH_CHANGED")
         ? "原文件已移动或删除；保留本地草稿，请另存为新文件。"
         : "保存结果未确认；保留本地编辑，请使用冲突恢复区检查磁盘版本。");
@@ -968,7 +968,7 @@ export const useFileStore = defineStore("files", () => {
         });
       });
     } catch (error) {
-      layout.showToast("文件已写入，但草稿恢复记录未能安全更新；请勿关闭当前编辑器: " + String(error).slice(0, 70));
+      layout.showToast("文件已写入，但草稿恢复记录未能安全更新；请勿关闭当前编辑器。"+nativeErrorMessage(error, "请核对后重试"));
       return;
     }
     if (!ownsInlineSave()) return;
@@ -1020,7 +1020,7 @@ export const useFileStore = defineStore("files", () => {
           if (generation === previewImageGeneration) putPreviewImage(path, src);
         })
         .catch((e: any) => {
-          if (generation === previewImageGeneration) putPreviewImageError(path, e?.message ?? String(e));
+          if (generation === previewImageGeneration) putPreviewImageError(path, nativeErrorMessage(e, "图片预览不可用"));
         })
         .finally(() => {
           if (generation !== previewImageGeneration) return;
@@ -1068,7 +1068,7 @@ export const useFileStore = defineStore("files", () => {
       inlineFile.value = "";
       return true;
     } catch (e: any) {
-      if (request === previewRequest && publish.isCurrent()) previewError.value = e?.message ?? String(e);
+      if (request === previewRequest && publish.isCurrent()) previewError.value = nativeErrorMessage(e, "无法读取预览目录");
       return false;
     } finally {
       if (request === previewRequest) previewLoading.value = false;
@@ -1122,7 +1122,7 @@ export const useFileStore = defineStore("files", () => {
       treeExpanded.add(path);
       return true;
     } catch (error) {
-      if (isCurrent()) layout.showToast("初始目录未载入，可在文件面板重新打开: " + String(error).slice(0, 80));
+      if (isCurrent()) layout.showToast("初始目录未载入，可在文件面板重新打开。"+nativeErrorMessage(error, "请核对后重试"));
       return false;
     }
   }
@@ -1147,7 +1147,7 @@ export const useFileStore = defineStore("files", () => {
       entries = await bridge.listDir(path);
     } catch (error: any) {
       if (request === editorReadRequest && publish.isCurrent()) {
-        layout.showToast("无法读取目录: " + (error?.message ?? error));
+        layout.showToast(nativeErrorMessage(error, "无法读取目录，请检查访问权限"));
       }
       return false;
     }
@@ -1241,7 +1241,7 @@ export const useFileStore = defineStore("files", () => {
           recovered = drafts[0];
         }
       } catch (error) {
-        if (ownsRead()) layout.showToast("草稿恢复检查失败，请勿删除原有草稿: " + String(error).slice(0, 70));
+        if (ownsRead()) layout.showToast("草稿恢复检查失败，请勿删除原有草稿。"+nativeErrorMessage(error, "请核对后重试"));
       }
       if (!ownsRead() || !publish()) return false;
       ++editorDocumentRevision;
@@ -1298,12 +1298,12 @@ export const useFileStore = defineStore("files", () => {
           });
         });
       } catch (journalError) {
-        layout.showToast("文件已写入，但草稿恢复记录未能安全更新；请勿关闭当前编辑器: " + String(journalError).slice(0, 70));
+        layout.showToast("文件已写入，但草稿恢复记录未能安全更新；请勿关闭当前编辑器。"+nativeErrorMessage(journalError, "请核对草稿状态"));
         return;
       }
       layout.showToast("已保存: " + documentPathName(path));
     } catch (error: any) {
-      void inspectSaveConflict("editor", path, documentRevision, String(error).slice(0, 160));
+      void inspectSaveConflict("editor", path, documentRevision, nativeErrorMessage(error, "保存结果未确认"));
       layout.showToast(!releaseSave && String(error).includes("DOCUMENT_PATH_CHANGED")
         ? "原文件已移动或删除；保留本地草稿，请另存为新文件。"
         : "保存结果未确认；保留本地编辑，请使用冲突恢复区检查磁盘版本。");

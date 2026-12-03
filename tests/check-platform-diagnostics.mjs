@@ -36,6 +36,11 @@ assert.equal(captureModeAvailable(null,'current_document'),false);
 assert.equal(captureModeAvailable(projectCaptureCapabilities(caps),'independent_address'),true);
 assert.equal(captureModeAvailable(projectCaptureCapabilities({...caps,current_document:false,independent_address:false,interactive_address:false}),'current_document'),false);
 assert.equal(captureModeAvailable(caps,'unknown'),false);
+for (const code of ['FILE_ROOT_DENIED','FILE_ALREADY_EXISTS','FILE_SECURE_ADAPTER_UNSUPPORTED','FILE_MOVE_DENIED','FILE_CONFLICT','CAPTURE_PLATFORM_UNSUPPORTED']){
+  const message=nativeErrorMessage(code+': /private/token=secret');
+  assert.ok(message.includes(code));
+  assert.ok(!message.includes('secret'));
+}
 const rust=readFileSync(new URL('../src-tauri/src/shared/build_identity.rs',import.meta.url),'utf8');
 const rustFiles=[...rust.matchAll(/\("([^"]+)", include_str!\("\.\.\/\.\.\/\.\.\/([^"]+)"\)\)/g)];
 assert.deepEqual(rustFiles.map(m=>m[1]),POLICY_FILES);
