@@ -8,8 +8,10 @@ const hasEnvironment=computed(()=>!!(props.review?.credential_refs?.length||prop
   <strong>本次启动与调用范围</strong>
   <dl><dt>程序</dt><dd>{{review.command}}</dd><dt>启动参数</dt><dd><pre>{{JSON.stringify(review.args,null,2)}}</pre></dd>
   <dt>配置来源</dt><dd>{{review.source}}</dd><dt>工作区</dt><dd>{{review.workspace}}</dd>
-  <dt>运行目录</dt><dd>{{review.cwd}}</dd><dt>超时</dt><dd>{{review.timeout_seconds}} 秒</dd></dl>
-  <p>{{review.isolation==='appcontainer_no_network'?'在无网络 AppContainer 中运行，输入文件复制到私有目录。':'以当前用户运行本机进程，请确认程序及其访问范围。'}}</p>
+  <dt>运行目录</dt><dd>{{review.cwd}}</dd><dt>执行平台</dt><dd>{{review.execution_platform || "未声明（旧客户端）"}}</dd><dt>超时</dt><dd>{{review.timeout_seconds}} 秒</dd></dl>
+  <p v-if="review.isolation==='appcontainer_no_network'">预定使用无网络 AppContainer，输入文件复制到私有目录；是否启动成功仍以原生回执为准。</p>
+  <p v-else-if="review.isolation==='user_process'">以当前用户运行本机进程，不宣称具备 Windows AppContainer 等效隔离，请确认程序及访问范围。</p>
+  <p v-else role="alert">原生隔离方式未确认，不应批准执行。</p>
   <p v-if="review.tool">工具：{{review.tool}}</p><pre v-if="review.tool">{{JSON.stringify(review.arguments,null,2)}}</pre>
   <p v-if="review.environment_names?.length">用户配置环境变量：{{review.environment_names.join('、')}}（值不展示）</p>
   <ul v-if="review.credentials?.length"><li v-for="item in review.credentials" :key="item.environment">

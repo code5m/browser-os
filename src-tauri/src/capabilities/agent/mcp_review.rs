@@ -57,6 +57,9 @@ pub(crate) fn prepare(
     if !matches!(action, "mcp_tools" | "mcp_call") {
         return Err("MCP_ACTION_UNKNOWN".into());
     }
+    if !cfg!(any(target_os = "linux", target_os = "windows")) {
+        return Err("MCP_PLATFORM_UNSUPPORTED".into());
+    }
     let command = config["command"].as_str().ok_or("MCP_COMMAND_REQUIRED")?;
     let executable = std::path::PathBuf::from(command);
     if !executable.is_absolute() || !executable.is_file() {
@@ -93,7 +96,7 @@ pub(crate) fn prepare(
     if args.len() > 64
         || args.iter().any(|arg| {
             arg.as_str().is_none_or(|arg| {
-                arg.len() > 4096 || crate::security_policy::contains_credential_leak(arg)
+                arg.len() > 4096 || arg.contains('\0') || crate::security_policy::contains_credential_leak(arg)
             })
         })
     {
@@ -101,13 +104,10 @@ pub(crate) fn prepare(
     }
     let args = args.to_vec();
     let mut environment_keys = BTreeSet::new();
-    let normalize_env = |name: &str| {
-        if cfg!(windows) {
-            name.to_ascii_uppercase()
-        } else {
-            name.to_owned()
-        }
-    };
+    // Portable config contract: Windows environment keys are case
+    // insensitive. Reject case aliases on Linux too, so a reviewed config
+    // cannot acquire a different credential binding when moved to Windows.
+    let normalize_env = |name: &str| name.to_ascii_uppercase();
     let mut grants = BTreeSet::new();
     let mut credentials = Vec::new();
     if let Some(refs) = config.get_mut("env_refs") {
@@ -187,6 +187,7 @@ pub(crate) fn prepare(
     let mut descriptor = json!({
         "action": action, "command": config["command"], "args": args, "workspace": root,
         "cwd": if cfg!(windows) { json!("AppContainer 私有运行目录") } else { json!(root) },
+        "execution_platform": std::env::consts::OS,
         "isolation": if cfg!(windows) { "appcontainer_no_network" } else { "user_process" },
         "source": config["_browseros_source"], "environment_names": env_names, "credentials": credentials,
         "credential_refs": grants.iter().collect::<Vec<_>>(), "tool": tool,
@@ -202,49 +203,42 @@ pub(crate) fn prepare(
     review["revision"] = json!(revision);
     Ok(Prepared { config, review })
 }
+// Never compare two absent revisions as equal. Bind the exact canonical
+// revision and require unique, nonempty scope entries on both platforms.
+fn valid_review_revision(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+fn scope_set<'a>(items: &'a [Value], code: &str) -> Result<BTreeSet<&'a str>, String> {
+    if items.len() > 64 { return Err(code.to_owned()); }
+    let mut names = BTreeSet::new();
+    for value in items {
+        let name = value.as_str().filter(|v| !v.is_empty() && !v.contains('\0'))
+            .ok_or_else(|| code.to_owned())?;
+        if !names.insert(name) { return Err(code.to_owned()); }
+    }
+    Ok(names)
+}
 pub(crate) fn authorize(prepared: &Prepared, request: &Value) -> Result<(), String> {
     if request["approved"] != true {
         return Err("MCP_EXPLICIT_APPROVAL_REQUIRED".into());
     }
-    if request["review_revision"].as_str() != prepared.review["revision"].as_str() {
+    let expected_revision = prepared.review["revision"].as_str()
+        .filter(|value| valid_review_revision(value)).ok_or("MCP_REVIEW_INVALID")?;
+    if request["review_revision"].as_str() != Some(expected_revision) {
         return Err("MCP_REVIEW_CHANGED".into());
     }
     let approved = request["approved_credential_refs"]
-        .as_array()
-        .ok_or("MCP_CREDENTIAL_SCOPE_REQUIRED")?;
-    if approved.len() > 64 || approved.iter().any(|value| !value.is_string()) {
-        return Err("MCP_CREDENTIAL_SCOPE_INVALID".into());
-    }
-    let approved = approved
-        .iter()
-        .filter_map(Value::as_str)
-        .collect::<BTreeSet<_>>();
+        .as_array().ok_or("MCP_CREDENTIAL_SCOPE_REQUIRED")?;
     let expected = prepared.review["credential_refs"]
-        .as_array()
-        .ok_or("MCP_REVIEW_INVALID")?
-        .iter()
-        .filter_map(Value::as_str)
-        .collect::<BTreeSet<_>>();
-    if approved != expected {
+        .as_array().ok_or("MCP_REVIEW_INVALID")?;
+    if scope_set(approved,"MCP_CREDENTIAL_SCOPE_INVALID")? != scope_set(expected,"MCP_REVIEW_INVALID")? {
         return Err("MCP_CREDENTIAL_SCOPE_CHANGED".into());
     }
     let approved_env = request["approved_environment_names"]
-        .as_array()
-        .ok_or("MCP_ENV_SCOPE_REQUIRED")?;
-    if approved_env.len() > 64 || approved_env.iter().any(|value| !value.is_string()) {
-        return Err("MCP_ENV_SCOPE_INVALID".into());
-    }
-    let approved_env = approved_env
-        .iter()
-        .filter_map(Value::as_str)
-        .collect::<BTreeSet<_>>();
+        .as_array().ok_or("MCP_ENV_SCOPE_REQUIRED")?;
     let expected_env = prepared.review["environment_names"]
-        .as_array()
-        .ok_or("MCP_REVIEW_INVALID")?
-        .iter()
-        .filter_map(Value::as_str)
-        .collect::<BTreeSet<_>>();
-    if approved_env != expected_env {
+        .as_array().ok_or("MCP_REVIEW_INVALID")?;
+    if scope_set(approved_env,"MCP_ENV_SCOPE_INVALID")? != scope_set(expected_env,"MCP_REVIEW_INVALID")? {
         return Err("MCP_ENV_SCOPE_CHANGED".into());
     }
     Ok(())
@@ -261,12 +255,45 @@ mod tests {
                 "revision":revision, "credential_refs":["ai:profile:version"], "environment_names":[]
             }),
         };
-        let request = json!({"approved":true,"review_revision":"one","approved_credential_refs":["ai:profile:version"],"approved_environment_names":[]});
-        assert!(authorize(&make("one"), &request).is_ok());
-        assert!(authorize(&make("two"), &request).is_err());
+        let one = "a".repeat(64);
+        let two = "b".repeat(64);
+        let request = json!({"approved":true,"review_revision":one,"approved_credential_refs":["ai:profile:version"],"approved_environment_names":[]});
+        assert!(authorize(&make(&one), &request).is_ok());
+        assert!(authorize(&make(&two), &request).is_err());
         let mut no_grant = request.clone();
         no_grant["approved_credential_refs"] = json!([]);
-        assert!(authorize(&make("one"), &no_grant).is_err());
+        assert!(authorize(&make(&one), &no_grant).is_err());
+    }
+    #[test]
+    fn missing_malformed_or_duplicate_approval_scope_is_rejected() {
+        let revision = "a".repeat(64);
+        let prepared = Prepared {
+            config: json!({}),
+            review: json!({"revision":revision,"credential_refs":["profile:1"],"environment_names":["LANG"]}),
+        };
+        let approved = json!({"approved":true,"review_revision":revision,
+            "approved_credential_refs":["profile:1"],"approved_environment_names":["LANG"]});
+        assert!(authorize(&prepared,&approved).is_ok());
+        for malformed in [Value::Null,json!("bad"),json!("A".repeat(64))] {
+            let mut request=approved.clone();
+            request["review_revision"]=malformed;
+            assert!(authorize(&prepared,&request).is_err());
+        }
+        let mut missing = Prepared { config:json!({}), review:prepared.review.clone() };
+        missing.review["revision"] = Value::Null;
+        let mut request=approved.clone();
+        request["review_revision"]=Value::Null;
+        assert_eq!(authorize(&missing,&request).unwrap_err(),"MCP_REVIEW_INVALID");
+        for (key,value) in [
+            ("approved_credential_refs",json!(["profile:1","profile:1"])),
+            ("approved_environment_names",json!(["LANG","LANG"])),
+            ("approved_environment_names",json!(["lang"])),
+            ("approved_environment_names",json!(["LANG",""])),
+        ] {
+            let mut request=approved.clone();
+            request[key]=value;
+            assert!(authorize(&prepared,&request).is_err());
+        }
     }
     #[test]
     fn digest_canonicalizes_object_order_but_binds_arguments_and_environment() {
