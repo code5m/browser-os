@@ -1,42 +1,64 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 
 const open = ref(false);
-const releases = [
-  {
-    version: "0.1.0",
-    date: "2026-10-18",
-    title: "开发版 · 工作台体验更新",
-    items: [
-      "Git Studio 增加历史文件编辑/预览区、只看变更、全文查看和冲突三栏处理布局。",
-      "数据库 IDEA 项目导入增加目录选择器、导入数量和跳过原因提示。",
-      "定时任务主页改为 Automation 工作台样式，区分 Shell 脚本与命令片段。",
-    ],
-  },
-];
+type Commit = { hash: string; date: string; author: string; subject: string; message: string };
+const entries = ref<Commit[]>([]);
+const loading = ref(false);
+const error = ref('');
+const shallow = ref(false);
+const query = ref('');
+const page = ref(1);
+const filtered = computed(() => {
+  const term = query.value.trim().toLocaleLowerCase();
+  return entries.value.filter(c => !term || `${c.hash} ${c.author} ${c.message}`.toLocaleLowerCase().includes(term));
+});
+const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / 30)));
+const visible = computed(() => filtered.value.slice((page.value - 1) * 30, page.value * 30));
+async function toggle() {
+  open.value = !open.value;
+  if (!open.value || entries.value.length || loading.value) return;
+  loading.value = true;
+  error.value = '';
+  try {
+    const { default: history } = await import('virtual:browseros-git-history');
+    entries.value = history.entries;
+    shallow.value = history.shallow;
+  } catch { error.value = '历史加载失败，请收起后重试。'; }
+  finally { loading.value = false; }
+}
 </script>
 
 <template>
   <section class="changelog" aria-labelledby="home-changelog-title">
     <div class="changelog-head">
-      <div><h2 id="home-changelog-title">版本更新</h2><p>每次版本更新都在这里留下记录。</p></div>
-      <button type="button" @click="open=!open">{{ open ? "收起历史" : `查看历史（${releases.length}）` }}</button>
+      <div><h2 id="home-changelog-title">提交版本</h2><p>此构建提交及其全部历史，每次 commit 对应一个源码版本。</p></div>
+      <button type="button" :aria-expanded="open" @click="toggle">{{ open ? "收起历史" : '查看提交历史' }}</button>
     </div>
-    <article class="release latest">
-      <div class="release-meta"><strong>v{{ releases[0].version }}</strong><time>{{ releases[0].date }}</time><span>当前版本</span></div>
-      <h3>{{ releases[0].title }}</h3>
-      <ul><li v-for="item in releases[0].items" :key="item">{{ item }}</li></ul>
-    </article>
     <div v-if="open" class="release-history">
-      <article v-for="release in releases.slice(1)" :key="release.version" class="release">
-        <div class="release-meta"><strong>v{{ release.version }}</strong><time>{{ release.date }}</time></div>
-        <h3>{{ release.title }}</h3><ul><li v-for="item in release.items" :key="item">{{ item }}</li></ul>
-      </article>
-      <p v-if="releases.length===1" class="empty-history">这是当前项目的第一条版本记录。</p>
+      <p v-if="loading" role="status">正在加载…</p>
+      <p v-else-if="error" role="status">{{ error }}</p>
+      <template v-else>
+        <p v-if="entries[0]">当前构建：<code>{{ entries[0].hash.slice(0, 12) }}</code> · {{ entries[0].subject }}</p>
+        <p v-if="shallow">构建使用浅克隆，更早历史可能缺失。</p>
+        <div class="history-tools"><input v-model="query" type="search" aria-label="搜索提交" placeholder="搜索说明、作者、commit ID" @input="page = 1"><span>{{ filtered.length }} / {{ entries.length }} 条</span></div>
+        <div class="commit-list">
+          <details v-for="commit in visible" :key="commit.hash" class="release">
+            <summary><code>{{ commit.hash.slice(0, 12) }}</code> · {{ commit.subject }} <time :datetime="commit.date">{{ commit.date.slice(0, 10) }}</time></summary>
+            <p>{{ commit.author }} · {{ commit.date }}</p><code>{{ commit.hash }}</code><pre>{{ commit.message }}</pre>
+          </details>
+          <p v-if="!filtered.length">没有匹配的提交。</p>
+        </div>
+        <nav class="pagination" aria-label="提交历史分页"><button :disabled="page <= 1" @click="page--">上一页</button><span role="status">第 {{ page }} / {{ pages }} 页</span><button :disabled="page >= pages" @click="page++">下一页</button></nav>
+      </template>
     </div>
   </section>
 </template>
 
 <style scoped>
 .changelog{margin:20px 0 8px;padding:16px 18px;border:1px solid #dce6f0;border-radius:12px;background:linear-gradient(120deg,#f8fbff,#fff)}.changelog-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.changelog h2{margin:0;color:#243b53;font-size:15px}.changelog-head p{margin:4px 0 0;color:#77899d;font-size:12px}.changelog button{border:1px solid #b8cde3;background:#fff;color:#2b6cb0;border-radius:6px;padding:6px 10px;cursor:pointer}.release{margin-top:12px;padding:12px;border:1px solid #e2eaf2;border-radius:9px;background:#fff}.release.latest{border-left:3px solid #2b6cb0}.release-meta{display:flex;align-items:center;gap:10px;color:#6d8093;font-size:11px}.release-meta strong{font-size:13px;color:#2b6cb0}.release-meta span{padding:2px 6px;border-radius:10px;background:#eaf3ff;color:#2b6cb0}.release h3{margin:7px 0 4px;font-size:13px;color:#334e68}.release ul{margin:0;padding-left:18px;color:#62778c;font-size:12px;line-height:1.7}.empty-history{color:#8798a9;font-size:12px}
+</style>
+
+<style scoped>
+.release-history{font-size:12px;overflow-wrap:anywhere}.history-tools,.pagination{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0}.history-tools input{flex:1;min-width:180px;padding:9px;border:1px solid #b8cde3;border-radius:6px;background:white;color:#243b53}.commit-list{max-height:560px;overflow:auto}.release summary{cursor:pointer;line-height:1.7}.release time{color:#62778c;margin-left:10px}.release pre{white-space:pre-wrap;font:inherit;line-height:1.7}.pagination{justify-content:flex-end}.pagination button:disabled{opacity:.45;cursor:default}
 </style>
