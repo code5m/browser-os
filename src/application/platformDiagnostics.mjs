@@ -37,3 +37,18 @@ export function defaultBrowserAction(native) {
   const action = native?.default_browser_action;
   return ['direct','system-settings','unsupported'].includes(action) ? action : 'unknown';
 }
+
+// Undefined fields from old native binaries are unknown, not supported.
+export function projectCaptureCapabilities(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const flags = ['current_document','independent_address','interactive_address'];
+  const limits = ['max_png_bytes','max_dimension_px','max_pixels','isolated_memory_bytes','isolated_deadline_seconds','interactive_wait_seconds'];
+  if (!flags.every(key => typeof value[key] === 'boolean') ||
+      !limits.every(key => Number.isSafeInteger(value[key]) && value[key] > 0)) return null;
+  if ((value.independent_address || value.interactive_address) && !value.current_document) return null;
+  return Object.fromEntries([...flags,...limits].map(key => [key,value[key]]));
+}
+export function captureModeAvailable(capabilities, mode) {
+  return ['current_document','independent_address','interactive_address'].includes(mode)
+    && capabilities?.[mode] === true;
+}

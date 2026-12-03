@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { compareBuildIdentity, defaultBrowserAction, nativeErrorMessage } from '../src/application/platformDiagnostics.mjs';
+import { compareBuildIdentity, defaultBrowserAction, nativeErrorMessage, projectCaptureCapabilities, captureModeAvailable } from '../src/application/platformDiagnostics.mjs';
 import { POLICY_FILES } from '../scripts/browseros-build-identity.mjs';
 const commit='a'.repeat(40), policy_sha256='b'.repeat(64);
 const frontend={commit,policy_sha256,tree:'clean',mode:'production'};
@@ -21,6 +21,16 @@ assert.match(nativeErrorMessage('NATIVE_LEGACY_UNREVIEWED_COMMAND'),/权限配�
 assert.match(nativeErrorMessage('FILE_READ_DENIED: /private/secret'),/无法读取该文件/);
 assert.ok(!nativeErrorMessage('FILE_READ_DENIED: /private/secret').includes('secret'));
 assert.equal(nativeErrorMessage('unrecognized password=secret','fallback'),'fallback');
+const caps={current_document:true,independent_address:true,interactive_address:true,max_png_bytes:33554432,max_dimension_px:16384,max_pixels:16000000,isolated_memory_bytes:2147483648,isolated_deadline_seconds:60,interactive_wait_seconds:600};
+assert.deepEqual(projectCaptureCapabilities(caps),caps);
+assert.equal(projectCaptureCapabilities(undefined),null);
+assert.equal(projectCaptureCapabilities({...caps,max_pixels:NaN}),null);
+assert.equal(projectCaptureCapabilities({...caps,interactive_address:'yes'}),null);
+assert.equal(projectCaptureCapabilities({...caps,current_document:false}),null);
+assert.equal(captureModeAvailable(null,'current_document'),false);
+assert.equal(captureModeAvailable(projectCaptureCapabilities(caps),'independent_address'),true);
+assert.equal(captureModeAvailable(projectCaptureCapabilities({...caps,current_document:false,independent_address:false,interactive_address:false}),'current_document'),false);
+assert.equal(captureModeAvailable(caps,'unknown'),false);
 const rust=readFileSync(new URL('../src-tauri/src/shared/build_identity.rs',import.meta.url),'utf8');
 const rustFiles=[...rust.matchAll(/\("([^"]+)", include_str!\("\.\.\/\.\.\/\.\.\/([^"]+)"\)\)/g)];
 assert.deepEqual(rustFiles.map(m=>m[1]),POLICY_FILES);

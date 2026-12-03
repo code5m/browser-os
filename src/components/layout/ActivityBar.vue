@@ -15,6 +15,7 @@ import { addHomeDirectoryShortcut } from "../../capabilities/home/public";
 import { redactSecrets } from "../../utils/redact";
 import { filterOmnibox, isLocalPath, safeRecentDirs, type OmniboxItem } from "../../utils/omniboxSuggestions";
 import { bridge } from "../../bridge";
+import { projectCaptureCapabilities, captureModeAvailable, type CaptureCapabilities } from "../../application/platformDiagnostics.mjs";
 import { contributionRegistry } from "../../capability/contribution/registry";
 import { CONTRIBUTION_SLOTS } from "../../capability/contribution/types";
 import { ArrowLeft, ArrowRight, RotateCw, House, Ellipsis, SlidersHorizontal, ChevronDown, Camera } from '@lucide/vue';
@@ -23,12 +24,32 @@ import { createNativeMenu, menuAnchor, type NativeMenuEntry } from '../../compos
 const layout = useLayoutStore();
 const browser = useBrowserStore();
 const capturingPage = ref(false);
+const captureCapabilities = ref<CaptureCapabilities | null>(null);
+let capabilityRead: Promise<void> | null = null;
+function refreshCaptureCapabilities() {
+  if (capabilityRead) return capabilityRead;
+  capabilityRead = bridge.inspectCapture().then(view => {
+    captureCapabilities.value = projectCaptureCapabilities(view.capabilities);
+  }).catch(() => { captureCapabilities.value = null; }).finally(() => { capabilityRead = null; });
+  return capabilityRead;
+}
+const captureCurrentAvailable = computed(() => captureModeAvailable(captureCapabilities.value,"current_document"));
+const captureIndependentAvailable = computed(() => captureModeAvailable(captureCapabilities.value,"independent_address"));
+const captureInteractiveAvailable = computed(() => captureModeAvailable(captureCapabilities.value,"interactive_address"));
+const captureTitle = computed(() => !captureCapabilities.value ? "截图能力未确认；打开更多菜单重新查询" : !captureCurrentAvailable.value ? "当前平台不支持安全截图" : `尽力截取完整网页；最大 ${captureCapabilities.value.max_dimension_px} 像素边长`);
 async function captureCurrentPage(independent = false, interactive = false) {
   const id = browser.activeTabId;
   const address = browser.url;
   if (!id || capturingPage.value || layout.mainView !== 'browser') return;
   capturingPage.value = true;
   try {
+    await refreshCaptureCapabilities();
+    if (id !== browser.activeTabId || address !== browser.url || layout.mainView !== "browser") return;
+    const mode = interactive ? "interactive_address" : independent ? "independent_address" : "current_document";
+    if (!captureModeAvailable(captureCapabilities.value,mode)) {
+      layout.showToast(captureCapabilities.value ? "当前平台不支持此截图方式" : "截图能力未确认，请重新查询");
+      return;
+    }
     if(interactive)layout.showToast('请在独立窗口登录并打开目标页面，加载完成后回到主窗口菜单，选择“已登录，截取独立窗口当前页”。临时会话最长等待10分钟。');
     const path = interactive
       ? await bridge.captureInteractiveAddress(id,address)
@@ -176,7 +197,9 @@ function syncSuggestionsGeometry() {
 }
 const nativeMenu=createNativeMenu(()=>layout.showToast('无法打开原生菜单，请在桌面客户端重试'));
 async function toggleMoreActions(event:MouseEvent) {
+  const anchor = menuAnchor(event.currentTarget as Element);
   layout.navSection = '';
+  await refreshCaptureCapabilities();
   const items:NativeMenuEntry[]=[
     {text:'工作区',children:topItems.value.map(it=>({text:it.label,action:()=>onItem(it.view)}))},
     {text:'文件侧栏',enabled:layout.mainView==='browser',action:()=>layout.toggleBrowserDock('files')},
@@ -185,11 +208,11 @@ async function toggleMoreActions(event:MouseEvent) {
     {text:'沉浸全屏 · F11',action:toggleImmersive},
     {text:'AI 导航',enabled:layout.mainView==='browser',action:()=>browser.toggleAiNav()},
     {text:'采集选中内容',action:()=>art.collectSelection()},
-    {text:'当前页整页截图（保留登录，尽力而为）',enabled:layout.mainView==='browser' && !!browser.activeTabId && !capturingPage.value,action:()=>void captureCurrentPage()},
-    {text:'独立地址截图（隔离内存，不继承登录）',enabled:layout.mainView==='browser' && !!browser.activeTabId
+    {text:'当前页整页截图（保留登录，尽力而为）',enabled:captureCurrentAvailable.value && layout.mainView==='browser' && !!browser.activeTabId && !capturingPage.value,action:()=>void captureCurrentPage()},
+    {text:'独立地址截图（隔离内存，不继承登录）',enabled:captureIndependentAvailable.value && layout.mainView==='browser' && !!browser.activeTabId
       && browser.url.startsWith('https://') && !capturingPage.value,
       children:[{text:'确认：以全新配置重新打开当前 HTTPS 地址',action:()=>void captureCurrentPage(true)}]},
-    {text:'独立登录截图（临时会话、隔离内存）',enabled:layout.mainView==='browser' && !!browser.activeTabId
+    {text:'独立登录截图（临时会话、隔离内存）',enabled:captureInteractiveAvailable.value && layout.mainView==='browser' && !!browser.activeTabId
       && browser.url.startsWith('https://') && !capturingPage.value,
       children:[{text:'确认：打开独立窗口并重新登录，不复制现有会话',action:()=>void captureCurrentPage(false,true)}]},
     {text:'已登录，截取独立窗口当前页',action:()=>void captureLoggedInDocument()},
@@ -202,13 +225,14 @@ async function toggleMoreActions(event:MouseEvent) {
     ]:[]),
     {text:'设置',action:()=>onItem('settings')},
   ];
-  await nativeMenu.open(items,menuAnchor(event.currentTarget as Element));
+  await nativeMenu.open(items,anchor);
 }
 function syncWidth() {
   layout.setWindowWidth(window.innerWidth || 0);
   // ResizeObserver tracks the resized address field after responsive nav layout.
 }
 onMounted(() => {
+  void refreshCaptureCapabilities();
   syncWidth();
   window.addEventListener("resize", syncWidth);
   // Observe the input width independently of window resize: nav density and
@@ -420,7 +444,7 @@ async function openDirCenter() {
         <button class="tbtn" aria-label="后退" :disabled="!layout.isBrowserView()" @click="browser.goBack" title="后退"><ArrowLeft :size="18"/></button>
         <button class="tbtn" aria-label="前进" :disabled="!layout.isBrowserView()" @click="browser.goForward" title="前进"><ArrowRight :size="18"/></button>
         <button class="tbtn" aria-label="刷新" :disabled="!layout.isBrowserView()" @click="browser.reloadActive" title="刷新"><RotateCw :size="17"/></button>
-        <button class="tbtn" type="button" data-nav-item aria-label="整页截图" title="不滚动页面，截取完整网页 PNG" :disabled="layout.mainView !== 'browser' || !browser.activeTabId || capturingPage" @click="captureCurrentPage()"><Camera :size="18"/></button>
+        <button class="tbtn" type="button" data-nav-item aria-label="整页截图" :title="captureTitle" :disabled="!captureCurrentAvailable || layout.mainView !== 'browser' || !browser.activeTabId || capturingPage" @click="captureCurrentPage()"><Camera :size="18"/></button>
         <button class="tbtn" data-nav-item aria-label="主页" title="主页" :aria-current="layout.mainView === 'home' ? 'page' : undefined" @click="onItem('home')"><House :size="18"/></button>
         <div ref="omniAnchor" class="omni-wrap">
           <button type="button" class="omni-mode" aria-label="切换地址栏模式" :title="'地址栏模式：' + (layout.addrMode === 'auto' ? '自动' : layout.addrMode === 'url' ? '网页' : '文件')"

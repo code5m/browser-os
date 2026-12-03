@@ -24,13 +24,12 @@ const INTERACTIVE_CHILD_FLAG: &str = "--isolated-interactive-capture-worker";
 const READY_FILE: &str = "interactive-ready";
 const READY_MAGIC: &[u8] = b"browseros-render-ready-v1\n";
 const CAPTURE_BYTE: u8 = b'C';
-const INTERACTIVE_WAIT: Duration = Duration::from_secs(600);
+const INTERACTIVE_WAIT: Duration = Duration::from_secs(crate::shared::capture_limits::INTERACTIVE_WAIT_SECS);
 const URL_ENV: &str = "BROWSEROS_CAPTURE_JOB_URL";
 const ROOT_ENV: &str = "BROWSEROS_CAPTURE_JOB_ROOT";
 const START_MAGIC: &[u8] = b"browseros-render-admission-v1\n";
-const MAX_BYTES: usize = 32 * 1024 * 1024;
-const MEMORY_LIMIT: usize = 2 * 1024 * 1024 * 1024;
-const DEADLINE: Duration = Duration::from_secs(60);
+use crate::shared::capture_limits::{MAX_BYTES, MAX_DIMENSION, MAX_PIXELS, MEMORY_LIMIT, DEADLINE_SECS};
+const DEADLINE: Duration = Duration::from_secs(DEADLINE_SECS);
 const POLL: Duration = Duration::from_millis(50);
 const HOST: &str = "isolated-capture-host";
 const PAGE: &str = "isolated-capture-page";
@@ -69,9 +68,9 @@ fn checked_png_header(bytes: &[u8]) -> Result<(), String> {
     );
     if width == 0
         || height == 0
-        || width > 16_384
-        || height > 16_384
-        || u64::from(width) * u64::from(height) > 16_000_000
+        || width > MAX_DIMENSION
+        || height > MAX_DIMENSION
+        || u64::from(width) * u64::from(height) > MAX_PIXELS
     {
         return Err("CAPTURE_DIMENSION_LIMIT".into());
     }

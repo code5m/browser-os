@@ -1,5 +1,6 @@
 import { invoke as nativeInvoke, Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { projectCaptureCapabilities, captureModeAvailable, type CaptureCapabilities } from "./application/platformDiagnostics.mjs";
 
 // Uniform, metadata-only IPC diagnostics across all capability owners.
 // No command arguments/results/errors are logged, so browsing URLs, document
@@ -322,7 +323,7 @@ type CaptureReceipt = {
   phase: "running"|"cancel_requested"|"succeeded"|"failed"|"cancelled"|"unknown";
   path: string|null; error: string|null;
 };
-type CaptureView = {epoch:string;next_sequence:string;receipt:CaptureReceipt|null;last_completed:CaptureReceipt|null;domain_recovery_available:boolean;recovery_scope?:"renderer"|"application"|null;publishing:boolean;interactive_stage:"opening"|"awaiting_user"|"capture_requested"|null};
+type CaptureView = {capabilities?:CaptureCapabilities;epoch:string;next_sequence:string;receipt:CaptureReceipt|null;last_completed:CaptureReceipt|null;domain_recovery_available:boolean;recovery_scope?:"renderer"|"application"|null;publishing:boolean;interactive_stage:"opening"|"awaiting_user"|"capture_requested"|null};
 const captureControl = (request: Record<string, unknown>, recovery = false) => {
   const phase = String(request.phase);
   return boundedReceiptControl<CaptureView>("capture-" + phase, JSON.stringify(request),
@@ -343,6 +344,9 @@ async function ownedCapture(id: string, expectedUrl?: string, interactive = fals
   if(initial.receipt)throw Error("CAPTURE_RECOVERY_REQUIRED");
   const ticket=crypto.randomUUID();
   const mode: CaptureMode = expectedUrl === undefined ? "current_document" : interactive ? "interactive_address" : "independent_address";
+  const capabilities = projectCaptureCapabilities(initial.capabilities);
+  if (!capabilities) throw Error("CAPTURE_CAPABILITY_UNKNOWN");
+  if (!captureModeAvailable(capabilities,mode)) throw Error("CAPTURE_PLATFORM_UNSUPPORTED");
   const request={phase:"start",id,ticket,epoch:initial.epoch,sequence:initial.next_sequence,mode,
     ...(expectedUrl === undefined ? {} : {expected_url:expectedUrl})};
   // Start only once. A lost start reply never causes a second screenshot.

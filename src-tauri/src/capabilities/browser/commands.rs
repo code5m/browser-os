@@ -769,7 +769,37 @@ static CAPTURE_OWNER: std::sync::LazyLock<std::sync::Mutex<CaptureOwner>> =
         })
     });
 #[derive(serde::Serialize)]
+struct CaptureCapabilities {
+    current_document: bool,
+    independent_address: bool,
+    interactive_address: bool,
+    max_png_bytes: usize,
+    max_dimension_px: u32,
+    max_pixels: u64,
+    isolated_memory_bytes: usize,
+    isolated_deadline_seconds: u64,
+    interactive_wait_seconds: u64,
+}
+fn capture_capabilities() -> CaptureCapabilities {
+    use crate::shared::capture_limits::*;
+    // Secure publication requires the Linux/Windows root-anchored adapter.
+    // Compiled capability is not proof of live tab or delegated kernel budget.
+    let supported = cfg!(any(target_os = "linux", target_os = "windows"));
+    CaptureCapabilities {
+        current_document: supported,
+        independent_address: supported,
+        interactive_address: supported,
+        max_png_bytes: MAX_BYTES,
+        max_dimension_px: MAX_DIMENSION,
+        max_pixels: MAX_PIXELS,
+        isolated_memory_bytes: MEMORY_LIMIT,
+        isolated_deadline_seconds: DEADLINE_SECS,
+        interactive_wait_seconds: INTERACTIVE_WAIT_SECS,
+    }
+}
+#[derive(serde::Serialize)]
 struct CaptureView {
+    capabilities: CaptureCapabilities,
     epoch: String,
     next_sequence: String,
     receipt: Option<CaptureReceipt>,
@@ -800,6 +830,7 @@ fn capture_view() -> Result<CaptureView, String> {
         .recovery_target(std::time::Instant::now())
         .filter(|target| target.renderer_only || capture_supervisor_ready());
     Ok(CaptureView {
+        capabilities: capture_capabilities(),
         epoch: owner.epoch.clone(),
         next_sequence: owner.next_sequence.to_string(),
         receipt: owner.slot.as_ref().map(|slot| slot.receipt.clone()),
@@ -1441,6 +1472,13 @@ fn begin_capture(
     {
         return Err("CAPTURE_APPLICATION_SHUTTING_DOWN".into());
     }
+    let capabilities = capture_capabilities();
+    let supported = match &mode {
+        CaptureMode::CurrentDocument => capabilities.current_document,
+        CaptureMode::IndependentAddress => capabilities.independent_address,
+        CaptureMode::InteractiveAddress => capabilities.interactive_address,
+    };
+    if !supported { return Err("CAPTURE_PLATFORM_UNSUPPORTED".into()); }
     let work = match mode {
         CaptureMode::CurrentDocument => {
             if expected_url.is_some() {
@@ -1883,7 +1921,7 @@ pub async fn capture_full_page(
 }
 
 fn save_capture(base: &std::path::Path, bytes: &[u8]) -> Result<String, String> {
-    const MAX_BYTES: usize = 32 * 1024 * 1024;
+    use crate::shared::capture_limits::{MAX_BYTES, MAX_DIMENSION, MAX_PIXELS};
     if bytes.len() < 24 || bytes.len() > MAX_BYTES || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err("CAPTURE_INVALID_PNG".into());
     }
@@ -1891,9 +1929,9 @@ fn save_capture(base: &std::path::Path, bytes: &[u8]) -> Result<String, String> 
     let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap_or([0; 4]));
     if width == 0
         || height == 0
-        || width > 16_384
-        || height > 16_384
-        || u64::from(width) * u64::from(height) > 16_000_000
+        || width > MAX_DIMENSION
+        || height > MAX_DIMENSION
+        || u64::from(width) * u64::from(height) > MAX_PIXELS
     {
         return Err("CAPTURE_DIMENSION_LIMIT".into());
     }

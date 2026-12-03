@@ -48,6 +48,7 @@ mod hang_diagnostics;
 mod shared {
     pub mod blocking;
     pub(crate) mod build_identity;
+    pub(crate) mod capture_limits;
     pub mod clipboard;
     pub(crate) mod credential_versions;
     pub(crate) mod dispatch_receipt;
