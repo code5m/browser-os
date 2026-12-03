@@ -25,23 +25,10 @@ import type {
   StreamChunk,
   ValidationReport,
 } from "../../../types";
-import { appendChunk } from "../../../utils/agentSkillUi";
+import { appendChunk, redactSecretsInText, sanitizeErrors } from "../../../utils/agentSkillUi";
 import { useInstallConfirmStore } from "../../../stores/useInstallConfirmStore";
 
 // 纯函数：secret 纵深脱敏（与 useSkillStore 同口径，兜底后端 CredentialLeak Display 脱敏）。
-const SECRET_REDACT_PATTERNS: RegExp[] = [
-  /sk-[A-Za-z0-9]{8,}/g,
-  /AKIA[0-9A-Z]{12,}/g,
-  /Bearer\s+[A-Za-z0-9._-]+/g,
-  /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
-  /-----BEGIN[^]*?PRIVATE KEY-----/g,
-];
-function redactSecretsInText(s: string): string {
-  return SECRET_REDACT_PATTERNS.reduce((acc, re) => acc.replace(re, "***"), s);
-}
-function sanitizeErrors(errors: string[]): string[] {
-  return errors.map(redactSecretsInText);
-}
 function sanitizeAgentDef(d: AgentDef | null): AgentDef | null {
   if (!d) return null;
   return {
@@ -64,6 +51,9 @@ export const useAgentStore = defineStore("agent", () => {
   const sessions = ref<Record<string, AgentSessionUI>>({});
   const selectedAgentId = ref<string | null>(null);
   const loading = ref(false);
+  // A preview belongs only to the latest validation request. Do not retain input.
+  let validationRevision = 0;
+  let activeValidation = 0;
   const error = ref<string | null>(null);
   // 后端命令可用性。A5 落地后置 true（见 `bridge.AGENT_SKILL_COMMANDS_AVAILABLE`）。
   const backendReady = ref<boolean>(AGENT_SKILL_COMMANDS_AVAILABLE);
@@ -93,7 +83,7 @@ export const useAgentStore = defineStore("agent", () => {
   }
 
   function fail(e: unknown): void {
-    error.value = e instanceof Error ? e.message : String(e ?? "未知错误");
+    error.value = redactSecretsInText(e instanceof Error ? e.message : String(e ?? "未知错误"));
   }
 
   async function loadAgents(): Promise<void> {
@@ -182,6 +172,11 @@ export const useAgentStore = defineStore("agent", () => {
       error.value = "只读校验命令未就绪";
       return;
     }
+    const revision = ++validationRevision;
+    activeValidation = revision;
+    agentValidation.value = null;
+    agentParseDef.value = null;
+    agentPreview.value = null;
     loading.value = true;
     error.value = null;
     try {
@@ -190,18 +185,27 @@ export const useAgentStore = defineStore("agent", () => {
         bridge.agentParse(text).catch(() => null),
         bridge.agentPermissionPreview(text).catch(() => null),
       ]);
+      if (activeValidation !== revision) return;
       agentValidation.value = { valid: report.valid, errors: sanitizeErrors(report.errors) };
       agentParseDef.value = sanitizeAgentDef(def);
       agentPreview.value = preview;
     } catch (e) {
-      fail(e);
+      if (activeValidation === revision) fail(e);
     } finally {
-      loading.value = false;
+      if (activeValidation === revision) {
+        activeValidation = 0;
+        loading.value = false;
+      }
     }
   }
 
   // 清空只读校验消费态，回到确定的 empty 态。
   function clearValidation(): void {
+    ++validationRevision;
+    if (activeValidation !== 0) {
+      activeValidation = 0;
+      loading.value = false;
+    }
     agentValidation.value = null;
     agentParseDef.value = null;
     agentPreview.value = null;

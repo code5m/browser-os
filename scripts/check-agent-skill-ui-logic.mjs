@@ -589,6 +589,34 @@ assert(
 assert(!("skillInputText" in store), "W10-11 原始输入文本不进 store 状态");
 await store.clearValidation();
 
+// Cross-platform race regressions: completion order is independent of OS.
+for (const [owner,validateKey,parseKey,previewKey,command] of [
+  [agentStore,"validateAgent","agentParseDef","agentPreview","agentValidate"],
+  [skillStore,"validateSkill","skillParseDef","skillPreview","skillValidate"],
+]) {
+  const reportKey=command==="agentValidate"?"agentValidation":"skillValidation";
+  const original=bridge[command];
+  let finishOld;
+  bridge[command]=async text => text==="old-preview"
+    ? await new Promise(resolve=>{finishOld=resolve;})
+    : {valid:true,errors:[]};
+  const old=owner[validateKey]("old-preview");
+  await owner[validateKey]("new-preview");
+  finishOld({valid:false,errors:["stale result"]});
+  await old;
+  assert(owner[reportKey]?.valid===true && !owner.loading,
+    "CP-R5-01 superseded validation cannot overwrite latest "+command);
+  let finishCleared;
+  bridge[command]=async ()=>await new Promise(resolve=>{finishCleared=resolve;});
+  const pending=owner[validateKey]("clear-preview");
+  owner.clearValidation();
+  finishCleared({valid:true,errors:[]});
+  await pending;
+  assert(owner[reportKey]===null && owner[parseKey]===null && owner[previewKey]===null && !owner.loading,
+    "CP-R5-01 cleared preview cannot be resurrected "+command);
+  bridge[command]=original;
+}
+
 // ---------------- 汇总 ----------------
 console.log(`\ncheck-agent-skill-ui-logic: ${passed} assertions passed, ${failures.length} failed`);
 if (failures.length > 0) {

@@ -28,6 +28,21 @@ import type {
 import { runStatusClass, runStatusLabel } from "./scriptUi";
 import { formatRelative } from "../shared/pure/time/relative";
 
+// Shared definition preview redaction: Agent and Skill must not diverge.
+const SECRET_REDACT_PATTERNS: RegExp[] = [
+  /sk-[A-Za-z0-9]{8,}/g,
+  /AKIA[0-9A-Z]{12,}/g,
+  /Bearer\s+[A-Za-z0-9._-]+/g,
+  /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
+  /-----BEGIN[^]*?PRIVATE KEY-----/g,
+];
+export function redactSecretsInText(s: string): string {
+  return SECRET_REDACT_PATTERNS.reduce((acc, re) => acc.replace(re, "***"), s);
+}
+export function sanitizeErrors(errors: string[]): string[] {
+  return errors.map(redactSecretsInText);
+}
+
 // ====== 常量（与后端冻结值对齐，前端不得自行放宽） ======
 
 /// 安装/运行闸门三档的中文档位与配色。

@@ -21,24 +21,13 @@ import type { SkillDef, ValidationReport, PermissionPreview } from "../../../typ
 import {
   isConfirmExpired,
   makePendingConfirm,
+  redactSecretsInText,
+  sanitizeErrors,
 } from "../../../utils/agentSkillUi";
 import { useInstallConfirmStore } from "../../../stores/useInstallConfirmStore";
 import { commandWorkbench, runExistingScriptRef, runExistingCommandRef } from "../../script/public";
 
 // 纯函数：secret 纵深脱敏（与 useAgentStore 同口径，避免 prompt-secret 进前端状态）。
-const SECRET_REDACT_PATTERNS: RegExp[] = [
-  /sk-[A-Za-z0-9]{8,}/g,
-  /AKIA[0-9A-Z]{12,}/g,
-  /Bearer\s+[A-Za-z0-9._-]+/g,
-  /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
-  /-----BEGIN[^]*?PRIVATE KEY-----/g,
-];
-function redactSecretsInText(s: string): string {
-  return SECRET_REDACT_PATTERNS.reduce((acc, re) => acc.replace(re, "***"), s);
-}
-function sanitizeErrors(errors: string[]): string[] {
-  return errors.map(redactSecretsInText);
-}
 function sanitizeSkillDef(d: SkillDef | null): SkillDef | null {
   if (!d) return null;
   return { ...d, description: redactSecretsInText(d.description) };
@@ -54,6 +43,9 @@ export const useSkillStore = defineStore("skill", () => {
   const skillInstalls = ref<Record<string, unknown>>({});
   const selectedSkillId = ref<string | null>(null);
   const loading = ref(false);
+  // A preview belongs only to the latest validation request. Do not retain input.
+  let validationRevision = 0;
+  let activeValidation = 0;
   const error = ref<string | null>(null);
   // 后端命令可用性（A5 落地后置 true）。
   const backendReady = ref<boolean>(AGENT_SKILL_COMMANDS_AVAILABLE);
@@ -80,7 +72,7 @@ export const useSkillStore = defineStore("skill", () => {
     return false;
   }
   function fail(e: unknown): void {
-    error.value = e instanceof Error ? e.message : String(e ?? "未知错误");
+    error.value = redactSecretsInText(e instanceof Error ? e.message : String(e ?? "未知错误"));
   }
 
   async function loadSkills(): Promise<void> {
@@ -126,6 +118,11 @@ export const useSkillStore = defineStore("skill", () => {
       error.value = "只读校验命令未就绪";
       return;
     }
+    const revision = ++validationRevision;
+    activeValidation = revision;
+    skillValidation.value = null;
+    skillParseDef.value = null;
+    skillPreview.value = null;
     loading.value = true;
     error.value = null;
     try {
@@ -134,13 +131,17 @@ export const useSkillStore = defineStore("skill", () => {
         bridge.skillParse(text).catch(() => null),
         bridge.skillPermissionPreview(text).catch(() => null),
       ]);
+      if (activeValidation !== revision) return;
       skillValidation.value = { valid: report.valid, errors: sanitizeErrors(report.errors) };
       skillParseDef.value = sanitizeSkillDef(def);
       skillPreview.value = preview;
     } catch (e) {
-      fail(e);
+      if (activeValidation === revision) fail(e);
     } finally {
-      loading.value = false;
+      if (activeValidation === revision) {
+        activeValidation = 0;
+        loading.value = false;
+      }
     }
   }
 
@@ -176,6 +177,11 @@ export const useSkillStore = defineStore("skill", () => {
   }
 
   function clearValidation(): void {
+    ++validationRevision;
+    if (activeValidation !== 0) {
+      activeValidation = 0;
+      loading.value = false;
+    }
     skillValidation.value = null;
     skillParseDef.value = null;
     skillPreview.value = null;
