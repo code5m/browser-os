@@ -35,17 +35,39 @@ pub(crate) fn term_spawn_sync(app: AppHandle) -> Result<TermInfo, String> {
 pub async fn term_spawn_channel(
     app: AppHandle,
     channel: tauri::ipc::Channel<serde_json::Value>,
+    cwd: Option<String>,
 ) -> Result<TermInfo, String> {
     reject_terminal_during_shutdown(&app)?;
     let measure = term_measure_mode(&app);
     TERMINAL_STARTS
         .run(move || {
             reject_terminal_during_shutdown(&app)?;
-            let (info, session) =
-                terminal::spawn_terminal(Arc::new(ChannelSink(channel)), measure)?;
+            // Validate before spawning; the path is data, never a shell
+            // command. Existing callers that omit cwd keep the old behavior.
+            let directory = terminal_start_directory(&app, cwd.as_deref())?;
+            let (info, session) = terminal::spawn_terminal_at(
+                Arc::new(ChannelSink(channel)), measure, directory.as_deref(),
+            )?;
             publish_terminal(&app, info, session)
         })
         .await
+}
+
+// Scope the requested startup directory to the existing workspace roots.
+// This does not sandbox the interactive shell after startup.
+fn terminal_start_directory(app: &AppHandle, requested: Option<&str>) -> Result<Option<std::path::PathBuf>, String> {
+    let Some(path) = requested else { return Ok(None); };
+    if path.is_empty() || path.len() > 32768 || path.contains('\0')
+        || !std::path::Path::new(path).is_absolute() {
+        return Err("TERM_CWD_INVALID".into());
+    }
+    let roots = crate::workspace::allowed_roots(app);
+    let directory = crate::security_policy::check_path_within_roots(path, &roots)
+        .map_err(|_| "TERM_CWD_DENIED")?;
+    if !directory.is_dir() {
+        return Err("TERM_CWD_NOT_DIRECTORY".into());
+    }
+    Ok(Some(directory))
 }
 
 fn reject_terminal_during_shutdown(app: &AppHandle) -> Result<(), String> {

@@ -358,9 +358,9 @@ assert(leaked.length === 0, `E1-T8 终端输出/历史零落盘（泄漏 ${leake
     closeAttempts += 1;
     throw new Error("TERM_CLEANUP_PENDING: injected cleanup delay");
   };
-  // Fault injection after the native result was published: the production
-  // store must transfer an already visible owner through its normal close path.
-  const failingCwd = { toString() { throw new Error("injected post-publication failure"); } };
+  // Simulate a legacy native reply which ignores the new optional cwd.
+  // The production store must transfer the published owner to normal cleanup.
+  const failingCwd = "/fixture/space and punctuation";
   assert(await terminal.spawnTerm(failingCwd) === "",
     "OUTPUT-7 post-publication setup failure is returned as a failed startup");
   assert(closeAttempts === 1 && terminal.termPanes.some((pane) => pane.id === id)
@@ -369,6 +369,27 @@ assert(leaked.length === 0, `E1-T8 终端输出/历史零落盘（泄漏 ${leake
   bridge.termKill = normalKill;
   assert(await terminal.killTerm(id) && !terminal.termPanes.some((pane) => pane.id === id),
     "OUTPUT-7b eventual cleanup removes the failed startup's owned pane");
+}
+
+// Native cwd is data, never input typed into Bash or PowerShell.
+{
+  const original=bridge.termSpawnChannel;
+  let requested;
+  bridge.termSpawnChannel=async (channel,cwd)=>{
+    requested=cwd;
+    const result=await original(channel);
+    return {...result,cwd_applied:true};
+  };
+  const directory="/fixture/space & literal; $name";
+  const before=calls.filter(([name])=>name==="write").length;
+  const pane=await terminal.spawnTerm(directory);
+  assert(pane!=="" && requested===directory,"CP-R5-03 exact path reaches native spawn");
+  assert(calls.filter(([name])=>name==="write").length===before,
+    "CP-R5-03 opening a directory must not send any shell command");
+  assert(terminal.termPanes.find(item=>item.id===pane)?.cwd===directory,
+    "CP-R5-03 only confirmed startup directory is displayed");
+  await terminal.killTerm(pane);
+  bridge.termSpawnChannel=original;
 }
 
 // ===========================================================================

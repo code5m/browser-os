@@ -877,6 +877,10 @@ pub struct TermInfo {
     pub id: String,
     /// 诊断 probe 是否开启（`MVP_TERMINAL_PROBE=1`）；前端据此启用对账打点。
     pub probe: bool,
+    /// A requested startup directory was supplied to the native PTY spawn.
+    /// This is not proof that a shell profile did not subsequently change it.
+    #[serde(default)]
+    pub cwd_applied: bool,
 }
 
 /// Cloneable input endpoint. An acknowledgement means "accepted into this
@@ -1253,6 +1257,16 @@ pub fn spawn_terminal(
     out: Arc<dyn TermOutput>,
     measure: bool,
 ) -> Result<(TermInfo, TerminalSession), String> {
+    spawn_terminal_at(out, measure, None)
+}
+
+/// The caller validates a requested startup directory. Passing it as a
+/// process property is platform neutral and never writes shell source text.
+pub(crate) fn spawn_terminal_at(
+    out: Arc<dyn TermOutput>,
+    measure: bool,
+    cwd: Option<&std::path::Path>,
+) -> Result<(TermInfo, TerminalSession), String> {
     #[cfg(unix)]
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
     #[cfg(windows)]
@@ -1270,7 +1284,12 @@ pub fn spawn_terminal(
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "mvp-browser-os");
     cmd.env("CLICOLOR_FORCE", "1");
-    spawn_terminal_with_command(cmd, out, measure)
+    if let Some(directory) = cwd {
+        cmd.cwd(directory);
+    }
+    let (mut info, session) = spawn_terminal_with_command(cmd, out, measure)?;
+    info.cwd_applied = cwd.is_some();
+    Ok((info, session))
 }
 
 /// The native acceptance fixtures call the same spawn/input/close owners as
@@ -1421,6 +1440,7 @@ pub(crate) fn spawn_terminal_with_command(
         TermInfo {
             id,
             probe: probe_enabled(),
+            cwd_applied: false,
         },
         session,
     ))

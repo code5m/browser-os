@@ -17,6 +17,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import { bridge, type M0Config } from "../../../bridge";
+import { nativeErrorMessage } from "../../../application/platformDiagnostics.mjs";
 import type { TermMessage } from "../../../types";
 import { useLayoutStore } from "../../../stores/useLayoutStore";
 import { isTerminalResourceAllowed } from "../resource/guard";
@@ -364,9 +365,13 @@ export const useTerminalStore = defineStore("terminal", () => {
     m0ThroughputStart = fn;
   }
 
-  // 新建一个终端实例（PTY）。cwd 可选，传入则打开后 cd 到该目录。
+  // 新建一个终端实例（PTY）。cwd 作为原生启动目录传递，不拼接 shell 指令。
   async function spawnTerm(cwd?: string): Promise<string> {
     if (!isTerminalResourceAllowed()) return "";
+    if (cwd !== undefined && (typeof cwd !== "string" || !cwd || cwd.includes("\0"))) {
+      layout.showToast("终端启动目录无效");
+      return "";
+    }
     if (outputSessions.size + startingSessions.size >= TERM_SESSION_LIMIT) {
       layout.showToast("终端数量已达上限，部分终端可能仍在启动或关闭。请稍后重试。");
       return "";
@@ -378,7 +383,7 @@ export const useTerminalStore = defineStore("terminal", () => {
     startingSessions.add(slot);
     try {
       const ch = bridge.createTermChannel((msg) => receiveSessionMessage(slot, msg));
-      const r = await bridge.termSpawnChannel(ch);
+      const r = await bridge.termSpawnChannel(ch, cwd);
       const id = r.id;
       const probe = !!r.probe;
       if (slot.phase === "closed" || !isTerminalResourceAllowed()
@@ -396,7 +401,7 @@ export const useTerminalStore = defineStore("terminal", () => {
       // Preserve the exact buffers captured before termSpawnChannel resolved.
       termHistories.set(id, slot.history);
       termBuffers.set(id, slot.buffer);
-      termPanes.value.push({ id, cwd });
+      termPanes.value.push({ id, cwd: r.cwd_applied === true ? cwd : undefined });
       // Count this owner once after publication, even if cwd input awaits
       // bounded native admission while another pane is being opened.
       startingSessions.delete(slot);
@@ -409,7 +414,9 @@ export const useTerminalStore = defineStore("terminal", () => {
       slot.droppedBytes = 0;
       updateReplayNotice(id, slot);
       if (slot.exit) showExitNotice(id, slot.exit);
-      if (cwd && !slot.exit) await termWrite(id, "cd " + cwd + "\n");
+      // Older native binaries may silently ignore the optional cwd argument.
+      // Retain cleanup ownership if the requested startup property was not confirmed.
+      if (cwd !== undefined && r.cwd_applied !== true) throw new Error("TERM_CWD_UNCONFIRMED");
       if (!slot.exit) maybeRunM0Throughput(id);
       return id;
     } catch (error: unknown) {
@@ -430,7 +437,7 @@ export const useTerminalStore = defineStore("terminal", () => {
         ? "终端数量已达上限，部分终端可能仍在关闭。请关闭现有终端或稍后重试。"
         : (detail.includes("TERM_SHUTTING_DOWN") || detail.includes("TERM_APPLICATION_SHUTTING_DOWN"))
           ? "应用正在关闭，未启动新的终端。"
-          : "终端启动失败: " + detail);
+          : nativeErrorMessage(error, "终端启动未确认，请检查原生状态"));
       return "";
     } finally {
       startingSessions.delete(slot);
