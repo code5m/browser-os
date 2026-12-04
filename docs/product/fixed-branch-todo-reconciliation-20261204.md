@@ -23,12 +23,12 @@
 | PERF-01 | 当前 `src-tauri/src/bridge/grid_runtime.rs` 已有 create_grid/close_grid/grid_open/grid_position 异步入口 | 核对阻塞隔离、跨平台调度与真机响应 |
 | PERF-02 | 当前 tab_runtime.rs O(N) 聚合、750ms renderer 身份缓存；补充未知 RSS 与 owner 变化保护、状态栏旧值标记 | 真机 RSS/工作集与系统工具比对；PID 复用与采样误差仍待验收，RSS 不等于 PSS |
 | PERF-03 | 当前 `src/capabilities/grid/composables/useGridHost.ts` pending Map、latest-only、单飞、requestAnimationFrame 和代次 | 跨布局重启、缩放、错误及 p95 |
-| PERF-04 | 当前 `grid_runtime.rs` affordable_grid_count 与 URL 导航判定；生命周期历史已有记录 | 冻结已有复用，复核关闭/休眠恢复/进程组回收真实结果 |
+| PERF-04 | 当前 Linux/Windows Grid process、生命周期 owner 与原生关闭/shutdown 路径已核对 | 真机生命周期、子进程回收及重复建关验证 |
 | PERF-05 | 当前 `src-tauri/src/capabilities/agent/coding_lsp.rs` MAX_CACHED_SESSIONS=2、TTL=300s、后台回收 | Linux/Windows 隔离语义、跨工作区、失败驱逐、诊断与真实客户端回归 |
 | PERF-06 | 当前 `src/capabilities/agent/ui/CodingCodeEditor.vue` setModel 复用；`model/codingEditorServices.mjs` setEagerModelSync(false)、syncOpenScriptModels | 验证打开/关闭模型同步、诊断一致性与资源释放；不重复实现关闭 eager sync |
 | PERF-07 | 原有 Agent tree_page 与加载更多；工作区树全树 viewport 虚拟滚动、原分批退路、定位、请求合并与刷新代次保护 | 原生目录 IO 与并发刷新、1 万文件真机指标、定位/拖拽/键盘回归 |
-| PERF-08 | 当前 `src-tauri/src/capabilities/agent/coding.rs` SESSION_LOCKS、WORKSPACE_LOCKS、tree_page 读取路径；历史有界 provider 和 SSE | 当前 provider 取消、session/工作区冲突域、审批端到端及并发实测；不新增第二执行 runtime |
-| PERF-09 | 历史默认关闭的内存压力休眠及保护条件；当前完整实现链未逐函数核实 | 对账现行状态 owner，媒体/草稿/焦点/恢复竞态和实际内存指标 |
+| PERF-08 | 当前 coding/session/workspace 锁、execution_owner 以及 Rig 有界 unary transport 已核对 | 逐 Provider 的流式支持/有界并发/取消、实际审批和恢复；不新增第二执行 runtime |
+| PERF-09 | 自适应窗口、批量预算、策略代次和 Linux/Windows Grid 空白页限制已定位 | 媒体/草稿/焦点、恢复竞态、真实内存回落；不得放宽安全边界 |
 | PERF-10 | 当前 `.github/workflows/browseros-sustained-performance.yml` 有手工入口 | 无本 SHA 安装版 5/30 分钟数据；不触发工作流、不改门禁，不从旧分支复制 PASS |
 
 PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白需求。10 项全部保留原编号，不勾结案。
@@ -37,7 +37,7 @@ PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白
 
 - 跨平台 OS01～OS20：仍按原矩阵逐平台记录。Windows/Linux 真实环境和 macOS 能力分别核对，不以 Windows/Linux 支持推断 macOS 已实现。没有同一冻结 SHA 的实际证据就标 NOT_RUN。
 - Agent：10 月 SenseNova 原生合成夹具证据保留，不等于当前版本 GUI 真实审批、命令执行与恢复通过；使用独立虚构工作区核对模型、MCP、技能、知识、待审 Diff、实际应用和会话恢复，必要授权单独办理。
-- 历史 15 个需求模块：旧 A0/并行任务卡是历史实现依据，不能直接在固定分支重复执行。逐项建立历史 ID → 当前源码/现行专项 → 剩余范围映射；本轮未完成全量历史映射，不重新立项或宣称结案。
+- 历史 15 个需求模块：已建立 [15/15 主模块源码映射](legacy-todo-mapping-20261204.md)，不重派现有实现；原始子项完整性、待决策范围和真实验收仍须保留，不能按映射认定功能结案。
 - 安装版与性能：须在用户授权的真实环境验收，编译/测试/打包/安装未执行；禁止伪造截图或使用模拟结果冒充实机。
 - 原始 PNG：原始二进制没有可用上传链路；已完成 SVG 说明继续保留，原图附件待补录。
 
@@ -93,3 +93,7 @@ PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白
 **Windows/macOS 仍仅演练**，此前 Windows merge 后端已知故障不能凭未运行候选消除。Linux 执行候选尚未编译、实际执行、冲突恢复和 GUI 验证；本地远端跟踪不等于实时发布状态，外部 Git 进程也可能产生竞态，不能当作跨进程原子锁。新增临时仓库 reorder/reword 合成回归（含 shell 字符字面量），NOT_RUN。已交付 Linux 源码范围不重复实施。
 
 附带修复 GITUX-07：提交失败后刷新不再吞掉本次失败提示；提交后推送预览仅由真实成功回执触发，不因 refresh 清空错误而误触发。现有提交检查与 Hook 回执保持；真实失败与选区验收 NOT_RUN。
+
+## 历史及性能 owner 索引补充
+
+[历史 15 项需求映射](legacy-todo-mapping-20261204.md)；[性能 owner 核对](../engineering/PERFORMANCE-P0-P2-TODO.md)。四次实际源码候选提交加本次文档对账均不代表实际验收完成。真实设备离线，本轮未构建、测试、安装或执行 CI；旧记录作为历史保留。

@@ -94,3 +94,13 @@ PERF-07 当前新增源码候选：工作区递归目录每批 200 个子节点�
 ## PERF-02 资源采样准确性补充（2026-12-04）
 
 基线 `5e926a8b93fd21663d89191ad6ebe0aeb7f0ba44`。当前 tab_runtime.rs 已有 O(N) 进程树汇总、阻塞线程池、750ms 缓存及 RendererProcess 身份（含 spawn_epoch）。此次修正 Linux/Windows RSS 读取失败被当作 0 的语义：未知子树不返回已知总量，确实测得的 0 与缺失区分；不完整循环不冒充完成树。扫描期间原生 owner 变化时有限重试一次，再失败返回错误，不把旧拓扑统计冒充当前；blocking 路径变化时标为未知。状态栏保留最后样本但醒目标记旧值和收到时间，隐藏/失败不显示实时低内存预警。增加合成缺失值/循环回归，NOT_RUN。未改变休眠、WebView/GTK 或进程终止策略。RSS 仍非 PSS，系统进程采样仍非原子快照，无法保证任意外部 PID 重用识别；需真实 Windows/Linux 与系统工具比对。本次已提交范围不重复实施。
+
+## 当前源码 owner 核对（2026-12-04，基线 `878e3a15f5fb0c4d62b0f18b7451acbee5ae41ba`）
+
+| 项目 | 现行源码已核对范围 | 剩余验收（NOT_RUN） |
+| --- | --- | --- |
+| PERF-04 | [Linux Grid 进程 owner](https://github.com/code5m/browser-os/blob/878e3a15f5fb0c4d62b0f18b7451acbee5ae41ba/src-tauri/src/grid_process.rs)、[Windows Grid 进程 owner](https://github.com/code5m/browser-os/blob/878e3a15f5fb0c4d62b0f18b7451acbee5ae41ba/src-tauri/src/grid_process_windows.rs)、[生命周期](https://github.com/code5m/browser-os/blob/878e3a15f5fb0c4d62b0f18b7451acbee5ae41ba/src-tauri/src/grid_lifecycle.rs) 已有 spawn/reuse、关闭/retirement、shutdown 等路径。 | 真机关闭、重复建关、孤儿进程和 native WebView 清理；不重写已有生命周期，不以源码推定清理成功。 |
+| PERF-08 | [coding 会话/工作区 owner](https://github.com/code5m/browser-os/blob/878e3a15f5fb0c4d62b0f18b7451acbee5ae41ba/src-tauri/src/capabilities/agent/coding.rs)、[执行 owner](https://github.com/code5m/browser-os/blob/878e3a15f5fb0c4d62b0f18b7451acbee5ae41ba/src-tauri/src/capabilities/agent/execution_owner.rs)、[Rig transport](https://github.com/code5m/browser-os/blob/878e3a15f5fb0c4d62b0f18b7451acbee5ae41ba/src-tauri/src/framework/ai/rig_transport.rs)。Rig 现行为绑定单 HTTPS endpoint/model 的有界 unary 请求，而非直接以历史 SSE 结论覆盖所有 transport。 | 逐 Provider 确认实际有界并发、流式支持、取消传播和真实审批/恢复；已存在的锁、限额和执行 owner 不重复实施。 |
+| PERF-09 | [自适应窗口、批量预算、保护及策略代次](https://github.com/code5m/browser-os/blob/878e3a15f5fb0c4d62b0f18b7451acbee5ae41ba/src-tauri/src/bridge/tab_runtime.rs#L850-L920)；[Linux 空白页约束](https://github.com/code5m/browser-os/blob/878e3a15f5fb0c4d62b0f18b7451acbee5ae41ba/src-tauri/src/grid_process.rs#L560-L571)；[Windows 空白页约束](https://github.com/code5m/browser-os/blob/878e3a15f5fb0c4d62b0f18b7451acbee5ae41ba/src-tauri/src/grid_process_windows.rs#L348-L360)。Grid 无完整会话快照时仅回收 about:blank，不能将 URL+矩形视为可恢复任意网页。 | 真机压力、媒体/草稿/焦点保护、禁用竞态、重新加载及内存回落；不得放宽现有保护。 |
+
+本轮补齐源码定位，不宣称上述实际回归通过。性能结果与平台验收仍以当前分支真实记录为准。
