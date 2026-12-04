@@ -140,3 +140,8 @@ Linux 的 package-process.json 仅为观察记录，不是签名或源码到产�
 ## 2026-12-04 固定分支增量状态
 
 参考 [固定分支对账](../product/fixed-branch-todo-reconciliation-20261204.md)、[历史模块映射](../product/legacy-todo-mapping-20261204.md)。Git 交互式 Rebase 执行候选当前仅 Linux；Windows/macOS 仍为计划演练。Git Hook 观察、宽表草稿分页、资源采样未知值保护已有增量源码，均未真实构建或验收。原平台矩阵不批量标完成，按系统分别记录实际证据；不运行 CI 或安装以伪造结案。
+
+
+## OS12 / 历史模块 11 体验增量（2026-12-04）
+
+DLUX-01/02/03/04/05/07/08 已提交共享 UI 候选 [2af3aa4](https://github.com/code5m/browser-os/commit/2af3aa4510c1c609e67a1607753e2e1a40820ec4)，DLUX-06 受信任原生路径未接入。定时任务沿用既有 task_list、调度 owner 和权限，添加原生历史及水位保护 6577999/50eaba1，前端结果中心 8f5fac2/67bcf42。各平台的原生任务、下载终态、键盘与布局、真实系统时区/恢复等仍 NOT_RUN，不改 OS01～OS20 的任何验收结论。详见 [固定分支对账](../product/fixed-branch-todo-reconciliation-20261204.md)。
