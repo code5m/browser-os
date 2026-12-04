@@ -1,29 +1,46 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 
 const open = ref(false);
 type Commit = { hash: string; date: string; author: string; subject: string; message: string };
-const entries = ref<Commit[]>([]);
+// History is immutable for this build. Do not create deep reactive proxies.
+const entries = shallowRef<Commit[]>([]);
+const loaded = ref(false);
+const expanded = ref<ReadonlySet<string>>(new Set());
+function setExpanded(hash: string, event: Event) {
+  const detail = event.currentTarget as HTMLDetailsElement;
+  if (detail.open === expanded.value.has(hash)) return;
+  const next = new Set(expanded.value);
+  if (detail.open) next.add(hash);
+  else next.delete(hash);
+  expanded.value = next;
+}
 const loading = ref(false);
 const error = ref('');
 const shallow = ref(false);
 const query = ref('');
 const page = ref(1);
+watch([page, query, open], () => { expanded.value = new Set(); });
 const filtered = computed(() => {
   const term = query.value.trim().toLocaleLowerCase();
-  return entries.value.filter(c => !term || `${c.hash} ${c.author} ${c.message}`.toLocaleLowerCase().includes(term));
+  if (!term) return entries.value;
+  return entries.value.filter(c => `${c.hash} ${c.author} ${c.message}`.toLocaleLowerCase().includes(term));
 });
 const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / 30)));
 const visible = computed(() => filtered.value.slice((page.value - 1) * 30, page.value * 30));
 async function toggle() {
   open.value = !open.value;
-  if (!open.value || entries.value.length || loading.value) return;
+  if (!open.value || loaded.value || loading.value) return;
   loading.value = true;
   error.value = '';
   try {
-    const { default: history } = await import('virtual:browseros-git-history');
-    entries.value = history.entries;
+    const { default: source } = await import('virtual:browseros-git-history');
+    const history = typeof source === 'function' ? await source() : source;
+    entries.value = 'rows' in history ? history.rows.map(([hash, date, author, message]) => ({
+      hash, date, author, message, subject: message.split('\n', 1)[0],
+    })) : history.entries;
     shallow.value = history.shallow;
+    loaded.value = true;
   } catch { error.value = '历史加载失败，请收起后重试。'; }
   finally { loading.value = false; }
 }
@@ -43,9 +60,11 @@ async function toggle() {
         <p v-if="shallow">构建使用浅克隆，更早历史可能缺失。</p>
         <div class="history-tools"><input v-model="query" type="search" aria-label="搜索提交" placeholder="搜索说明、作者、commit ID" @input="page = 1"><span>{{ filtered.length }} / {{ entries.length }} 条</span></div>
         <div class="commit-list">
-          <details v-for="commit in visible" :key="commit.hash" class="release">
+          <details v-for="commit in visible" :key="commit.hash" class="release" :open="expanded.has(commit.hash)" @toggle="setExpanded(commit.hash, $event)">
             <summary><code>{{ commit.hash.slice(0, 12) }}</code> · {{ commit.subject }} <time :datetime="commit.date">{{ commit.date.slice(0, 10) }}</time></summary>
-            <p>{{ commit.author }} · {{ commit.date }}</p><code>{{ commit.hash }}</code><pre>{{ commit.message }}</pre>
+            <template v-if="expanded.has(commit.hash)">
+              <p>{{ commit.author }} · {{ commit.date }}</p><code>{{ commit.hash }}</code><pre>{{ commit.message }}</pre>
+            </template>
           </details>
           <p v-if="!filtered.length">没有匹配的提交。</p>
         </div>
