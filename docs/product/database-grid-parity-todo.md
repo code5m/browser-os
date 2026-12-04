@@ -21,3 +21,22 @@
 - [ ] **DBUX-11 · P1 · 交互 / 无障碍：不靠双击就能从对象树打开数据。** [IDEA Database Tool Window](https://www.jetbrains.com/help/idea/database-tool-window.html)提供对象搜索和直接导航，[DBX 对象树](https://dbxio.com/en/docs/schema-browser)区分打开数据与查看结构。BrowserOS 已可筛选加载后的表/视图，点击对象更新详情，双击进入表数据；对象按钮未给出等效的键盘打开动作（[当前对象树](https://github.com/code5m/browser-os/blob/ea8591b9daae42725a80319b336361dc0a9b6b90/src/capabilities/database/ui/DatabasePanel.vue#L491-L516)）。验收：按 [WAI-ARIA Tree View](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/)定义方向键导航和展开，提供能看见/读出的键盘“打开数据”动作；区分获得焦点、选中对象、打开数据。用两个连接的同名对象验证只打开当前连接，筛选清除后焦点仍可预测，不自动写库或扫其他连接。此条处理对象树，DBUX-03 处理网格，不合并二者。
 
 后续验收用固定的宽表、长文本、NULL/空串、无主键对象、联表只读结果和仅后续批次命中的合成数据。Windows / Linux 分别记录同一提交、默认与窄窗口、键鼠、明暗状态和反馈；截图或安装验收均未执行。优先 DBUX-01 / 03 / 04 / 05，先避免范围误解和误写，再完善布局。未经单独评审不启用结果集写入、批量更新或新增权限。
+
+## 谁提出、谁完成
+
+时间统一为北京时间。历史条目的添加时间取该条目首次进入此文档的提交时间；「提出／整理人」标记本清单的提议整理者，不等同 Git 提交账号。后续按同一条目编号更新：代码已提交但未验收时，记录实际处理人和提交，不勾完成；验收通过后，再填写实际完成人、完成时间及验收证据。 优先级沿用清单定义：P0 先处理，P1 下一批，P2 后续。难度按改动和验收范围估为低／中／高；重要性按用户任务、数据准确性或合规影响估为低／中／高，是初评，不是排期承诺。
+
+| 条目 | 提出／整理人 | 添加时间（北京时间） | 优先级 | 难度 | 重要性 | 状态 | 完成人 | 完成时间（北京时间） | 处理人及证据 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| DBUX-01 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 待完成 | — | — | — |
+| DBUX-02 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 待完成 | — | — | — |
+| DBUX-03 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 高 | 待完成 | — | — | — |
+| DBUX-04 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 高 | 待完成 | — | — | — |
+| DBUX-05 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 待完成 | — | — | — |
+| DBUX-06 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 高 | 中 | 待完成 | — | — | — |
+| DBUX-07 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 待完成 | — | — | — |
+| DBUX-08 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 高 | 中 | 待完成 | — | — | — |
+| DBUX-09 | dot | [2026-12-03 13:12:13](https://github.com/code5m/browser-os/commit/7663509e5b27b386111694b3a74b4bf08c57badf) | P1 | 中 | 中 | 待完成 | — | — | — |
+| DBUX-10 | dot | [2026-12-03 13:39:29](https://github.com/code5m/browser-os/commit/ea8591b9daae42725a80319b336361dc0a9b6b90) | P1 | 中 | 高 | 待完成 | — | — | — |
+| DBUX-11 | dot | [2026-12-03 14:11:02](https://github.com/code5m/browser-os/commit/46c914326a39be124dc7703c1f2c6d4ea5fea36b) | P1 | 中 | 中 | 待完成 | — | — | — |
+| DBUX-01 / 05 子项：查询失败时保留旧的生效条件与数据 | dot | [2026-12-04 10:30（本次核对）](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e) | P1 | 中 | 高 | 代码已提交，待验收 | — | — | [dot 提交 1c23dc4](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e)；不关闭父项 |

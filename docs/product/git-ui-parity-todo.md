@@ -21,3 +21,21 @@
 - [ ] **GITUX-11 · P2 · UI / 交互：保存的偏好与实际启用的能力分开。** [IDEA Git 设置](https://www.jetbrains.com/help/idea/settings-version-control-git.html)对暂存区等设置描述具体效果；[BrowserOS Rebased 源码审计](../design/rebased-source-audit.md)已指出两个原生效果待落地。当前 GitStudio 对 Log 位置、`.idea` 写入和 Git 索引一起保存；后两项仍显示成可用开关（[偏好存储](https://github.com/code5m/browser-os/blob/ea8591b9daae42725a80319b336361dc0a9b6b90/src/capabilities/git/ui/GitStudio.vue#L126-L141)、[设置面板](https://github.com/code5m/browser-os/blob/ea8591b9daae42725a80319b336361dc0a9b6b90/src/capabilities/git/ui/GitStudio.vue#L607-L615)）。验收：Log 位置维持真实效果，未接通的开关明确标记“尚未生效”或暂不提供；不要把 Git 索引开关与既有暂存操作混为一谈。对照设置前后，不新增 `.idea` 写入或后台索引；真正实现另立需求并明确权限。不是新增 Rebased 原型待办，而是把既有候选落实为可验收条目。
 
 优先核对 GITUX-01、GITUX-03、GITUX-06，再补历史检索和布局。实际验收只用临时合成仓库，在 Windows / Linux 分别留下同一版本的键鼠和界面证据；不触碰真实仓库，不自动推送。其它分支和原生权限契约不在本轮文档范围。
+
+## 谁提出、谁完成
+
+时间统一为北京时间。历史条目的添加时间取该条目首次进入此文档的提交时间；「提出／整理人」标记本清单的提议整理者，不等同 Git 提交账号。后续按同一条目编号更新：代码已提交但未验收时，记录实际处理人和提交，不勾完成；验收通过后，再填写实际完成人、完成时间及验收证据。 优先级沿用清单定义：P0 先处理，P1 下一批，P2 后续。难度按改动和验收范围估为低／中／高；重要性按用户任务、数据准确性或合规影响估为低／中／高，是初评，不是排期承诺。
+
+| 条目 | 提出／整理人 | 添加时间（北京时间） | 优先级 | 难度 | 重要性 | 状态 | 完成人 | 完成时间（北京时间） | 处理人及证据 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| GITUX-01 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P0 | 中 | 高 | 待完成 | — | — | — |
+| GITUX-02 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 待完成 | — | — | — |
+| GITUX-03 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 高 | 待完成 | — | — | — |
+| GITUX-04 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 待完成 | — | — | — |
+| GITUX-05 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 待完成 | — | — | — |
+| GITUX-06 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 待完成 | — | — | — |
+| GITUX-07 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 待完成 | — | — | — |
+| GITUX-08 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 待完成 | — | — | — |
+| GITUX-09 | dot | [2026-12-03 13:12:13](https://github.com/code5m/browser-os/commit/7663509e5b27b386111694b3a74b4bf08c57badf) | P1 | 中 | 高 | 待完成 | — | — | — |
+| GITUX-10 | dot | [2026-12-03 13:39:29](https://github.com/code5m/browser-os/commit/ea8591b9daae42725a80319b336361dc0a9b6b90) | P2 | 中 | 中 | 待完成 | — | — | — |
+| GITUX-11 | dot | [2026-12-03 14:11:02](https://github.com/code5m/browser-os/commit/46c914326a39be124dc7703c1f2c6d4ea5fea36b) | P2 | 中 | 中 | 待完成 | — | — | — |
