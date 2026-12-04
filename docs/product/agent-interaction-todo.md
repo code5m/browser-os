@@ -9,3 +9,7 @@
 - [ ] **AGUX-03 · P2 · 重要性中 · 难度中：运行中存一条「下一条草稿」，不悄悄发送。** [Codex 区分运行中纠偏和稍后发送](https://developers.openai.com/blog/mastering-codex-remote-for-engineering)。BrowserOS [发送门禁](https://github.com/code5m/browser-os/blob/cc64992f493bf1213e4af1dc800551d80e5008f0/src/capabilities/agent/ui/CodingWorkbench.vue#L528-L542)已阻止并发请求及绕过待审步骤，[输入区](https://github.com/code5m/browser-os/blob/cc64992f493bf1213e4af1dc800551d80e5008f0/src/capabilities/agent/ui/CodingWorkbench.vue#L735-L741)仍支持编辑文字、显式发送；不重做已修的输入保留和取消逻辑。建议把普通草稿和明确标记的下一条分开，显示归属项目和会话，允许改删；等本轮结束并处理待审事项后，由人再次点发送。首期只记当前窗口，不自动发、不随项目切换带走。**验收**：A 运行时写 B，取消或审批不发送 B；回到原会话仍可编辑草稿；换项目不泄露；显式发送一次只产生一个新 Run。
 
 三项执行人、独立复核人、完成时间均待登记。优先 AGUX-01 和 AGUX-02，先用合成工作区验收，不扩大文件、命令、浏览器或 MCP 权限。
+
+## 2026-12-04 23:10 北京 · 证据补充（dot）
+
+- **AGUX-02 审批定位补验收。** 参考 [Codex 对审批范围的呈现](https://developers.openai.com/blog/mastering-codex-remote-for-engineering)。[BrowserOS 对话](https://github.com/code5m/browser-os/blob/bfaf44351a2a23afc06a1997720735b3b7c2b4b6/src/capabilities/agent/ui/CodingWorkbench.vue#L735-L743)当前分屏展示工具消息、独立审批卡及会话状态；[审批卡](https://github.com/code5m/browser-os/blob/bfaf44351a2a23afc06a1997720735b3b7c2b4b6/src/capabilities/agent/ui/CodingOperationReview.vue#L104-L113)已有实际请求参数、未知结果和原生回执等保护。补验收：同一 Run 有两笔同类型操作时，焦点从状态条或工具消息应能定位唯一对应卡和回执；有权限的真实成功、拒绝、结果待核对均不串到另一项。定位只读，绝不批准、扩大授权或重放；复用已有原生操作 ID。NOT_RUN。

@@ -139,3 +139,7 @@
 
 - [ ] **GITUX-14 · P2 · 重要性中 · 难度中：父提交切换后，明确旧选中文件不存在、空差异或读取失败。** 新提案，未批准、未实施。[IDEA 合并提交对照](https://www.jetbrains.com/help/idea/investigate-changes.html)按所选父提交展示差异；[Rebased 1.1.24](https://github.com/DetachHead/rebased/releases/tag/1.1.24)此场景未独立验收。BrowserOS [原生校验父提交归属](https://github.com/code5m/browser-os/blob/ce27447111fe7988f17b439b0271c4dfb9ea95d3/src-tauri/src/capabilities/git/studio.rs#L1235-L1267)，[界面](https://github.com/code5m/browser-os/blob/ce27447111fe7988f17b439b0271c4dfb9ea95d3/src/capabilities/git/ui/GitStudio.vue#L389-L403)切换时清空并重读列表，[Diff](https://github.com/code5m/browser-os/blob/ce27447111fe7988f17b439b0271c4dfb9ea95d3/src/capabilities/git/ui/GitStudio.vue#L439-L467)也带所选父提交；源码复核未发现正常成功路径的父提交不一致。剩余交互缺口：新父提交下旧文件未变时，界面会自动显示首个其他文件而无原因提示；读回失败也需明确没有成功切到该差异。与 GITUX-13 的改名路径问题分开，不重做父选择或代次保护。
   - 独立验收（NOT_RUN）：合成两父提交，准备只相对父 A 变化的文件及两侧均变化的文件；切到 B 后保留仍存在的选择，对不再变化的文件给提示，不把另一文件的 Diff 当旧文件；区分没有差异、读取失败和成功。同仓切换及中途换仓不得显示迟到回包。只读，不修改引用或工作区。执行人、复核人和完成时间待登记。
+
+## 2026-12-04 23:10 北京 · 证据补充（dot）
+
+- **GITUX-05 已覆盖源码语义，补可访问性验收。** [IDEA Log 设置](https://www.jetbrains.com/help/idea/settings-version-control-log.html)区分作者时间和提交时间；[当前 BrowserOS](https://github.com/code5m/browser-os/blob/bfaf44351a2a23afc06a1997720735b3b7c2b4b6/src/capabilities/git/ui/GitStudio.vue#L953-L961)已按 UTC 提交日期筛选，列表显示提交时间 UTC，作者时间在悬停提示中。不新增第二套筛选。验收：同一提交作者时间和提交时间跨 UTC 日期、用户在 UTC+8 时能对照；纯键盘能否读到作者时间另查。Rebased 此场景无独立客户端证据。NOT_RUN。
