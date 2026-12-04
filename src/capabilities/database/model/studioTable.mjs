@@ -9,7 +9,7 @@ export function tableTextPreview(columns, rows, limit = 160000) {
 }
 export function makeTableDocument(name) {
   if (typeof name !== 'string' || !name || size(name) > 255) throw new Error('DB_TABLE_NAME_INVALID');
-  return { name, offset: 0, filters: [], order: [], page: null, edits: {}, inserts: [], removed: [], ticket: null, cell: null, cellText: '', cellNull: false, notice: '' };
+  return { name, offset: 0, filters: [], order: [], page: null, edits: {}, inserts: [], removed: [], ticket: null, cell: null, cellText: '', cellNull: false, notice: '', lastTransaction: '', awaitingCommit: false };
 }
 
 /**

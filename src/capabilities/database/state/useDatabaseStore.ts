@@ -631,7 +631,13 @@ export const useDatabaseStore = defineStore("database", () => {
       const id=await ensureSession(doc);
       const reply=await bridge.dbStudioCall(id,{...options,action});
       if(reply.transaction)doc.transaction=reply.transaction;
-    } catch(e) {sessionFailure(doc,e);}
+      if(doc.tableData?.awaitingCommit&&['commit','rollback'].includes(action)){
+        doc.tableData.lastTransaction=reply.transaction==='idle'?(action==='commit'?'committed':'rolled_back'):'unknown';
+      }
+    } catch(e) {
+      if(doc.tableData?.awaitingCommit&&['commit','rollback'].includes(action))doc.tableData.lastTransaction='unknown';
+      sessionFailure(doc,e);
+    }
     finally {doc.busy=false;}
   }
   async function requestRunText(text:string,batch=false) {

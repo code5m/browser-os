@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {normalizeColumnLayout,moveLayoutColumn,gridColumns,readColumnLayout,saveColumnLayout} from '../src/capabilities/database/model/columnLayout.mjs';
 import {nextColumnOrder,sortResultRows,projectResultExport,revertDraftCell,describeGridValue,gridNeighbour,resultSourceStatements} from '../src/capabilities/database/model/resultGrid.mjs';
 import {readFileSync} from 'node:fs';
 import {KEY, normalizeDock, readDock, writeDock, resizedWidth, resizedOutput, markdownResult} from '../src/capabilities/database/model/ideaDock.mjs';
@@ -120,3 +121,10 @@ assert.equal(describeGridValue('not json').formatted,null);
 assert.deepEqual(resultSourceStatements(['SELECT 1','SELECT 2'],2),['SELECT 1','SELECT 2']);
 assert.deepEqual(resultSourceStatements(['SELECT 1','SELECT 2'],1),[]);
 assert.match(output,/db\.resultSqlSource/);assert.match(panel,/objectTreeKey/);
+
+const columnLayoutFixture=normalizeColumnLayout({order:[2,2,0],pinned:[2],hidden:[1],widths:[90,100,120]},3);
+assert.deepEqual(gridColumns(['a','b','c'],columnLayoutFixture).map(c=>[c.index,c.left]),[[2,78],[0,null]]);
+assert.deepEqual(moveLayoutColumn(columnLayoutFixture,0,2,3).order,[0,2,1]);
+saveColumnLayout('table:A',columnLayoutFixture,3);assert.deepEqual(readColumnLayout('table:A',3).hidden,[1]);assert.deepEqual(readColumnLayout('table:B',3).hidden,[]);
+assert.match(describeGridValue('{"amount":9223372036854775807}').formatted,/9223372036854775807/);
+assert.match(output,/ColumnLayoutControls/);

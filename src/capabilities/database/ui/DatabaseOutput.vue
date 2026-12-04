@@ -6,6 +6,8 @@ import {decodeDbRows} from '../model/resultProjection.mjs';
 import {nextColumnOrder, sortResultRows, projectResultExport, describeGridValue, moveGridFocus} from '../model/resultGrid.mjs';
 import {exportRows, assertLosslessQueryExport} from '../model/studioSql.mjs';
 import {readDock, resizedOutput, writeDock, markdownResult} from '../model/ideaDock.mjs';
+import ColumnLayoutControls from './ColumnLayoutControls.vue';
+import {readColumnLayout,saveColumnLayout,gridColumns,gridColumnStyle} from '../model/columnLayout.mjs';
 
 const db = useDatabaseStore();
 const emit = defineEmits<{(e:'maximize', value:boolean):void}>();
@@ -25,7 +27,8 @@ const pageSize=ref(50);
 const exportScope=ref<'matched'|'page'|'selected'>('matched');
 const includeHidden=ref(false);
 const selectedRows=ref<Set<number>>(new Set());
-const hiddenColumns=ref<Set<number>>(new Set());
+const columnLayout=ref(readColumnLayout(null,0));
+const hiddenColumns=computed(()=>new Set<number>(columnLayout.value.hidden));
 const valueEditor=ref<{name:string;type:string;text:string;formatted:string|null}|null>(null);
 const prettyValue=ref(false);
 const valueText=ref<HTMLTextAreaElement|null>(null);
@@ -67,8 +70,9 @@ const rowIndices=computed(()=>new Map(rawRows.value.map((row,index)=>[row,index]
 function rowSelected(row:unknown[]){const index=rowIndices.value.get(row as any);return index!==undefined&&selectedRows.value.has(index);}
 function toggleRow(row:unknown[]){const index=rowIndices.value.get(row as any);if(index===undefined)return;const next=new Set(selectedRows.value);if(next.has(index))next.delete(index);else next.add(index);selectedRows.value=next;}
 const exportSourceRows=computed(()=>exportScope.value==='page'?displayed.value:exportScope.value==='selected'?rows.value.filter(row=>rowSelected(row)):rows.value);
-const visibleColumns=computed(()=>view.value?.columns.map((name,index)=>({name,index})).filter(x=>!hiddenColumns.value.has(x.index))||[]);
-const exportIndices=computed(()=>includeHidden.value?view.value?.columns.map((_,index)=>index)||[]:visibleColumns.value.map(column=>column.index));
+const layoutScope=computed(()=>db.document.connId&&db.resultSqlSource&&view.value?JSON.stringify(['query',db.document.connId,db.resultSqlSource,view.value.columns]):null);
+const visibleColumns=computed(()=>gridColumns(view.value?.columns||[],columnLayout.value));
+const exportIndices=computed(()=>view.value?.columns.map((_,index)=>index).filter(index=>includeHidden.value||!hiddenColumns.value.has(index))||[]);
 const textPreview=computed(()=>{
   try{
     const text=exportText();
@@ -76,7 +80,7 @@ const textPreview=computed(()=>{
   }catch(error){return '无法生成文本预览：'+String(error);}
 });
 watch(()=>[db.activeDocument,raw.value],()=>{
-  page.value=0;filter.value='';filterColumn.value=-1;sortOrder.value=[];hiddenColumns.value=new Set();selectedRows.value=new Set();exportScope.value='matched';includeHidden.value=false;valueEditor.value=null;valueOrigin=null;sourceOpen.value=false;notice.value='';
+  page.value=0;filter.value='';filterColumn.value=-1;sortOrder.value=[];columnLayout.value=readColumnLayout(layoutScope.value,view.value?.columns.length||0);selectedRows.value=new Set();exportScope.value='matched';includeHidden.value=false;valueEditor.value=null;valueOrigin=null;sourceOpen.value=false;notice.value='';
   if(raw.value){resultOpen.value=true;saveResultDock();}
 });
 watch([filter,filterColumn],()=>{page.value=0;valueEditor.value=null;valueOrigin=null;selectedRows.value=new Set();});
@@ -125,11 +129,12 @@ function onOutputKeyDown(event:KeyboardEvent){
 function sort(index:number,append=false){sortOrder.value=nextColumnOrder(sortOrder.value,index,append);page.value=0;}
 function removeSort(index:number){sortOrder.value=sortOrder.value.filter(item=>item.column!==index);page.value=0;}
 function sortLabel(index:number){const position=sortOrder.value.findIndex(item=>item.column===index);return position<0?'':(sortOrder.value[position].descending?' ↓':' ↑')+(position+1);}
-function toggleColumn(index:number){
-  const next=new Set(hiddenColumns.value);
-  if(next.has(index))next.delete(index);
-  else if(next.size < (view.value?.columns.length||0)-1)next.add(index);
-  hiddenColumns.value=next;
+function applyLayout(next:any){columnLayout.value=saveColumnLayout(layoutScope.value,next,view.value?.columns.length||0);}
+async function locateColumn(index:number){
+  resultViewMode.value='table';transposed.value=false;
+  await nextTick();
+  const header=outputHost.value?.querySelector<HTMLElement>('th[data-column-index="'+index+'"]');
+  header?.scrollIntoView({block:'nearest',inline:'nearest'});header?.querySelector<HTMLElement>('button')?.focus();
 }
 function exportText(){
   const v=view.value;
@@ -193,15 +198,13 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
         </label>
         <label v-if="view">导出范围 <select v-model="exportScope" aria-label="导出行范围"><option value="matched">已加载匹配结果</option><option value="page">当前页</option><option value="selected">勾选行</option></select></label>
         <label v-if="view"><input v-model="includeHidden" type="checkbox"/>包含隐藏列（显式选择）</label>
-        <span v-if="view" class="output-status">复制／导出：{{exportSourceRows.length}} 行 × {{exportIndices.length}} 列；{{includeHidden?'含隐藏列':'仅可见列'}}；不是全库。JSON 保留 NULL；Markdown 为展示格式。</span>
+        <span v-if="view" class="output-status">复制／导出：{{exportSourceRows.length}} 行 × {{exportIndices.length}} 列；{{includeHidden?'含隐藏列':'仅可见列'}}；不是全库。列按原字段顺序导出；JSON 保留 NULL；Markdown 为展示格式。</span>
         <button type="button" :disabled="!view||!exportIndices.length||(exportScope==='selected'&&!exportSourceRows.length)" @click="copyData">复制</button>
         <button type="button" :disabled="!view||!exportIndices.length||(exportScope==='selected'&&!exportSourceRows.length)" @click="downloadData">导出</button>
         <span class="output-divider"></span>
         <button v-for="mode in (['table','tree','text'] as const)" :key="mode" type="button" :aria-pressed="resultViewMode===mode" @click="resultViewMode=mode">{{mode==='table'?'Table':mode==='tree'?'Tree':'Text'}}</button>
         <button type="button" :disabled="resultViewMode!=='table'||!view" :aria-pressed="transposed" title="交换字段和记录的方向" @click="transposed=!transposed">⇄ 转置</button>
-        <details v-if="view" class="db-column-menu"><summary>列 ▾</summary>
-          <label v-for="(column,index) in view.columns" :key="index"><input type="checkbox" :checked="!hiddenColumns.has(index)" :disabled="visibleColumns.length===1&&!hiddenColumns.has(index)" @change="toggleColumn(index)"/>{{column}}</label>
-        </details>
+        <ColumnLayoutControls v-if="view" :names="view.columns" :model-value="columnLayout" @update:model-value="applyLayout" @locate="locateColumn"/>
         <span v-if="view" class="output-status">本地筛选／排序：仅已读取 {{rawRows.length}} 行</span>
         <select v-if="view" v-model.number="filterColumn" aria-label="本地筛选字段"><option :value="-1">所有列</option><option v-for="(column,index) in view.columns" :key="index" :value="index">{{column}}（第 {{index+1}} 列）</option></select>
         <input v-model="filter" type="search" class="db-output-filter" aria-label="本地筛选已读取结果" placeholder="仅筛选已读取行…" />
@@ -214,9 +217,9 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
       <div v-if="view" class="ide-result-content">
         <p v-for="warning in view.warnings" :key="warning" class="output-warning">{{warning}}</p>
         <div v-if="resultViewMode==='table'" class="db-result-scroller">
-          <table v-if="!transposed" class="db-result-table">
-            <thead><tr><th class="db-row-number"># / 选择</th><th v-for="column in visibleColumns" :key="column.index"><button type="button" @click="sort(column.index,$event.shiftKey)">{{column.name}}{{sortLabel(column.index)}}</button></th></tr></thead>
-            <tbody><tr v-for="(row,index) in displayed" :key="index"><th class="db-row-number"><input type="checkbox" :checked="rowSelected(row)" :aria-label="'选择第 '+(page*pageSize+index+1)+' 行'" @change="toggleRow(row)"/> {{page*pageSize+index+1}}</th><td v-for="column in visibleColumns" :key="column.index" data-db-cell tabindex="0" :title="String(row[column.index]??'')" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
+          <table v-if="!transposed" class="db-result-table db-layout-grid">
+            <thead><tr><th class="db-row-number"># / 选择</th><th v-for="column in visibleColumns" :key="column.index" :data-column-index="column.index" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column,true)"><button type="button" @click="sort(column.index,$event.shiftKey)">{{column.name}}{{sortLabel(column.index)}}</button></th></tr></thead>
+            <tbody><tr v-for="(row,index) in displayed" :key="index"><th class="db-row-number"><input type="checkbox" :checked="rowSelected(row)" :aria-label="'选择第 '+(page*pageSize+index+1)+' 行'" @change="toggleRow(row)"/> {{page*pageSize+index+1}}</th><td v-for="column in visibleColumns" :key="column.index" data-db-cell tabindex="0" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column)" :title="String(row[column.index]??'')" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
           </table>
           <table v-else class="db-result-table db-transposed">
             <thead><tr><th>字段 / 行</th><th v-for="(row,index) in displayed" :key="index">{{page*pageSize+index+1}}</th></tr></thead>
@@ -314,4 +317,9 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
 .db-value-panel>div{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .db-value-panel textarea{display:block;box-sizing:border-box;width:100%;resize:vertical;color:inherit;background:#101923;border:1px solid #44566e;font-family:monospace}
 .db-result-table td:focus-visible,.db-result-tree dd:focus-visible{outline:2px solid #72acff;outline-offset:-2px}
+.db-layout-grid{width:max-content;min-width:0;table-layout:fixed}
+.db-layout-grid th,.db-layout-grid td{box-sizing:border-box}
+.db-layout-grid .db-row-number{width:78px;min-width:78px;max-width:78px;z-index:4}
+.db-layout-grid td.db-pinned{background:#202b3a}
+.db-layout-grid tr:hover td.db-pinned,.db-layout-grid td.db-pinned:focus{background:#304f78}
 </style>

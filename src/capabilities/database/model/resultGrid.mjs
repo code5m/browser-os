@@ -31,13 +31,13 @@ export function revertDraftCell(document, rowId, column) {
 
 /** Read-only display retains original value and never changes the editor draft. */
 export function describeGridValue(value, type = '') {
-  if (value === null || value === undefined) return {type: type || 'NULL', text:'NULL', formatted:null};
+  if (value === null || value === undefined) return {type: type ? type+' / NULL' : 'NULL', text:'NULL', formatted:null};
   const text = typeof value === 'string' ? value : typeof value === 'object' ? JSON.stringify(value) : String(value);
   let formatted=null;
   if (typeof text === 'string' && text.length <= 65536 && /^\s*[\[{]/.test(text)) {
-    try { const parsed=JSON.parse(text); if(parsed && typeof parsed==='object') formatted=JSON.stringify(parsed,null,2); } catch { /* Non-JSON remains verbatim. */ }
+    try { JSON.parse(text); formatted=prettyJsonLexemes(text); } catch { /* Non-JSON remains verbatim. */ }
   }
-  return {type:type||typeof value,text,formatted};
+  return {type:type?(type+(text===''?' / 空字符串':'')):(typeof value+(text===''?' / 空字符串':'')),text,formatted};
 }
 export function gridNeighbour(row, column, key, widths) {
   const nextRow = key==='ArrowUp'?row-1:key==='ArrowDown'?row+1:row;
@@ -62,4 +62,20 @@ export function moveGridFocus(event) {
 export function resultSourceStatements(statements, count) {
   return Array.isArray(statements)&&Number.isInteger(count)&&count>0&&statements.length===count
     ? statements.slice() : [];
+}
+
+// Format only whitespace between tokens, never parse and reserialize numeric values.
+export function prettyJsonLexemes(text) {
+  let output='',depth=0,quoted=false,escaped=false;
+  const indent=()=> '\n'+'  '.repeat(depth);
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(quoted){output+=c;if(escaped)escaped=false;else if(c==='\\')escaped=true;else if(c==='"')quoted=false;continue;}
+    if(/\s/.test(c))continue;
+    if(c==='"'){quoted=true;output+=c;continue;}
+    if(c==='{'||c==='['){output+=c;depth++;const next=text.slice(i+1).match(/\S/)?.[0];if(next!=='}'&&next!==']')output+=indent();}
+    else if(c==='}'||c===']'){depth=Math.max(0,depth-1);if(!output.endsWith('{')&&!output.endsWith('['))output+=indent();output+=c;}
+    else if(c===',')output+=c+indent();else if(c===':')output+=': ';else output+=c;
+  }
+  return output;
 }
