@@ -143,3 +143,18 @@
 ## 2026-12-04 23:10 北京 · 证据补充（dot）
 
 - **GITUX-05 已覆盖源码语义，补可访问性验收。** [IDEA Log 设置](https://www.jetbrains.com/help/idea/settings-version-control-log.html)区分作者时间和提交时间；[当前 BrowserOS](https://github.com/code5m/browser-os/blob/bfaf44351a2a23afc06a1997720735b3b7c2b4b6/src/capabilities/git/ui/GitStudio.vue#L953-L961)已按 UTC 提交日期筛选，列表显示提交时间 UTC，作者时间在悬停提示中。不新增第二套筛选。验收：同一提交作者时间和提交时间跨 UTC 日期、用户在 UTC+8 时能对照；纯键盘能否读到作者时间另查。Rebased 此场景无独立客户端证据。NOT_RUN。
+
+## 2026-12-04 · IDEA 布局和操作路径深度对照（dot，北京时间 23:19）
+
+对照 [IDEA Log 的提交、文件和详情面板](https://www.jetbrains.com/help/idea/log-tab.html)、[Commit 工具窗](https://www.jetbrains.com/help/idea/commit-and-push-changes.html)与 [Diff & Merge 设置](https://www.jetbrains.com/help/idea/settings-tools-diff-and-merge.html)。目标不是复制主题：在不同面板之间走一圈，回来仍知道刚才在哪和将操作什么。以下是源码和资料证据，安装版未测。
+
+```text
+Commit / 本地变更：文件树 → 同屏 Diff → 显式预览提交
+Git Log：筛选与提交表 → 改动文件 → Diff / 提交详情
+切回 Commit / Log：找回自己原来的位置，不带旧操作票据
+```
+
+- [ ] **GITUX-15 · P1 · 重要性高 · 难度中：Commit ↔ Log 往返不丢当前工作位置。** BrowserOS [已有工作区切换](https://github.com/code5m/browser-os/blob/350d4eea55b01688ee59ca7baf092df59d9e0102/src/capabilities/git/ui/GitStudio.vue#L757-L775)和 [Log / Diff 区](https://github.com/code5m/browser-os/blob/350d4eea55b01688ee59ca7baf092df59d9e0102/src/capabilities/git/ui/GitStudio.vue#L909-L927)；[selectPane 会清路径条件和详情](https://github.com/code5m/browser-os/blob/350d4eea55b01688ee59ca7baf092df59d9e0102/src/capabilities/git/ui/GitStudio.vue#L352-L357)，[重新取 Log](https://github.com/code5m/browser-os/blob/350d4eea55b01688ee59ca7baf092df59d9e0102/src/capabilities/git/ui/GitStudio.vue#L363-L376)也清提交和详情选区。建议只按当前仓库恢复每个视图自己的滚动、筛选、选中提交与文件；恢复前核实引用和文件仍存在，不恢复陈旧审批票据或把旧仓状态带进新仓。验收：Commit 勾好本地文件，切 Log 检查旧提交后返回；再次进 Log 仍停在原来位置，停用/换仓后不还原旧状态。GITUX-08 继续管窄窗、分隔条和主题。
+- [ ] **GITUX-16 · P1 · 重要性高 · 难度中：键盘在提交表、文件列表和 Diff 之间各走各的。** 当前已有 [Log 方向键、Diff 切换键](https://github.com/code5m/browser-os/blob/350d4eea55b01688ee59ca7baf092df59d9e0102/src/capabilities/git/ui/GitStudio.vue#L699-L722)及 [上一／下一变更文件](https://github.com/code5m/browser-os/blob/350d4eea55b01688ee59ca7baf092df59d9e0102/src/capabilities/git/ui/GitStudio.vue#L895-L906)；现有按键处理按 Log 工作区状态分支，未在该函数中排除筛选输入和 Diff 内部焦点，需做键盘回归。建议按焦点收敛快捷键，提供下一差异、从 Diff 回选中文件、从文件回选中提交；不重写现有 Diff。验收：输入框方向键仍编辑，文件列表方向键不切提交，Diff 中能定位下一处且返回后保持原滚动；键位以当前平台为准并可查看，不硬编码覆盖浏览器和系统快捷键。
+
+**实际操作验收建议（NOT_RUN）**：同一 SHA 在 Windows/Linux 用 100 笔提交、20 个变化文件的临时仓库，记录 Commit → Log → 文件 → Diff → 返回，以及筛选/折叠、清除和换仓表现；连续 20 次不丢选区、不触发无关写操作。建议本地键盘焦点/切换反馈 p95 ≤ 150 ms，真正 Git 读回时长单列，禁止以加载动画代替结果，禁止先报性能达标。提出人 dot；执行人与独立验收人待指派。

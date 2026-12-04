@@ -153,3 +153,19 @@
 ## 2026-12-04 23:10 北京 · 证据补充（dot）
 
 - **DBUX-04 验收补项：多语句批量失败回执。** [IDEA Output](https://www.jetbrains.com/help/idea/database-output-tool-window.html)分开呈现执行输出与结果，[DBX Query Editor](https://dbxio.com/en/docs/query-editor)支持多结果查看；不据此推定竞品的回滚语义。[当前原生批处理](https://github.com/code5m/browser-os/blob/bfaf44351a2a23afc06a1997720735b3b7c2b4b6/src-tauri/src/capabilities/database/studio.rs#L460-L517)先校验整批，运行失败时对写批走回滚，并在回滚路径之后返回错误；[结果页](https://github.com/code5m/browser-os/blob/bfaf44351a2a23afc06a1997720735b3b7c2b4b6/src/capabilities/database/ui/DatabaseOutput.vue#L226-L229)只按结果编号列全量返回。验收：用隔离夹具分别检查预检拒绝、第二句执行失败且回滚已确认、回滚状态未知、读批成功；清楚区分已执行、未执行、已回滚和未知。无部分回执时不把旧卡片当本轮成功，不自动重跑、不改事务策略。NOT_RUN。
+
+## 2026-12-04 · IDEA 布局和操作路径深度对照（dot，北京时间 23:19）
+
+对照 [IDEA Database 工具窗](https://www.jetbrains.com/help/idea/database-tool-window.html)、[查询控制台](https://www.jetbrains.com/help/idea/query-consoles.html)、[Database Output](https://www.jetbrains.com/help/idea/database-output-tool-window.html)及[数据编辑器](https://www.jetbrains.com/help/idea/data-editor-and-viewer.html)。重点不是复制皮肤，而是让「找对象 → 打开工作页 → 看结果 → 回到原处」不中断。以下来自资料和源码对照，未运行两端安装版。
+
+```text
+左：数据源 → Schema → 对象       中：SQL / 表数据页（保持编辑光标）
+                               下：随当前页切换的结果 / 输出
+                               临时固定结果：独立只读页，可回到来源
+```
+
+- [ ] **DBUX-16 · P1 · 重要性高 · 难度中：切换查询页后恢复自己的结果视图和焦点。** 当前 [查询页切换](https://github.com/code5m/browser-os/blob/350d4eea55b01688ee59ca7baf092df59d9e0102/src/capabilities/database/ui/DatabaseWorkspace.vue#L31-L49)复用同一结果区；[Output 监听选中页和结果](https://github.com/code5m/browser-os/blob/350d4eea55b01688ee59ca7baf092df59d9e0102/src/capabilities/database/ui/DatabaseOutput.vue#L94-L112)重建结果视图并对有结果的页重新展开。建议按文档和结果代次恢复本地筛选、页码、滚动、行选区和焦点；同页换新结果才清空失效选区。全局布局尺寸可以继续共享，不重做列管理（DBUX-06）或性能分页（DBUX-08）。验收：A 页滚到后段并选行，切 B 再回 A，无须重新查询，B 不继承 A 状态；A 重跑后不沿用错误选区。
+- [ ] **DBUX-17 · P2 · 重要性中 · 难度中：固定结果供对照，不必在同一结果区来回切。** IDEA Output 支持独立结果页；BrowserOS [已有折叠和最大化](https://github.com/code5m/browser-os/blob/350d4eea55b01688ee59ca7baf092df59d9e0102/src/capabilities/database/ui/DatabaseOutput.vue#L190-L203)，但当前面板只跟随活动文档、没有把当前结果固定成独立对照页的入口。首期仅固定当前已取回的只读结果，标连接、SQL 来源与截断状态，不重跑 SQL、不增加连接、不把副本当活数据。验收：固定 A 后运行 B，仍能读取 A，点来源回正确页与位置；关闭固定页不动原稿或事务。DBUX-13 的取数边界继续沿用。
+- [ ] **DBUX-18 · P1 · 重要性高 · 难度中：从工作页反向定位左侧对象。** 当前 [对象树](https://github.com/code5m/browser-os/blob/350d4eea55b01688ee59ca7baf092df59d9e0102/src/capabilities/database/ui/DatabasePanel.vue#L534-L565)能搜表和视图并打开编辑器，DBUX-11 已记录正向导航；缺少从当前表页返回并指出其真实来源的对应入口。建议一条「在对象树显示」：用连接 ID＋对象限定身份，不靠可见名称猜测；定位不静默切换 SQL 会话。验收：在两连接创建同名表，打开第二个后反向定位第二个；树折叠或过滤挡住目标时提示并可恢复原搜索；键盘退出返回调用处。
+
+**布局与性能验收建议（NOT_RUN）**：Windows/Linux 同 SHA、同硬件与窗口尺寸（1280×800 和 1536×864），在两连接、100 个对象、三张查询页的合成库记录找表、回源、切页用时。测量用户输入到可见反馈与实际查询响应分开；建议本地切页/还原焦点 p95 ≤ 150 ms，连做 20 次无焦点跳失、无请求串页。该数字是待验收目标，不是竞品实测或当前成绩。提出人 dot；执行人与独立验收人待指派。
