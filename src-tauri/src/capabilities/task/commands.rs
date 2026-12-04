@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use tauri::{AppHandle, Webview};
 
-use crate::domain::{MissedRunPolicy, RetryPolicy, ScriptParam, TaskDef, TaskKind, TaskTrigger};
+use crate::domain::{MissedRunPolicy, RetryPolicy, ScriptParam, TaskDef, TaskKind, TaskRunRecord, TaskTrigger, SCHED_MAX_HISTORY};
 use crate::images::check_id;
 use crate::script_runner::RunSnapshot;
 use crate::shared::invocation::check_invocation_source;
@@ -57,15 +57,47 @@ fn task_target_params(
     }
 }
 
-/// 任务列表。**不含** secret 参数值 —— secret 参数在定义期即被拒绝落盘（契约 §3.3 R-3）。
+/// A6 §6 already permits task_list to include the recent task-run receipts.
+/// Keep the same command, permissions and task-store lock. History is not a
+/// scheduling watermark and an unreadable history never becomes an empty success.
+#[derive(serde::Serialize)]
+pub struct TaskListView {
+    tasks: Vec<TaskDef>,
+    runs: Option<Vec<TaskRunRecord>>,
+    history_error: Option<&'static str>,
+}
+
+fn task_history_view(mut rows: Vec<TaskRunRecord>) -> Vec<TaskRunRecord> {
+    if rows.len() > SCHED_MAX_HISTORY {
+        rows.drain(..rows.len() - SCHED_MAX_HISTORY);
+    }
+    // Expose only bounded, code-shaped failure labels, not arbitrary
+    // process stderr, arguments or error details from historical records.
+    for row in &mut rows {
+        if let Some(code) = row.error_code.as_mut() {
+            if code.is_empty() || code.len() > 64
+                || !code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                *code = "TASK_RUN_ERROR".to_string();
+            }
+        }
+    }
+    rows
+}
+
+/// 任务列表及原生持久运行回执。secret 参数仍在定义期被拒绝落盘。
 #[tauri::command]
-pub fn task_list(app: AppHandle, webview: Webview) -> Result<Vec<TaskDef>, String> {
+pub fn task_list(app: AppHandle, webview: Webview) -> Result<TaskListView, String> {
     check_invocation_source(&webview, "task_list", None, &app)?;
     let _store_guard = crate::tasks::task_store_lock();
     let list = crate::tasks::load_tasks_at(&crate::tasks::tasks_file(&app))?;
+    let (runs, history_error) = match crate::tasks::load_task_runs_at(&crate::tasks::task_runs_file(&app)) {
+        Ok(rows) => (Some(task_history_view(rows)), None),
+        Err(_) => (None, Some("TASK_HISTORY_UNAVAILABLE")),
+    };
     let count = list.len();
     workspace::log_audit(&app, "task.runs.list", format!("count={count}"));
-    Ok(list)
+    Ok(TaskListView { tasks: list, runs, history_error })
 }
 
 /// 新建任务。默认 **不启用**（裁定 R-A6-1：自动执行必须是显式动作）；
@@ -132,6 +164,21 @@ pub fn task_add(
     Ok(task)
 }
 
+/// Merge user-editable fields while preserving the scheduler-owned watermark.
+/// Recompute display schedule only on trigger changes or explicit re-enable.
+fn merge_task_update(current: &TaskDef, mut next: TaskDef, now: chrono::DateTime<chrono::Utc>) -> TaskDef {
+    let plan_changed = current.trigger != next.trigger || (!current.enabled && next.enabled);
+    next.created_at = current.created_at;
+    next.last_fired_at = current.last_fired_at;
+    next.updated_at = now;
+    next.next_run_at = if plan_changed {
+        crate::tasks::next_fire_after(&next.trigger, now.max(current.last_fired_at.unwrap_or(now)))
+    } else {
+        current.next_run_at
+    };
+    next
+}
+
 /// 全量更新（按 id 替换）。`created_at` 由服务端保留，不可被前端改写；
 /// 改 `trigger` 后重算 `next_run_at`（契约 §5.4）。
 #[tauri::command]
@@ -150,11 +197,9 @@ pub fn task_update(app: AppHandle, webview: Webview, task: TaskDef) -> Result<Ta
     crate::tasks::validate_params(&meta, &task.params).map_err(|e| e.code().to_string())?;
     crate::tasks::validate_task(&task).map_err(|e| e.code().to_string())?;
 
-    let created_at = list[index].created_at;
-    let mut next = task;
-    next.created_at = created_at;
-    next.updated_at = chrono::Utc::now();
-    next.next_run_at = crate::tasks::next_fire_after(&next.trigger, next.updated_at);
+    // The scheduler owns both time fields. Never let an old edit draft
+    // roll back a slot reserved durably after the user opened the editor.
+    let next = merge_task_update(&list[index], task, chrono::Utc::now());
     list[index] = next.clone();
     crate::tasks::save_tasks_at(&path, &list)
         .map_err(|_| crate::tasks::TASK_PERSIST_FAILED.to_string())?;
@@ -204,4 +249,50 @@ pub fn task_run_now(app: AppHandle, webview: Webview, id: String) -> Result<RunS
     let _store_guard = crate::tasks::task_store_lock();
     check_id(&id, "任务 id")?;
     crate::scheduler::fire_now(&app, &id)
+}
+
+#[cfg(test)]
+mod task_command_receipt_tests {
+    use super::*;
+    use chrono::{Duration, TimeZone, Utc};
+
+    fn fixture() -> TaskDef {
+        let t = Utc.with_ymd_and_hms(2026, 12, 4, 8, 0, 0).single().unwrap();
+        TaskDef {
+            id: "task-a".into(), name: "test".into(), kind: TaskKind::Script,
+            target_id: "script-a".into(), params: HashMap::new(), enabled: true,
+            trigger: TaskTrigger::Interval { every_secs: 3600 },
+            missed_run_policy: MissedRunPolicy::Skip, catch_up_limit: 3,
+            misfire_grace_secs: 60, retry: RetryPolicy::default(), timeout_secs: 0,
+            last_fired_at: Some(t), next_run_at: Some(t + Duration::hours(1)),
+            created_at: t - Duration::days(1), updated_at: t,
+        }
+    }
+
+    #[test]
+    fn stale_edit_cannot_rewind_scheduler_watermark_or_reset_unchanged_plan() {
+        let current = fixture();
+        let mut stale = current.clone();
+        stale.last_fired_at = None;
+        stale.next_run_at = None;
+        stale.name = "renamed".into();
+        let now = current.updated_at + Duration::minutes(10);
+        let result = merge_task_update(&current, stale, now);
+        assert_eq!(result.last_fired_at, current.last_fired_at);
+        assert_eq!(result.next_run_at, current.next_run_at);
+        assert_eq!(result.created_at, current.created_at);
+        assert_eq!(result.name, "renamed");
+    }
+
+    #[test]
+    fn changed_plan_uses_server_time_without_rewriting_last_fired_at() {
+        let current = fixture();
+        let mut stale = current.clone();
+        stale.trigger = TaskTrigger::Interval { every_secs: 1800 };
+        stale.last_fired_at = None;
+        let now = current.updated_at + Duration::minutes(10);
+        let result = merge_task_update(&current, stale, now);
+        assert_eq!(result.last_fired_at, current.last_fired_at);
+        assert_eq!(result.next_run_at, Some(now + Duration::minutes(30)));
+    }
 }
