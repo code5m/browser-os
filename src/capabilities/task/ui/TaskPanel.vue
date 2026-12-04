@@ -7,7 +7,8 @@ import { EmptyState } from "../../../shared/ui";
 // 提供，前端只做相对时间展示；「立即执行」只是下发 `task_run_now` 命令，
 // 真正跑起来的是后端既有的 script_runner（A6 F6：不另起执行路径）。
 // 下文的 30s 定时器仅用于刷新相对时间文案，**从不触发任何执行**。
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { Plus, Clock, RefreshCw, Search } from "@lucide/vue";
 import { useTaskStore } from "../state/useTaskStore";
 import type { TaskDef } from "../../../types";
 import {
@@ -24,10 +25,23 @@ import { runStatusClass } from "../../../utils/scriptUi";
 import TaskEditDialog from "./TaskEditDialog.vue";
 
 const tasks = useTaskStore();
+const query = ref("");
+const filter = ref<"all"|"enabled"|"paused">("all");
+const visibleTasks = computed(() => tasks.tasks.filter(def => {
+  const matchesFilter = filter.value === "all" || (filter.value === "enabled" ? def.enabled : !def.enabled);
+  const term = query.value.trim().toLocaleLowerCase();
+  return matchesFilter && (!term || (def.name+" "+targetName(def)).toLocaleLowerCase().includes(term));
+}));
+const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "本机时区";
+function absoluteTime(value: string | null | undefined) {
+  if (!value || !Number.isFinite(Date.parse(value))) return "—";
+  return new Date(value).toLocaleString();
+}
 
 const now = ref(Date.now());
 let timer: number | null = null;
 onMounted(() => {
+  if (!tasks.loading && tasks.backendReady) void tasks.loadAll();
   timer = window.setInterval(() => {
     now.value = Date.now();
   }, 30_000);
@@ -40,6 +54,7 @@ onUnmounted(() => {
 // 避免不可测的浏览器对话框（M2-6 观察项同口径）。
 const pendingRemove = ref<string | null>(null);
 const pendingRun = ref<string | null>(null);
+watch([filter,query,() => tasks.editorOpen], () => { pendingRun.value=null; pendingRemove.value=null; });
 
 function targetName(def: TaskDef): string {
   return tasks.targets.find((t) => t.id === def.target_id && t.kind === def.kind)?.name ?? def.target_id;
@@ -58,16 +73,18 @@ function lastLabel(def: TaskDef): string {
 }
 
 async function onToggle(def: TaskDef, checked: boolean) {
-  pendingRemove.value = null;
+  pendingRemove.value = null; pendingRun.value = null;
   await tasks.setEnabled(def, checked);
 }
 
 async function onRemove(def: TaskDef) {
+  if (tasks.loading) return;
   await tasks.removeTask(def.id);
   pendingRemove.value = null;
 }
 
 async function onRunNow(def: TaskDef) {
+  if (tasks.loading) return;
   await tasks.runNow(def.id);
   pendingRun.value = null;
   // 若正查看该目标的执行历史，执行后顺带刷新（读 script_runs_list）。
@@ -92,75 +109,70 @@ const selectedTargetRuns = computed(() =>
 
 <template>
   <div class="task-panel">
-    <div class="head">
-      <div>
-        <div class="eyebrow">AUTOMATION WORKSPACE</div>
-        <strong class="page-title">定时任务</strong>
-        <span class="muted">{{ tasks.tasks.length }} 个任务 · {{ tasks.enabledCount }} 个运行中</span>
-      </div>
+    <div class="task-workspace">
+    <header class="head">
+      <div><h1>任务</h1><p class="subtitle">让重复工作按计划自动运行</p></div>
       <div class="ops">
-        <button :disabled="tasks.loading" @click="tasks.loadAll()">刷新</button>
-        <button class="primary" :disabled="tasks.loading || !tasks.backendReady" @click="tasks.openCreate()">
-          新建任务
-        </button>
+        <button class="icon-btn" aria-label="刷新任务" title="刷新任务" :disabled="tasks.loading" @click="tasks.loadAll()"><RefreshCw :size="17" aria-hidden="true"/></button>
+        <button class="primary create" :disabled="tasks.loading || !tasks.backendReady || tasks.editorOpen" @click="tasks.openCreate()"><Plus :size="17" aria-hidden="true"/> 创建任务</button>
       </div>
+    </header>
+    <TaskEditDialog v-if="tasks.editorOpen"/>
+    <template v-else>
+    <div class="task-toolbar">
+      <div class="filters" role="group" aria-label="筛选任务状态">
+        <button :aria-pressed="filter==='all'" @click="filter='all'">全部 {{tasks.tasks.length}}</button>
+        <button :aria-pressed="filter==='enabled'" @click="filter='enabled'">已启用 {{tasks.enabledCount}}</button>
+        <button :aria-pressed="filter==='paused'" @click="filter='paused'">已暂停 {{tasks.tasks.length-tasks.enabledCount}}</button>
+      </div>
+      <label class="search"><Search :size="16" aria-hidden="true"/><input v-model="query" type="search" aria-label="搜索任务" placeholder="搜索任务"/></label>
     </div>
-    <section class="hero">
-      <div><strong>把重复工作交给任务</strong><p>按计划运行 Shell 脚本、命令片段，并查看每次执行结果。任务默认关闭，确认后才会无人值守运行。</p></div>
-      <div class="type-legend"><span><i class="dot script-dot"/>Shell 脚本</span><span><i class="dot command-dot"/>命令片段</span><span class="future"><i class="dot agent-dot"/>Agent 任务（规划中）</span></div>
-    </section>
-
+    <p class="muted timezone">本机时区：{{localZone}} · 当前支持脚本和命令片段；Agent 自然语言任务尚未接入。</p>
     <div v-if="!tasks.backendReady" class="banner">
-      后端定时任务命令（`task_list` / `task_add` / `task_update` / `task_remove` / `task_run_now`）尚未落地，
-      当前为只读壳：不发送任何命令。解锁条件见检查点 `M4-8`（待 A7 / M4-6.b 交付）。
+      当前客户端未确认定时任务能力。任务只读，不能创建或执行。
     </div>
     <div v-if="tasks.error" class="banner err-banner">{{ tasks.error }}</div>
 
-    <EmptyState v-if="tasks.tasks.length === 0">
-      暂无定时任务。{{ tasks.backendReady ? "点击「新建任务」创建。" : "" }}
+    <EmptyState v-if="!visibleTasks.length">
+      <Clock :size="32" aria-hidden="true"/><p>{{tasks.loading ? "正在读取任务…" : tasks.tasks.length ? "没有匹配的任务" : "还没有任务"}}</p><p v-if="!tasks.tasks.length&&!tasks.loading">创建任务并设置重复计划。</p>
     </EmptyState>
 
     <ul v-else class="task-list">
-      <li v-for="def in tasks.tasks" :key="def.id" class="task-row" :class="{enabled:def.enabled}">
+      <li v-for="def in visibleTasks" :key="def.id" class="task-row" :class="{enabled:def.enabled}">
+        <div class="task-symbol"><Clock :size="22" aria-hidden="true"/></div>
         <div class="main">
           <div class="title">
             <span class="name">{{ def.name }}</span>
-            <span class="tag kind-tag" :class="def.kind">{{ def.kind === 'script' ? 'Shell 脚本' : '命令片段' }}</span>
+            <span class="tag kind-tag" :class="def.kind">{{ kindLabel(def.kind) }}</span>
             <span v-if="dangerousHint(def)" class="tag danger">高风险</span>
           </div>
           <div class="muted line">
-            目标：{{ targetName(def) }} ｜ 触发：{{ formatTrigger(def.trigger) }}
+            {{ targetName(def) }} · {{ formatTrigger(def.trigger) }}
           </div>
           <div class="muted line">
-            下次：{{ nextLabel(def) }} ｜ 上次：{{ lastLabel(def) }} ｜
-            重试：{{ def.retry?.max_attempts ?? 1 }} 次 ｜ 超时：{{ def.timeout_secs || 60 }}s
+            下次：{{ nextLabel(def) }}<template v-if="def.enabled && def.next_run_at"> · {{absoluteTime(def.next_run_at)}}</template>
+          </div>
+          <div class="muted line">上次：{{ lastLabel(def) }} · {{def.retry?.max_attempts ?? 1}} 次尝试 · {{def.timeout_secs || 60}}s 超时
           </div>
         </div>
 
         <div class="side">
-          <label class="switch" :title="def.enabled ? '点击停用' : '点击启用（启用后才会自动执行）'">
-            <input
-              type="checkbox"
-              :checked="def.enabled"
-              :disabled="tasks.loading || !tasks.backendReady"
-              @change="onToggle(def, ($event.target as HTMLInputElement).checked)"
-            />
-            <span>{{ def.enabled ? "已启用" : "未启用" }}</span>
-          </label>
-
+          <button class="switch" type="button" role="switch" :aria-checked="def.enabled" :aria-label="def.name+'：'+(def.enabled?'已启用':'已暂停')" :disabled="tasks.loading||!tasks.backendReady" @click="onToggle(def,!def.enabled)">
+            <span class="switch-track" aria-hidden="true"><i/></span><span>{{def.enabled ? "已启用" : "已暂停"}}</span>
+          </button>
           <div class="ops">
             <template v-if="pendingRun === def.id && dangerousHint(def)">
-              <button class="danger" @click="onRunNow(def)">确认立即执行</button>
+              <button class="danger" :disabled="tasks.loading" @click="onRunNow(def)">确认立即执行</button>
               <button @click="pendingRun = null">取消</button>
             </template>
-            <button v-else :disabled="!tasks.backendReady" @click="pendingRun = def.id; if (!dangerousHint(def)) onRunNow(def)">
+            <button v-else :disabled="tasks.loading||!tasks.backendReady" @click="pendingRun = def.id; if (!dangerousHint(def)) onRunNow(def)">
               立即执行
             </button>
 
-            <button :disabled="!tasks.backendReady" @click="tasks.openEdit(def)">编辑</button>
+            <button :disabled="tasks.loading||!tasks.backendReady" @click="tasks.openEdit(def)">编辑</button>
 
             <button
-              :disabled="!tasks.backendReady"
+              :disabled="tasks.loading||!tasks.backendReady"
               :class="{ active: tasks.selectedTaskId === def.id }"
               @click="onToggleHistory(def)"
             >
@@ -168,10 +180,10 @@ const selectedTargetRuns = computed(() =>
             </button>
 
             <template v-if="pendingRemove === def.id">
-              <button class="danger" @click="onRemove(def)">确认删除</button>
+              <button class="danger" :disabled="tasks.loading" @click="onRemove(def)">确认删除</button>
               <button @click="pendingRemove = null">取消</button>
             </template>
-            <button v-else :disabled="!tasks.backendReady" @click="pendingRemove = def.id">删除</button>
+            <button v-else :disabled="tasks.loading||!tasks.backendReady" @click="pendingRemove = def.id">删除</button>
           </div>
         </div>
       </li>
@@ -179,8 +191,8 @@ const selectedTargetRuns = computed(() =>
 
     <div v-if="tasks.selectedTaskId" class="history target-history">
       <div class="hist-head">
-        <strong>执行历史 · {{ selectedTaskName }}</strong>
-        <span class="muted">（读 script-runs.json，按目标过滤；含该目标的手工触发。后端暂未提供 task-runs 读取命令，故不保证 task_id 精确匹配）</span>
+        <strong>目标执行记录 · {{ selectedTaskName }}</strong><button type="button" @click="tasks.selectTask(tasks.selectedTaskId!)">关闭</button>
+        <span class="muted">按执行目标读取，包含其他任务和手工触发，不代表这个任务的完整记录。</span>
       </div>
       <div v-if="selectedTargetRuns.length === 0" class="muted">暂无该目标的执行记录。</div>
       <ul v-else class="run-list">
@@ -193,144 +205,43 @@ const selectedTargetRuns = computed(() =>
 
     <div class="history">
       <div class="hist-head">
-        <strong>运行历史</strong>
-        <span class="muted">（最近 {{ recentRuns.length }} 条）</span>
+        <strong>本次会话运行记录</strong>
+        <span class="muted">（{{ recentRuns.length }} 条已返回的观察记录，并非完整跨重启历史）</span>
       </div>
       <div v-if="recentRuns.length === 0" class="muted">暂无运行记录。</div>
       <ul v-else class="run-list">
         <li v-for="r in recentRuns" :key="`${r.task_id}:${r.run_id}:${r.attempt}`" class="run-row">
           <span class="tag" :class="runStatusClass(r.status)">{{ statusLabel(r.status) }}</span>
           <span class="tag trigger">{{ triggerLabelOf(r.trigger) }}</span>
-          <span class="muted">第 {{ r.attempt }} 次 ｜ {{ formatRelative(r.started_at, now) }}</span>
+          <span class="muted">{{tasks.tasks.find(t=>t.id===r.task_id)?.name || "已删除或未知任务"}} · 第 {{ r.attempt }} 次 · {{ formatRelative(r.started_at, now) }} · 退出码 {{r.exit_code ?? "—"}}</span>
           <span v-if="r.error_code" class="muted">｜ {{ skipReasonLabel(r.error_code) }}</span>
         </li>
       </ul>
     </div>
 
-    <TaskEditDialog />
+    </template>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.task-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  height: 100%;
-  overflow: auto;
-}
-.head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.eyebrow{font-size:10px;letter-spacing:.12em;color:#7890a8;margin-bottom:3px}.page-title{font-size:21px;margin-right:8px}.hero{display:flex;justify-content:space-between;gap:18px;align-items:center;padding:16px 18px;border:1px solid #d7e3ef;border-radius:12px;background:linear-gradient(110deg,#f5f9ff,#fbfdff)}.hero strong{font-size:16px;color:#223b55}.hero p{margin:5px 0 0;color:#6e8195;max-width:600px}.type-legend{display:flex;gap:12px;flex-wrap:wrap;justify-content:flex-end;color:#63788e;font-size:11px}.type-legend span{white-space:nowrap}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;background:#6b9ed1}.script-dot{background:#38a169}.command-dot{background:#6b72d6}.agent-dot{background:#b5c0cc}.future{opacity:.65}
-.ops {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.banner {
-  border: 1px solid #ffb454;
-  color: #ffb454;
-  border-radius: 6px;
-  padding: 8px 10px;
-  font-size: 12px;
-}
-.err-banner {
-  border-color: #ff6b6b;
-  color: #ff6b6b;
-}
-.empty {
-  opacity: 0.7;
-  padding: 16px 0;
-}
-.task-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.task-row {
-  border: 1px solid var(--line, #2a2f3a);
-  border-radius: 8px;
-  padding: 10px 12px;
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  background:#fff;box-shadow:0 2px 8px rgba(44,70,98,.05);transition:border-color .15s,box-shadow .15s
-}
-.task-row:hover{border-color:#9fc0df;box-shadow:0 4px 14px rgba(44,70,98,.10)}.task-row.enabled{border-left:3px solid #3aa675}.kind-tag.script{background:#ecfaf2;color:#25764f;border-color:#bde4cc}.kind-tag.command{background:#f0f1ff;color:#4b55a4;border-color:#c8cdf5}
-.title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.name {
-  font-weight: 600;
-}
-.tag {
-  font-size: 12px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--line, #2a2f3a);
-}
-.tag.danger {
-  border-color: #ff6b6b;
-  color: #ff6b6b;
-}
-.trigger {
-  opacity: 0.85;
-}
-.muted {
-  opacity: 0.7;
-  font-size: 12px;
-}
-.line {
-  margin-top: 2px;
-}
-.side {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-items: flex-end;
-}
-.switch {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-}
-.history {
-  margin-top: 8px;
-}
-.hist-head {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-.run-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.run-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.danger {
-  border-color: #ff6b6b;
-  color: #ff6b6b;
-}
+.task-panel{height:100%;overflow:auto;background:var(--ui-surface);color:var(--ui-text)}
+.task-workspace{max-width:960px;margin:0 auto;padding:28px 28px 36px}
+.head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:24px}
+.head h1{font-size:28px;font-weight:600;letter-spacing:-.03em;margin:0}.subtitle{font-size:13px;color:var(--ui-text-muted);margin:6px 0 0}
+.ops{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.ops button,.hist-head button{background:transparent;color:var(--ui-text);border:1px solid var(--chrome-border);border-radius:18px;font-size:12px;padding:7px 10px}.ops button:hover:not(:disabled){background:var(--ui-hover-bg)}
+.ops .create{display:flex;gap:7px;align-items:center;background:var(--chrome-text);color:var(--chrome-toolbar);border-color:var(--chrome-text);padding:9px 15px;font-weight:600}
+.ops .create:hover:not(:disabled){background:var(--chrome-text);opacity:.9}.ops .icon-btn{padding:0;width:34px;height:34px;display:grid;place-items:center;border:0}
+.task-toolbar{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.filters{display:flex;gap:4px;padding:3px;background:var(--chrome-address);border-radius:20px}
+.filters button{border:0;background:transparent;border-radius:16px;color:var(--ui-text-muted);font-size:13px;padding:7px 12px}.filters button[aria-pressed="true"]{background:var(--ui-surface);color:var(--ui-text);box-shadow:0 1px 4px #00000018;font-weight:600}
+.search{display:flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid var(--chrome-border);border-radius:20px;color:var(--ui-text-muted);min-width:0}.search input{min-width:0;max-width:200px;border:0;background:transparent;color:var(--ui-text);outline:none}
+.timezone{margin:12px 0 6px;line-height:1.5}.banner{padding:12px;border:1px solid var(--chrome-border);border-radius:12px;margin:12px 0;font-size:13px;overflow-wrap:anywhere}.err-banner{color:var(--ui-danger)}
+.task-list{padding:0;margin:0;list-style:none}.task-row{display:flex;gap:14px;align-items:flex-start;padding:18px 0;border-bottom:1px solid var(--chrome-border)}
+.task-symbol{width:44px;height:44px;border-radius:13px;background:var(--chrome-address);color:var(--ui-text-muted);display:grid;place-items:center;flex:none}.task-row.enabled .task-symbol{color:var(--ui-success-text)}
+.main{flex:1;min-width:0}.title{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.name{font-size:15px;font-weight:600;overflow-wrap:anywhere}.tag{font-size:11px;padding:3px 6px;border:1px solid var(--chrome-border);border-radius:6px;color:var(--ui-text-muted)}.tag.danger,.danger{color:var(--ui-danger)!important}
+.muted{font-size:12px;color:var(--ui-text-muted);overflow-wrap:anywhere}.line{margin-top:6px;line-height:1.5}.side{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex:none;max-width:48%}
+.switch{border:0;background:transparent;color:var(--ui-text);display:flex;align-items:center;gap:7px;font-size:12px;padding:0}.switch-track{display:block;width:32px;height:19px;background:var(--chrome-border);border-radius:20px;padding:3px;transition:background .15s}.switch-track i{display:block;width:13px;height:13px;background:#fff;border-radius:50%;transition:transform .15s;box-shadow:0 1px 2px #0003}.switch[aria-checked="true"] .switch-track{background:#26865b}.switch[aria-checked="true"] i{transform:translateX(13px)}
+.history{border:1px solid var(--chrome-border);border-radius:14px;padding:14px 16px;margin-top:22px}.hist-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:10px}.hist-head strong{font-size:15px}.run-list{padding:0;list-style:none;margin:0}.run-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--chrome-border)}
+.task-workspace button:disabled{opacity:.45;cursor:not-allowed}.task-workspace button:focus-visible,.search:focus-within{outline:2px solid var(--home-accent);outline-offset:2px}
+@media(max-width:660px){.task-workspace{padding:18px 14px}.task-row{flex-wrap:wrap;gap:9px}.main{flex-basis:calc(100% - 60px)}.side{max-width:100%;width:100%;align-items:flex-start;padding-left:52px}.head h1{font-size:24px}.search{flex:1}.search input{max-width:100%;width:100%}}
 </style>
