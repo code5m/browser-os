@@ -47,6 +47,8 @@ const notice=ref('');
 const outputHost=ref<HTMLElement|null>(null);
 const raw=computed(()=>db.document.raw);
 const view=computed(()=>raw.value?buildResultView(raw.value):null);
+const nativeIncomplete=computed(()=>!!view.value&&(view.value.truncated||view.value.fieldTruncated||['cancelled','timeout','failed'].includes(view.value.state)));
+const optimizerEstimate=computed(()=>/^\s*EXPLAIN\s+SELECT\b/i.test(db.resultSqlSource||'')&&db.configs.find(c=>c.id===db.document.connId)?.kind==='mysql');
 // Preserve decoded scalar types for sorting, filtering, copying and export.
 // The display projection may truncate text, but it never feeds an exporter.
 const rawRows=computed(()=>decodeDbRows(raw.value?.rows ?? []));
@@ -88,7 +90,7 @@ const exportIndices=computed(()=>view.value?.columns.map((_,index)=>index).filte
 const textPreview=computed(()=>{
   try{
     const text=exportText();
-    return text.length>160000?text.slice(0,160000)+'…预览已截断；完整内容请使用“导出”。':text;
+    return text.length>160000?text.slice(0,160000)+'…仅文本预览被截断；导出仍仅包含已读取的结果，不能恢复数据库未返回的数据。':text;
   }catch(error){return '无法生成文本预览：'+String(error);}
 });
 watch(()=>[db.activeDocument,raw.value],()=>{
@@ -227,7 +229,11 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
       <p v-if="notice" class="output-note" role="status">{{notice}}</p>
       <nav v-if="db.document.batchResults?.length>1" class="db-batch-tabs" aria-label="多语句执行结果"><button v-for="(_,index) in db.document.batchResults" :key="index" @click="db.selectBatchResult(index)">结果 {{index+1}}</button></nav>
       <div v-if="view" class="ide-result-content">
+        <p v-if="optimizerEstimate" class="output-note" role="status">MySQL 优化器估算计划 · EXPLAIN SELECT · 非实际运行耗时或实测行数。</p>
         <p v-for="warning in view.warnings" :key="warning" class="output-warning">{{warning}}</p>
+        <p v-if="view.truncated" class="output-warning" role="status">数据库返回的行数已受限；筛选、统计和导出仅基于已读取行。</p>
+        <p v-if="view.fieldTruncated" class="output-warning" role="status">部分字段的返回值已被原生层截断；详情和导出不能恢复原值。</p>
+        <p v-if="nativeIncomplete" class="output-note">当前结果可能不完整。需要更多数据时，请缩小只读查询范围并手动重新执行；本面板不会自动发起查询。</p>
         <div v-if="resultViewMode==='table'" v-roving-cells class="db-result-scroller">
           <table v-if="!transposed" class="db-result-table db-layout-grid">
             <thead><tr><th class="db-row-number"># / 选择</th><th v-for="column in visibleColumns" :key="column.index" :data-column-index="column.index" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column,true)"><button type="button" @click="sort(column.index,$event.shiftKey)">{{column.name}}{{sortLabel(column.index)}}</button></th></tr></thead>
@@ -260,13 +266,13 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
       <aside v-if="recordRow" class="db-value-panel" aria-label="只读记录详情">
         <div><strong>Record View · 已读取记录 · 可见列</strong><button @click="recordIndex=null" aria-label="关闭记录查看器">×</button></div>
         <dl><div v-for="column in visibleColumns" :key="column.index" class="record-field"><dt>{{column.name}}</dt><dd><button type="button" @click="openCell(column.name,recordRow[column.index],$event)">{{displayCell(recordRow[column.index])}}</button></dd></div></dl>
-        <p>选择字段查看完整值。仅显示当前读取结果，不额外查询、不修改数据库。</p>
+        <p>选择字段查看已返回的值。原生截断的内容不可恢复；不额外查询、不修改数据库。</p>
       </aside>
       <aside v-if="valueEditor" class="db-value-panel" aria-label="只读单元格值" @keydown.esc.stop.prevent="closeCell">
         <div><strong>Value Editor · {{valueEditor.name}} · 返回值类型 {{valueEditor.type}}</strong><button @click="closeCell" aria-label="关闭值查看器">×</button></div>
         <label v-if="valueEditor.formatted!==null"><input v-model="prettyValue" type="checkbox"/>JSON 格式化（仅显示）</label>
         <textarea ref="valueText" :value="prettyValue&&valueEditor.formatted!==null?valueEditor.formatted:valueEditor.text" rows="4" readonly spellcheck="false" aria-label="只读单元格内容"/>
-        <p>仅查看当前读取值，不修改草稿；数据库字段类型未返回时不推断 SQL 类型。</p>
+        <p>仅查看当前读取值；原生截断的字段不保证完整。不修改草稿，未返回的 SQL 类型不推断。</p>
       </aside>
     </div>
   </section>
