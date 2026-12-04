@@ -3,13 +3,14 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import {useDatabaseStore} from '../state/useDatabaseStore';
 import {buildResultView, truncateText} from '../../../utils/dbUi';
 import {decodeDbRows} from '../model/resultProjection.mjs';
-import {nextColumnOrder, sortResultRows, projectResultExport, describeGridValue, moveGridFocus} from '../model/resultGrid.mjs';
+import {nextColumnOrder, sortResultRows, projectResultExport, describeGridValue, moveGridFocus, rovingCells, boundedGridPageSize} from '../model/resultGrid.mjs';
 import {exportRows, assertLosslessQueryExport} from '../model/studioSql.mjs';
 import {readDock, resizedOutput, writeDock, markdownResult} from '../model/ideaDock.mjs';
 import ColumnLayoutControls from './ColumnLayoutControls.vue';
 import {readColumnLayout,saveColumnLayout,gridColumns,gridColumnStyle} from '../model/columnLayout.mjs';
 
 const db = useDatabaseStore();
+const vRovingCells=rovingCells;
 const emit = defineEmits<{(e:'maximize', value:boolean):void}>();
 type ViewMode = 'table'|'tree'|'text';
 const saved=readDock();
@@ -66,7 +67,8 @@ const rows=computed(()=>{
   const filtered=rawRows.value.filter(row=>filterColumn.value<0?row.some(matches):matches(row[filterColumn.value]));
   return sortResultRows(filtered,sortOrder.value,compareCells) as typeof filtered;
 });
-const displayed=computed(()=>rows.value.slice(page.value*pageSize.value,(page.value+1)*pageSize.value));
+const effectivePageSize=computed(()=>boundedGridPageSize(pageSize.value,view.value?.columns.length||1));
+const displayed=computed(()=>rows.value.slice(page.value*effectivePageSize.value,(page.value+1)*effectivePageSize.value));
 const rowIndices=computed(()=>new Map(rawRows.value.map((row,index)=>[row,index])));
 const recordRow=computed(()=>recordIndex.value===null?null:rawRows.value[recordIndex.value]??null);
 function showRecord(row:unknown[]){recordIndex.value=rowIndices.value.get(row as any)??null;valueEditor.value=null;}
@@ -88,7 +90,7 @@ watch(()=>[db.activeDocument,raw.value],()=>{
 },{immediate:true});
 watch([filter,filterColumn],()=>{page.value=0;valueEditor.value=null;valueOrigin=null;selectedRows.value=new Set();recordIndex.value=null;});
 watch([page,pageSize,resultViewMode,transposed],()=>{valueEditor.value=null;valueOrigin=null;recordIndex.value=null;});
-watch(pageSize,()=>{page.value=0;});
+watch([pageSize,effectivePageSize],()=>{page.value=0;});
 function saveResultDock(){
   writeDock({...readDock(),output:resultHeight.value,resultOpen:resultOpen.value,resultMaximized:resultMaximized.value});
 }
@@ -172,7 +174,7 @@ function openCell(name:string,value:unknown,origin?:Event){
   void nextTick(()=>valueText.value?.focus());
 }
 function closeCell(){const target=valueOrigin;valueEditor.value=null;valueOrigin=null;void nextTick(()=>{if(target?.isConnected)target.focus();});}
-function resultCellKey(event:KeyboardEvent,name:string,value:unknown){if(moveGridFocus(event))return;if(event.key==='Enter'){event.preventDefault();event.stopPropagation();openCell(name,value,event);}}
+function resultCellKey(event:KeyboardEvent,name:string,value:unknown){if(moveGridFocus(event))return;if(event.target===event.currentTarget&&event.key==='Enter'&&!event.isComposing){event.preventDefault();event.stopPropagation();openCell(name,value,event);}}
 onMounted(()=>emit('maximize',resultMaximized.value));
 onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
 </script>
@@ -219,27 +221,27 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
       <nav v-if="db.document.batchResults?.length>1" class="db-batch-tabs" aria-label="多语句执行结果"><button v-for="(_,index) in db.document.batchResults" :key="index" @click="db.selectBatchResult(index)">结果 {{index+1}}</button></nav>
       <div v-if="view" class="ide-result-content">
         <p v-for="warning in view.warnings" :key="warning" class="output-warning">{{warning}}</p>
-        <div v-if="resultViewMode==='table'" class="db-result-scroller">
+        <div v-if="resultViewMode==='table'" v-roving-cells class="db-result-scroller">
           <table v-if="!transposed" class="db-result-table db-layout-grid">
             <thead><tr><th class="db-row-number"># / 选择</th><th v-for="column in visibleColumns" :key="column.index" :data-column-index="column.index" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column,true)"><button type="button" @click="sort(column.index,$event.shiftKey)">{{column.name}}{{sortLabel(column.index)}}</button></th></tr></thead>
-            <tbody><tr v-for="(row,index) in displayed" :key="index"><th class="db-row-number"><input type="checkbox" :checked="rowSelected(row)" :aria-label="'选择第 '+(page*pageSize+index+1)+' 行'" @change="toggleRow(row)"/> <button type="button" :aria-label="'查看记录 '+(page*pageSize+index+1)" @click="showRecord(row)">{{page*pageSize+index+1}}</button></th><td v-for="column in visibleColumns" :key="column.index" data-db-cell tabindex="0" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column)" :title="String(row[column.index]??'')" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
+            <tbody><tr v-for="(row,index) in displayed" :key="index"><th class="db-row-number"><input type="checkbox" :checked="rowSelected(row)" :aria-label="'选择第 '+(page*effectivePageSize+index+1)+' 行'" @change="toggleRow(row)"/> <button type="button" :aria-label="'查看记录 '+(page*effectivePageSize+index+1)" @click="showRecord(row)">{{page*effectivePageSize+index+1}}</button></th><td v-for="column in visibleColumns" :key="column.index" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify([rowIndices.get(row),column.index])" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column)" :title="String(row[column.index]??'')" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
           </table>
           <table v-else class="db-result-table db-transposed">
-            <thead><tr><th>字段 / 行</th><th v-for="(row,index) in displayed" :key="index"><button type="button" @click="showRecord(row)" :aria-label="'查看记录 '+(page*pageSize+index+1)">{{page*pageSize+index+1}}</button></th></tr></thead>
-            <tbody><tr v-for="column in visibleColumns" :key="column.index"><th>{{column.name}}</th><td v-for="(row,index) in displayed" :key="index" data-db-cell tabindex="0" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
+            <thead><tr><th>字段 / 行</th><th v-for="(row,index) in displayed" :key="index"><button type="button" @click="showRecord(row)" :aria-label="'查看记录 '+(page*effectivePageSize+index+1)">{{page*effectivePageSize+index+1}}</button></th></tr></thead>
+            <tbody><tr v-for="column in visibleColumns" :key="column.index"><th>{{column.name}}</th><td v-for="(row,index) in displayed" :key="index" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify([rowIndices.get(row),column.index])" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
           </table>
         </div>
         <div v-else-if="resultViewMode==='tree'" class="db-result-tree">
-          <details v-for="(row,index) in displayed" :key="index"><summary>▦ Row {{page*pageSize+index+1}}</summary><dl><div v-for="column in visibleColumns" :key="column.index"><dt>{{column.name}}</dt><dd tabindex="0" @keydown.enter.prevent="openCell(column.name,row[column.index],$event)" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</dd></div></dl></details>
+          <details v-for="(row,index) in displayed" :key="index"><summary>▦ Row {{page*effectivePageSize+index+1}}</summary><dl><div v-for="column in visibleColumns" :key="column.index"><dt>{{column.name}}</dt><dd tabindex="0" @keydown.enter.prevent="openCell(column.name,row[column.index],$event)" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</dd></div></dl></details>
         </div>
         <pre v-else class="db-result-text">{{textPreview}}</pre>
         <footer class="db-result-footer">
           <span>已读取 {{rawRows.length}} 行 · 匹配 {{rows.length}} 行 · 已选 {{selectedRows.size}} 行；仅本地。</span>
           <label>每页 <select v-model.number="pageSize" aria-label="结果每页行数"><option :value="25">25</option><option :value="50">50</option><option :value="100">100</option></select></label>
-          <button type="button" :disabled="!selectedRows.size" @click="selectedRows=new Set()">清除选区</button>
+          <span v-if="effectivePageSize<pageSize">宽表保护：实际每页 {{effectivePageSize}} 行（最多约 4096 个数据格）</span><button type="button" :disabled="!selectedRows.size" @click="selectedRows=new Set()">清除选区</button>
           <button type="button" :disabled="page===0" @click="page--">上一页</button>
-          <span>{{page+1}} / {{Math.max(1,Math.ceil(rows.length/pageSize))}}</span>
-          <button type="button" :disabled="(page+1)*pageSize>=rows.length" @click="page++">下一页</button>
+          <span>{{page+1}} / {{Math.max(1,Math.ceil(rows.length/effectivePageSize))}}</span>
+          <button type="button" :disabled="(page+1)*effectivePageSize>=rows.length" @click="page++">下一页</button>
         </footer>
       </div>
       <p v-else class="db-no-result">尚无查询结果。执行只读 SQL 后，这里显示真实结果；不会创建演示记录。</p>

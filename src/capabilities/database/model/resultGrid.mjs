@@ -39,24 +39,58 @@ export function describeGridValue(value, type = '') {
   }
   return {type:type?(type+(text===''?' / 空字符串':'')):(typeof value+(text===''?' / 空字符串':'')),text,formatted};
 }
-export function gridNeighbour(row, column, key, widths) {
+export function gridNeighbour(row, column, key, widths, ctrl = false) {
+  if(!widths.length)return null;
+  if(key==='Home'||key==='End'){
+    const r=ctrl?(key==='Home'?0:widths.length-1):row;
+    return widths[r]>0?[r,key==='Home'?0:widths[r]-1]:null;
+  }
   const nextRow = key==='ArrowUp'?row-1:key==='ArrowDown'?row+1:row;
   const nextColumn = key==='ArrowLeft'?column-1:key==='ArrowRight'?column+1:column;
   if (!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(key) || nextRow<0 || nextRow>=widths.length || nextColumn<0 || nextColumn>=widths[nextRow]) return null;
   return [nextRow,nextColumn];
 }
 export function moveGridFocus(event) {
-  if (!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key)) return false;
+  if (event.target!==event.currentTarget || event.altKey || event.metaKey || event.shiftKey ||
+      !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(event.key) ||
+      (event.ctrlKey&&!['Home','End'].includes(event.key))) return false;
   const cell=event.currentTarget;
   const row=cell.closest('tr'), body=row?.closest('tbody');
   if (!row||!body) return false;
-  const gridRows=Array.from(body.rows).map(item=>Array.from(item.cells).filter(c=>c.hasAttribute('data-db-cell')));
-  const r=Array.from(body.rows).indexOf(row), c=gridRows[r]?.indexOf(cell)??-1;
+  const gridRows=Array.from(body.rows).map(item=>Array.from(item.cells).filter(c=>c.hasAttribute('data-db-cell'))).filter(cells=>cells.length);
+  const r=gridRows.findIndex(cells=>cells.includes(cell)), c=gridRows[r]?.indexOf(cell)??-1;
   if (r<0||c<0) return false;
   event.preventDefault();event.stopPropagation();
-  const next=gridNeighbour(r,c,event.key,gridRows.map(cells=>cells.length));
+  const next=gridNeighbour(r,c,event.key,gridRows.map(cells=>cells.length),event.ctrlKey);
   if(next) gridRows[next[0]][next[1]].focus();
   return true;
+}
+// One Tab stop among data cells; row actions, selection and header controls
+// remain separate native controls. Never move focus from an editor or toolbar.
+const gridBindings=new WeakMap();
+function syncRovingCells(root,state,preferred){
+  const cells=Array.from(root.querySelectorAll('[data-db-cell]'));
+  const focused=root.ownerDocument.activeElement;
+  const target=cells.includes(preferred)?preferred:cells.includes(focused)?focused:
+    cells.includes(state.active)?state.active:cells.find(cell=>cell.dataset.cellKey===state.key)||cells[0];
+  for(const cell of cells){const index=cell===target?0:-1;if(cell.tabIndex!==index)cell.tabIndex=index;}
+  state.active=target||null;
+  state.key=target?.dataset.cellKey||'';
+}
+export const rovingCells={
+  mounted(root){
+    const state={active:null,key:'',listener:null};
+    state.listener=event=>{const cell=event.target.closest?.('[data-db-cell]');if(cell&&root.contains(cell))syncRovingCells(root,state,cell);};
+    gridBindings.set(root,state);root.addEventListener('focusin',state.listener);
+    syncRovingCells(root,state);
+  },
+  updated(root){const state=gridBindings.get(root);if(state)syncRovingCells(root,state);},
+  beforeUnmount(root){const state=gridBindings.get(root);if(state)root.removeEventListener('focusin',state.listener);gridBindings.delete(root);}
+};
+/** Keep a wide result page within a bounded rendered cell budget; no query or export changes. */
+export function boundedGridPageSize(requested,columns,budget=4096) {
+  const size=Number.isInteger(requested)&&requested>0?requested:50;
+  return Math.max(1,Math.min(size,Math.floor(budget/Math.max(1,columns))));
 }
 /** Only map statements to returned rows when the bridge returns a complete ordered batch. */
 export function resultSourceStatements(statements, count) {

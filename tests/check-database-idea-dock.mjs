@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {normalizeColumnLayout,moveLayoutColumn,gridColumns,readColumnLayout,saveColumnLayout} from '../src/capabilities/database/model/columnLayout.mjs';
-import {nextColumnOrder,sortResultRows,projectResultExport,revertDraftCell,describeGridValue,gridNeighbour,resultSourceStatements} from '../src/capabilities/database/model/resultGrid.mjs';
+import {nextColumnOrder,sortResultRows,projectResultExport,revertDraftCell,describeGridValue,gridNeighbour,resultSourceStatements,boundedGridPageSize} from '../src/capabilities/database/model/resultGrid.mjs';
 import {readFileSync} from 'node:fs';
+import {objectNodeKey,visibleObjectNodes,nextObjectNode} from '../src/capabilities/database/model/objectTreeNavigation.mjs';
 import {KEY, normalizeDock, readDock, writeDock, resizedWidth, resizedOutput, markdownResult} from '../src/capabilities/database/model/ideaDock.mjs';
 import {exportRows, assertLosslessQueryExport} from '../src/capabilities/database/model/studioSql.mjs';
 import {projectTableRows, tableTextPreview, tableChanges, restoreInsertDefault, insertValueLabel} from '../src/capabilities/database/model/studioTable.mjs';
@@ -128,3 +129,16 @@ assert.deepEqual(moveLayoutColumn(columnLayoutFixture,0,2,3).order,[0,2,1]);
 saveColumnLayout('table:A',columnLayoutFixture,3);assert.deepEqual(readColumnLayout('table:A',3).hidden,[1]);assert.deepEqual(readColumnLayout('table:B',3).hidden,[]);
 assert.match(describeGridValue('{"amount":9223372036854775807}').formatted,/9223372036854775807/);
 assert.match(output,/ColumnLayoutControls/);
+
+const objects=visibleObjectNodes([{name:'same'},{name:'second'}],[{name:'same'}],true,true);
+assert.notEqual(objectNodeKey('tables','same'),objectNodeKey('views','same'));
+assert.equal(nextObjectNode(objects,'tables','ArrowRight'),objectNodeKey('tables','same'));
+assert.equal(nextObjectNode(objects,objectNodeKey('views','same'),'ArrowLeft'),'views');
+assert.equal(nextObjectNode(objects,'tables','End'),objectNodeKey('views','same'));
+assert.deepEqual(gridNeighbour(1,1,'Home',[3,3]),[1,0]);
+assert.deepEqual(gridNeighbour(0,1,'End',[3,4],true),[1,3]);
+assert.equal(boundedGridPageSize(100,128),32);
+assert.equal(boundedGridPageSize(50,5),50);
+assert.match(panel,/role="tree" aria-label="当前连接的表和视图"/);
+assert.match(output,/v-roving-cells/);
+assert.match(output,/effectivePageSize/);

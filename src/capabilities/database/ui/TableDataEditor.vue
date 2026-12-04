@@ -2,10 +2,11 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { useDatabaseStore } from '../state/useDatabaseStore';
 import { tableChanges, dirtyTable, importTableRows, exportTableData, projectTableRows, tableTextPreview, restoreInsertDefault, insertValueLabel } from '../model/studioTable.mjs';
-import { nextColumnOrder, revertDraftCell, describeGridValue, moveGridFocus, projectResultExport } from '../model/resultGrid.mjs';
+import { nextColumnOrder, revertDraftCell, describeGridValue, moveGridFocus, projectResultExport, rovingCells } from '../model/resultGrid.mjs';
 import ColumnLayoutControls from './ColumnLayoutControls.vue';
 import {readColumnLayout,saveColumnLayout,gridColumns,gridColumnStyle} from '../model/columnLayout.mjs';
 const db = useDatabaseStore();
+const vRovingCells=rovingCells;
 const table = computed(() => db.document.tableData);
 const config = computed(() => db.configs.find(c => c.id === db.document.connId));
 const changes = computed(() => { try { return table.value ? tableChanges(table.value) : []; } catch { return []; } });
@@ -56,7 +57,7 @@ function openProjectedCell(row:any,index:number,event:Event){
   prettyCell.value=false;
   void nextTick(()=>readOnlyText.value?.focus());
 }
-watch([()=>db.activeDocument,()=>table.value?.page,()=>table.value?.displayPage,pageSize],()=>{recordKey.value='';readOnlyCell.value=null;cellOrigin=null;});
+watch([()=>db.activeDocument,()=>table.value?.page,()=>table.value?.displayPage,pageSize,dataViewMode,transposed],()=>{recordKey.value='';readOnlyCell.value=null;cellOrigin=null;});
 const readText=computed(()=>{
   if(!table.value?.page)return {text:'',truncated:false};
   try {
@@ -116,7 +117,7 @@ function openGridCell(row:any,index:number,insert:boolean,event:Event){
 }
 function onTableCellKey(event:KeyboardEvent,row:any,index:number,insert=false){
   if(moveGridFocus(event))return;
-  if(event.key==='Enter'){event.preventDefault();event.stopPropagation();openGridCell(row,index,insert,event);}
+  if(event.target===event.currentTarget&&event.key==='Enter'&&!event.isComposing){event.preventDefault();event.stopPropagation();openGridCell(row,index,insert,event);}
 }
 function closeReadOnly(){readOnlyCell.value=null;restoreCellFocus();}
 function restoreCellFocus(){const target=cellOrigin;cellOrigin=null;void nextTick(()=>{if(target?.isConnected)target.focus();});}
@@ -264,17 +265,17 @@ watch(()=>[db.document.transaction,db.document.busy],()=>{const current=table.va
       <button type="button" :disabled="!!table.cell||dataViewMode!=='table'" :aria-pressed="transposed" @click="transposed=!transposed">⇄ 转置</button>
       <span class="view-hint">{{table.cell?'请先保存或取消当前单元格编辑再切换视图':'Tree、Text 和转置为只读展示；草稿、待删除和新增行仍会显示'}}</span>
     </nav>
-    <div v-if="dataViewMode==='table' && !transposed" ref="gridHost" class="grid"><table class="table-layout-grid"><thead><tr><th class="table-action-column">选择 / 操作</th><th v-for="{column,index,headStyle,pinned} in layoutColumns" :key="column.name" tabindex="-1" :data-column-index="index" :style="headStyle" :class="{'table-pinned':pinned}"><button :disabled="blocked||dirtyTable(table)||column.binary" :title="column.datatype" @click="sort(column.name,$event.shiftKey)">{{column.primary?'🔑 ':''}}{{column.name}}{{sortLabel(column.name)}}</button></th></tr></thead><tbody>
-      <tr v-for="row in shownRows" :key="row.row_id" :class="{removed:table.removed.includes(row.row_id)}"><td class="table-action-column"><input type="checkbox" :checked="selectedRawRows.has(String(row.row_id))" :aria-label="'勾选原始行 '+row.row_id" @change="toggleRawRow(row)"/><button type="button" @click="recordKey='row:'+String(row.row_id)" :disabled="!!table.cell">详情</button><button :disabled="!canEdit||!!table.cell" @click="removeRow(row)">{{table.removed.includes(row.row_id)?'恢复':'删除'}}</button></td><td v-for="{column,index,style,pinned} in layoutColumns" :key="column.name" :style="style" data-db-cell tabindex="0" @keydown="onTableCellKey($event,row,index)" @dblclick="!canEdit||column.generated||column.binary||table.removed.includes(row.row_id)?openGridCell(row,index,false,$event):undefined" :class="{'table-pinned':pinned,changed:table.edits[row.row_id]&&Object.prototype.hasOwnProperty.call(table.edits[row.row_id],column.name)}"><button class="cell" tabindex="-1" :disabled="!canEdit||column.generated||column.binary||table.removed.includes(row.row_id)" :title="String(value(row,index)??'NULL').slice(0,1000)" @click="openGridCell(row,index,false,$event)">{{value(row,index)===null?'NULL':String(value(row,index)).slice(0,240)}}</button></td></tr>
-      <tr v-for="row in shownInserts" :key="row.id" class="inserted"><td class="table-action-column"><button type="button" @click="recordKey='insert:'+String(row.id)" :disabled="!!table.cell">详情</button><button :disabled="!canEdit||!!table.cell" @click="table.inserts=table.inserts.filter((item:any)=>item.id!==row.id)">移除新行</button></td><td v-for="{column,index,style,pinned} in layoutColumns" :key="column.name" :style="style" :class="{'table-pinned':pinned}" data-db-cell tabindex="0" @keydown="onTableCellKey($event,row,index,true)" @dblclick="!canEdit||column.generated||column.binary?openGridCell(row,index,true,$event):undefined"><button class="cell" tabindex="-1" :disabled="!canEdit||column.generated||column.binary" @click="openGridCell(row,index,true,$event)">{{insertValueLabel(row.values,column.name)}}</button></td></tr>
+    <div v-if="dataViewMode==='table' && !transposed" ref="gridHost" v-roving-cells class="grid"><table class="table-layout-grid"><thead><tr><th class="table-action-column">选择 / 操作</th><th v-for="{column,index,headStyle,pinned} in layoutColumns" :key="column.name" tabindex="-1" :data-column-index="index" :style="headStyle" :class="{'table-pinned':pinned}"><button :disabled="blocked||dirtyTable(table)||column.binary" :title="column.datatype" @click="sort(column.name,$event.shiftKey)">{{column.primary?'🔑 ':''}}{{column.name}}{{sortLabel(column.name)}}</button></th></tr></thead><tbody>
+      <tr v-for="row in shownRows" :key="row.row_id" :class="{removed:table.removed.includes(row.row_id)}"><td class="table-action-column"><input type="checkbox" :checked="selectedRawRows.has(String(row.row_id))" :aria-label="'勾选原始行 '+row.row_id" @change="toggleRawRow(row)"/><button type="button" @click="recordKey='row:'+String(row.row_id)" :disabled="!!table.cell">详情</button><button :disabled="!canEdit||!!table.cell" @click="removeRow(row)">{{table.removed.includes(row.row_id)?'恢复':'删除'}}</button></td><td v-for="{column,index,style,pinned} in layoutColumns" :key="column.name" :style="style" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify(['row',row.row_id,index])" @keydown="onTableCellKey($event,row,index)" @dblclick="!canEdit||column.generated||column.binary||table.removed.includes(row.row_id)?openGridCell(row,index,false,$event):undefined" :class="{'table-pinned':pinned,changed:table.edits[row.row_id]&&Object.prototype.hasOwnProperty.call(table.edits[row.row_id],column.name)}"><button class="cell" tabindex="-1" :disabled="!canEdit||column.generated||column.binary||table.removed.includes(row.row_id)" :title="String(value(row,index)??'NULL').slice(0,1000)" @click="openGridCell(row,index,false,$event)">{{value(row,index)===null?'NULL':String(value(row,index)).slice(0,240)}}</button></td></tr>
+      <tr v-for="row in shownInserts" :key="row.id" class="inserted"><td class="table-action-column"><button type="button" @click="recordKey='insert:'+String(row.id)" :disabled="!!table.cell">详情</button><button :disabled="!canEdit||!!table.cell" @click="table.inserts=table.inserts.filter((item:any)=>item.id!==row.id)">移除新行</button></td><td v-for="{column,index,style,pinned} in layoutColumns" :key="column.name" :style="style" :class="{'table-pinned':pinned}" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify(['insert',row.id,index])" @keydown="onTableCellKey($event,row,index,true)" @dblclick="!canEdit||column.generated||column.binary?openGridCell(row,index,true,$event):undefined"><button class="cell" tabindex="-1" :disabled="!canEdit||column.generated||column.binary" @click="openGridCell(row,index,true,$event)">{{insertValueLabel(row.values,column.name)}}</button></td></tr>
     </tbody></table></div>
-    <div v-else-if="dataViewMode==='table' && transposed" class="grid table-transposed" aria-label="转置表数据，只读">
+    <div v-else-if="dataViewMode==='table' && transposed" v-roving-cells class="grid table-transposed" aria-label="转置表数据，只读">
       <table><thead><tr><th>字段 / 行</th><th v-for="row in displayRows" :key="row.key"><button type="button" @click="recordKey=row.key">{{row.id}} · {{rowStatus(row.status)}}</button></th></tr></thead>
-      <tbody><tr v-for="(column,index) in dataColumns" :key="column.name"><th>{{column.name}}</th><td v-for="row in displayRows" :key="row.key" data-db-cell tabindex="0" @keydown="moveGridFocus($event)" @keydown.enter.prevent="openProjectedCell(row,index,$event)" @dblclick="openProjectedCell(row,index,$event)">{{projectedValue(row,index)===null?'NULL':String(projectedValue(row,index)).slice(0,240)}}</td></tr></tbody></table>
+      <tbody><tr v-for="{column,index} in layoutColumns" :key="column.name"><th>{{column.name}}</th><td v-for="row in displayRows" :key="row.key" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify([row.key,index])" @keydown="moveGridFocus($event)" @keydown.enter.prevent="openProjectedCell(row,index,$event)" @dblclick="openProjectedCell(row,index,$event)">{{projectedValue(row,index)===null?'NULL':String(projectedValue(row,index)).slice(0,240)}}</td></tr></tbody></table>
     </div>
     <div v-else-if="dataViewMode==='tree'" class="table-tree" aria-label="表数据树形视图，只读">
       <details v-for="row in displayRows" :key="row.key"><summary>▤ {{row.id}} · {{rowStatus(row.status)}}</summary>
-        <dl><div v-for="(column,index) in dataColumns" :key="column.name"><dt>{{column.name}}</dt><dd><button type="button" @click="openProjectedCell(row,index,$event)">{{projectedValue(row,index)===null?'NULL':String(projectedValue(row,index)).slice(0,240)}}</button></dd></div></dl>
+        <dl><div v-for="{column,index} in layoutColumns" :key="column.name"><dt>{{column.name}}</dt><dd><button type="button" @click="openProjectedCell(row,index,$event)">{{projectedValue(row,index)===null?'NULL':String(projectedValue(row,index)).slice(0,240)}}</button></dd></div></dl>
       </details>
     </div>
     <div v-else><p v-if="readText.truncated" class="warning" role="status">预览已截断，不是完整 JSON。导出仅包含当前批次原始数据，不含未提交草稿；含二进制字段时无法导出。</p><pre class="table-text" aria-label="表数据 JSON 文本预览，只读">{{readText.text}}</pre></div>

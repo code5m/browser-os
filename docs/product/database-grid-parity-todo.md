@@ -95,17 +95,29 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | DBUX-01 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
 | DBUX-02 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施，详见增量记录） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
-| DBUX-03 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 高 | 源码候选已提交；已提交范围禁止重复实施，剩余范围见增量记录 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
+| DBUX-03 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-04 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施，详见增量记录） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-05 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施，详见增量记录） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-06 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 高 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施，详见增量记录） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-07 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 源码候选已提交；禁止重复实施，待独立审核/验收 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
-| DBUX-08 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 高 | 中 | 部分源码候选已提交；已提交范围禁止重复实施，见增量记录 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
+| DBUX-08 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 高 | 中 | 部分源码候选已提交；宽表预算已实现，虚拟化/性能待核验 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-09 | dot | [2026-12-03 13:12:13](https://github.com/code5m/browser-os/commit/7663509e5b27b386111694b3a74b4bf08c57badf) | P1 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-10 | dot | [2026-12-03 13:39:29](https://github.com/code5m/browser-os/commit/ea8591b9daae42725a80319b336361dc0a9b6b90) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
-| DBUX-11 | dot | [2026-12-03 14:11:02](https://github.com/code5m/browser-os/commit/46c914326a39be124dc7703c1f2c6d4ea5fea36b) | P1 | 中 | 中 | 源码候选已提交；已提交范围禁止重复实施，剩余范围见增量记录 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
+| DBUX-11 | dot | [2026-12-03 14:11:02](https://github.com/code5m/browser-os/commit/46c914326a39be124dc7703c1f2c6d4ea5fea36b) | P1 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-01 / 05 子项：查询失败时保留旧的生效条件与数据 | dot | [2026-12-04 10:30（本次核对）](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e) | P1 | 中 | 高 | 代码已提交；仅独立审核/验收（禁止重复实施） | — | — | [dot 提交 1c23dc4](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e)；不关闭父项 |
 
 ## DBUX-07 记录详情补充（2026-12-04）
 
 已提交查询记录只读详情、表数据记录及草稿只读投影、转置与树视图字段完整值查看；独立值查看不额外查询，不扩大写权限，新增行 DEFAULT 与文本状态显式区分。结果面板挂载恢复同一连接/查询的会话列布局。待键鼠、草稿、窄窗和不同数据库真实类型验收，NOT_RUN。此源码范围冻结，不再从头实施。
+
+## 2026-12-04 后续整改：DBUX-03 / DBUX-08 / DBUX-11
+
+基线 `35c844f4a37f1776d916e094796c976eae1d06a7`。本提交补充三个明确剩余源码事项；禁止重复实施，独立审核和 GUI/性能验收仍 NOT_RUN。
+
+| 编号 | 本次实际源码 | 尚需核验 |
+| --- | --- | --- |
+| DBUX-03 | 两种结果/表数据网格统一单一数据格 Tab 入口；方向键及 Home/End、Ctrl+Home/End；不劫持内部输入或工具栏；转置和树视图跟随可见列 | 焦点恢复、跨页及真实键鼠/辅助技术回归 |
+| DBUX-08 | 查询结果宽表按照 4096 数据格预算自动缩减实际分页行数，保留用户选择的上限和完整已读数据范围，界面明示实际页容量 | 真实宽表性能、表数据草稿与渲染成本；不是虚拟滚动 |
+| DBUX-11 | 活动连接内独立对象树语义、嵌套分组、单一 roving tabindex、父子移动及同名表/视图独立焦点 ID；连接按钮保留普通列表语义 | Windows/Linux 实际键鼠、读屏、切换数据源和搜索验收 |
+
+未新增原生能力、权限、SQL 查询、写入或发布操作；未执行构建、测试或 CI。新增纯逻辑测试候选。

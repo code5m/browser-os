@@ -5,7 +5,8 @@ import { bridge } from "../../../bridge";
 import { discoverIdeaProjects } from "../model/ideaDiscovery.mjs";
 import type { DbConnectionConfig } from "../../../types";
 import { EmptyState } from "../../../shared/ui";
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import {objectNodeKey,visibleObjectNodes,nextObjectNode} from "../model/objectTreeNavigation.mjs";
 import { takeIdeaProjectPath, subscribeIdeaProjectScan } from "../../../composables/ideaProjectNavigation";
 import { Plus, X, Square, ChevronLeft, ChevronRight, RefreshCw } from '@lucide/vue';
 import { useDatabaseStore } from "../state/useDatabaseStore";
@@ -395,31 +396,41 @@ const visibleSchema = computed(() => db.schema.filter(object =>
 ));
 const tables = computed(() => visibleSchema.value.filter(object => !object.type.toLowerCase().includes("view")));
 const views = computed(() => visibleSchema.value.filter(object => object.type.toLowerCase().includes("view")));
-watch(()=>db.activeId,()=>{objectFilter.value='';});
+const objectFocus=ref('tables');
+const objectNodes=computed(()=>visibleObjectNodes(tables.value,views.value,tablesOpen.value,viewsOpen.value));
+watch(()=>db.activeId,()=>{objectFilter.value='';objectFocus.value='tables';});
+watch(objectNodes,nodes=>{
+  if(!nodes.some(node=>node.key===objectFocus.value)){
+    const previous=objectFocus.value;
+    objectFocus.value=previous.startsWith('["views",')?'views':'tables';
+  }
+});
+function focusObjectNode(tree:HTMLElement,key:string){
+  objectFocus.value=key;
+  void nextTick(()=>Array.from(tree.querySelectorAll<HTMLElement>('[data-object-key]')).find(node=>node.dataset.objectKey===key)?.focus());
+}
 function objectTreeKey(event:KeyboardEvent,connId:string){
-  if(connId!==db.activeId)return;
-  const target=event.target as HTMLElement, group=event.currentTarget as HTMLElement;
-  if(!target.matches('button[data-object-node]'))return;
-  const nodes=[...group.querySelectorAll<HTMLButtonElement>('button[data-object-node]:not(:disabled)')];
-  const index=nodes.indexOf(target as HTMLButtonElement);
-  const key=event.key;
-  if(['ArrowDown','ArrowUp','Home','End'].includes(key)){
-    event.preventDefault();event.stopPropagation();
-    const next=key==='Home'?0:key==='End'?nodes.length-1:index+(key==='ArrowDown'?1:-1);
-    nodes[Math.max(0,Math.min(nodes.length-1,next))]?.focus();return;
+  if(connId!==db.activeId||event.altKey||event.ctrlKey||event.metaKey)return;
+  const target=event.target as HTMLElement,tree=event.currentTarget as HTMLElement;
+  if(!target.matches('[role=treeitem][data-object-key]'))return;
+  const key=target.dataset.objectKey||'';
+  const node=objectNodes.value.find(item=>item.key===key);
+  if(!node)return;
+  const press=event.key;
+  if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End','Enter',' '].includes(press))return;
+  event.preventDefault();event.stopPropagation();
+  const setExpanded=(value:boolean)=>{if(node.folder==='tables')tablesOpen.value=value;else viewsOpen.value=value;};
+  if(node.name===undefined){
+    if(press==='Enter'||press===' '){setExpanded(!node.expanded);return;}
+    if(press==='ArrowRight'&&!node.expanded){setExpanded(true);return;}
+    if(press==='ArrowLeft'&&node.expanded){setExpanded(false);return;}
+  }else{
+    // Selection and preview remain separate; do not use names from another connection.
+    if(press==='Enter'){db.previewTable(node.name);return;}
+    if(press===' '){db.selectObject(node.name);return;}
   }
-  const folder=target.dataset.folder;
-  if(folder&&(key==='ArrowLeft'||key==='ArrowRight')){
-    event.preventDefault();event.stopPropagation();
-    if(folder==='tables')tablesOpen.value=key==='ArrowRight';else viewsOpen.value=key==='ArrowRight';return;
-  }
-  const name=target.dataset.objectName;
-  if(name&&key==='Enter'&&db.schema.some(item=>item.name===name)){
-    event.preventDefault();event.stopPropagation();db.previewTable(name);return;
-  }
-  if(name&&key==='ArrowLeft'){
-    event.preventDefault();event.stopPropagation();group.querySelector<HTMLButtonElement>('button[data-folder="'+target.dataset.parentFolder+'"]')?.focus();
-  }
+  const next=nextObjectNode(objectNodes.value,key,press);
+  if(next)focusObjectNode(tree,next);
 }
 const activeConnection = computed(() => db.connections.find(c => c.id === db.activeId));
 const config = computed(() => db.configs.find(c => c.id === db.activeId));
@@ -515,8 +526,8 @@ function deleteConnection() {
       <button class="idea-import-toggle" @click="openIdeaImport">从 IntelliJ IDEA 导入连接…</button>
 
       <div v-if="db.connections.length" class="connection-filter"><input v-model="connectionFilter" type="search" placeholder="搜索名称、主机、数据库…" aria-label="筛选数据库连接"/><span>{{visibleConnections.length}} / {{db.connections.length}}</span></div>
-      <ul v-if="db.connections.length" class="conn-list idea-source-tree" role="tree" aria-label="数据源、Schema 和对象">
-        <li v-for="c in visibleConnections" :key="c.id" :class="{active:c.id===db.form.id,disabled:!c.enabled}" role="treeitem" :aria-expanded="expandedSource===c.id" :aria-selected="c.id===db.activeId">
+      <ul v-if="db.connections.length" class="conn-list idea-source-tree" aria-label="数据库连接列表">
+        <li v-for="c in visibleConnections" :key="c.id" :class="{active:c.id===db.form.id,disabled:!c.enabled}" >
           <div class="db-tree-source">
             <button class="db-tree-chevron" type="button" :aria-label="(expandedSource===c.id?'收起':'展开')+c.name" :aria-expanded="expandedSource===c.id" @click="toggleSource(c.id)">{{expandedSource===c.id?'▾':'▸'}}</button>
             <button class="row" @click="selectSource(c)">
@@ -525,15 +536,25 @@ function deleteConnection() {
             </button>
             <button class="connection-edit" :aria-label="'编辑连接 '+c.name" :disabled="db.busy" @click="editConnection(c.id)">⚙</button>
           </div>
-          <div v-if="expandedSource===c.id" class="db-source-children" role="group" @keydown="objectTreeKey($event,c.id)">
+          <div v-if="expandedSource===c.id" class="db-source-children">
             <div class="db-tree-folder">▾ {{db.configs.find(cfg=>cfg.id===c.id)?.database||'数据库'}}</div>
             <template v-if="c.id===db.activeId">
               <input v-model="objectFilter" class="schema-search" type="search" aria-label="筛选当前数据源的表和视图" placeholder="搜索当前数据库表和视图…" />
-              <button class="db-tree-folder" data-object-node data-folder="tables" :aria-expanded="tablesOpen" @click="tablesOpen=!tablesOpen">{{tablesOpen?'▾':'▸'}} ▦ Tables ({{tables.length}})</button>
-              <template v-if="tablesOpen"><button v-for="object in tables" :key="object.name" class="db-tree-object" data-object-node data-parent-folder="tables" :data-object-name="object.name" :aria-label="'表 '+object.name+'，Enter 打开数据，Space 查看结构'" :class="{selected:db.selectedObject===object.name}" :aria-selected="db.selectedObject===object.name" @click="db.selectObject(object.name)" @dblclick="db.previewTable(object.name)" :title="'Enter 或双击打开数据；Space 查看结构 '+object.name">▦ {{object.name}}</button></template>
-              <button class="db-tree-folder" data-object-node data-folder="views" :aria-expanded="viewsOpen" @click="viewsOpen=!viewsOpen">{{viewsOpen?'▾':'▸'}} ◈ Views ({{views.length}})</button>
-              <template v-if="viewsOpen"><button v-for="object in views" :key="object.name" class="db-tree-object" data-object-node data-parent-folder="views" :data-object-name="object.name" :aria-label="'视图 '+object.name+'，Enter 打开数据，Space 查看结构'" :class="{selected:db.selectedObject===object.name}" :aria-selected="db.selectedObject===object.name" @click="db.selectObject(object.name)" @dblclick="db.previewTable(object.name)">◈ {{object.name}}</button></template>
-              <p class="hint">方向键移动；左右键展开/收起分组；Enter 打开数据，Space 选中查看结构。</p><p v-if="db.schema.length && !visibleSchema.length" class="hint">没有匹配的表或视图。</p>
+              <div role="tree" aria-label="当前连接的表和视图" @keydown="objectTreeKey($event,c.id)">
+                <div role="treeitem" class="db-object-branch" data-object-key="tables" :tabindex="objectFocus==='tables'?0:-1" :aria-expanded="tablesOpen" aria-level="1" @focus.self="objectFocus='tables'">
+                  <div class="db-tree-folder" @click.stop="objectFocus='tables';tablesOpen=!tablesOpen">{{tablesOpen?'▾':'▸'}} ▦ Tables ({{tables.length}})</div>
+                  <div v-if="tablesOpen" role="group">
+                    <button v-for="object in tables" :key="objectNodeKey('tables',object.name)" type="button" role="treeitem" aria-level="2" class="db-tree-object" :data-object-key="objectNodeKey('tables',object.name)" :tabindex="objectFocus===objectNodeKey('tables',object.name)?0:-1" :aria-label="'表 '+object.name" :class="{selected:db.selectedObject===object.name}" :aria-selected="db.selectedObject===object.name" @focus="objectFocus=objectNodeKey('tables',object.name)" @click="db.selectObject(object.name)" @dblclick="db.previewTable(object.name)">▦ {{object.name}}</button>
+                  </div>
+                </div>
+                <div role="treeitem" class="db-object-branch" data-object-key="views" :tabindex="objectFocus==='views'?0:-1" :aria-expanded="viewsOpen" aria-level="1" @focus.self="objectFocus='views'">
+                  <div class="db-tree-folder" @click.stop="objectFocus='views';viewsOpen=!viewsOpen">{{viewsOpen?'▾':'▸'}} ◈ Views ({{views.length}})</div>
+                  <div v-if="viewsOpen" role="group">
+                    <button v-for="object in views" :key="objectNodeKey('views',object.name)" type="button" role="treeitem" aria-level="2" class="db-tree-object" :data-object-key="objectNodeKey('views',object.name)" :tabindex="objectFocus===objectNodeKey('views',object.name)?0:-1" :aria-label="'视图 '+object.name" :class="{selected:db.selectedObject===object.name}" :aria-selected="db.selectedObject===object.name" @focus="objectFocus=objectNodeKey('views',object.name)" @click="db.selectObject(object.name)" @dblclick="db.previewTable(object.name)">◈ {{object.name}}</button>
+                  </div>
+                </div>
+              </div>
+              <p class="hint">Tab 进入/离开对象树；↑↓/Home/End 移动；←→ 展开、收起或进入父子项；Enter 打开数据，Space 查看结构。</p><p v-if="db.schema.length && !visibleSchema.length" class="hint">没有匹配的表或视图。</p>
               <p v-else-if="db.schemaLoaded && !db.schema.length" class="hint">该数据库没有可见的表或视图。</p>
               <p v-if="db.schemaBusy" class="hint" role="status">正在读取数据库元数据…</p>
               <p v-else-if="db.schemaError" class="hint" role="alert">{{db.schemaError}}</p>
@@ -949,6 +970,8 @@ th { position: sticky; top: 0; background: #f7f8fa; color: #4e5969; font-weight:
 .db-panel .db-tree-folder,.db-panel .db-tree-object{display:block;width:100%;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:4px 5px;border:0;border-radius:3px;background:transparent;font:11px/1.4 system-ui,sans-serif;color:#bbc9da}
 .db-panel .db-tree-folder{font-weight:650;color:#cbd5e4}
 .db-panel .db-tree-object{padding-left:18px;font-family:ui-monospace,monospace}
+.db-panel .db-object-branch:focus-visible,.db-panel .db-tree-object:focus-visible{outline:2px solid #72acff;outline-offset:-2px}
+.db-panel .db-object-branch>.db-tree-folder{cursor:pointer}
 .db-panel .db-tree-object.selected{background:#2d4870;color:#fff}
 .db-panel .db-source-children .hint{padding:4px 7px;font-size:10px}
 .db-panel .connection-dialog-backdrop{position:absolute;inset:48px 0 0;z-index:70;background:#050a12ad}
