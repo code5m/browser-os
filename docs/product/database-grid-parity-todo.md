@@ -32,21 +32,35 @@
 
 后续验收用固定的宽表、长文本、NULL/空串、无主键对象、联表只读结果和仅后续批次命中的合成数据。Windows / Linux 分别记录同一提交、默认与窄窗口、键鼠、明暗状态和反馈；截图或安装验收均未执行。优先 DBUX-01 / 03 / 04 / 05，先避免范围误解和误写，再完善布局。未经单独评审不启用结果集写入、批量更新或新增权限。
 
+## 已提交范围与剩余任务（2026-12-04 对账）
+
+本专项遵循 [总入口的已交付冻结规则](agent-intake-todo.md)。未勾选表示尚未最终验收，**不表示可以从头开发**。已提交范围不再派发实施；只审核、验收，或在有证据并经决定后针对真实缺陷返修。原始需求、源码基线及验收条件保留。
+
+| 编号 | 已提交范围（禁止重复实施） | 剩余范围 / 验收 |
+| --- | --- | --- |
+| DBUX-01 | 表数据数据库端标签、查询 Output 本地筛选/排序范围提示（[8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)） | 独立核对后续批次命中、空结果、清除筛选回首批、错误回执 |
+| DBUX-02 | 查询 Output 指定列筛选、重置页并保留排序及列显隐（[8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)） | 按列定位、多列排序优先级/移除列、稳定主键兜底及验收 |
+| DBUX-05 | 复制/导出前行列数、隐藏列及表数据草稿/批次边界提示（[8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)） | 选区/当前页/已加载匹配结果范围控制；隐藏列默认排除方案待决策；NULL/空串/截断与导出结果核对 |
+| DBUX-10 | 新行单格恢复 DEFAULT，邻列保留；网格区分 DEFAULT、NULL、空串、字面 DEFAULT（[8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)） | 参数化预览、隔离数据库结果、其他视图及 GUI 验收 |
+| DBUX-01 / 05 子项 | 查询失败保留生效条件和旧结果（[1c23dc4](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e)） | 仅独立审核/验收 |
+
+图解交付已完成（[4bc9dd8](https://github.com/code5m/browser-os/commit/4bc9dd81eed669eff891085fb99cf424f29063f7)），包括两张 SVG 与 22 项中文说明；不重绘、不重复立项。原始高保真 PNG 尚未补录。编译、测试、桌面、安装验证 NOT_RUN。
+
 ## 谁提出、谁完成
 
 时间统一为北京时间。历史条目的添加时间取该条目首次进入此文档的提交时间；「提出／整理人」标记本清单的提议整理者，不等同 Git 提交账号。后续按同一条目编号更新：代码已提交但未验收时，记录实际处理人和提交，不勾完成；验收通过后，再填写实际完成人、完成时间及验收证据。 优先级沿用清单定义：P0 先处理，P1 下一批，P2 后续。难度按改动和验收范围估为低／中／高；重要性按用户任务、数据准确性或合规影响估为低／中／高，是初评，不是排期承诺。
 
 | 条目 | 提出／整理人 | 添加时间（北京时间） | 优先级 | 难度 | 重要性 | 状态 | 完成人 | 完成时间（北京时间） | 处理人及证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| DBUX-01 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 待完成 | — | — | — |
-| DBUX-02 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 待完成 | — | — | — |
+| DBUX-01 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
+| DBUX-02 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 部分源码候选已提交；仅剩余范围待决策（已提交部分禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
 | DBUX-03 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 高 | 待完成 | — | — | — |
 | DBUX-04 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 高 | 待完成 | — | — | — |
-| DBUX-05 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 待完成 | — | — | — |
+| DBUX-05 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 部分源码候选已提交；仅剩余范围待决策（已提交部分禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
 | DBUX-06 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 高 | 中 | 待完成 | — | — | — |
 | DBUX-07 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 待完成 | — | — | — |
 | DBUX-08 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 高 | 中 | 待完成 | — | — | — |
 | DBUX-09 | dot | [2026-12-03 13:12:13](https://github.com/code5m/browser-os/commit/7663509e5b27b386111694b3a74b4bf08c57badf) | P1 | 中 | 中 | 待完成 | — | — | — |
-| DBUX-10 | dot | [2026-12-03 13:39:29](https://github.com/code5m/browser-os/commit/ea8591b9daae42725a80319b336361dc0a9b6b90) | P1 | 中 | 高 | 待完成 | — | — | — |
+| DBUX-10 | dot | [2026-12-03 13:39:29](https://github.com/code5m/browser-os/commit/ea8591b9daae42725a80319b336361dc0a9b6b90) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
 | DBUX-11 | dot | [2026-12-03 14:11:02](https://github.com/code5m/browser-os/commit/46c914326a39be124dc7703c1f2c6d4ea5fea36b) | P1 | 中 | 中 | 待完成 | — | — | — |
-| DBUX-01 / 05 子项：查询失败时保留旧的生效条件与数据 | dot | [2026-12-04 10:30（本次核对）](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e) | P1 | 中 | 高 | 代码已提交，待验收 | — | — | [dot 提交 1c23dc4](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e)；不关闭父项 |
+| DBUX-01 / 05 子项：查询失败时保留旧的生效条件与数据 | dot | [2026-12-04 10:30（本次核对）](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e) | P1 | 中 | 高 | 代码已提交；仅独立审核/验收（禁止重复实施） | — | — | [dot 提交 1c23dc4](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e)；不关闭父项 |
