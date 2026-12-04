@@ -636,6 +636,25 @@ assert(store.selectedTaskId==="t-2" && store.targetRuns[0]?.run_id==="new", "TAS
 await store.selectTask("t-2");
 assert(store.targetRuns.length===0 && store.selectedTaskId===null, "TASKUX-07 收起历史清空旧记录");
 
+// Native task-list receipt extension: old arrays and unreadable history cannot
+// masquerade as an empty complete history; a persisted receipt supersedes its
+// same-run manual snapshot.
+const durable = {
+  ...runs[0], task_id:"t-1", run_id:"run-ux", trigger:"manual",
+  status:"succeeded", finished_at:"2026-01-01T00:01:00Z", exit_code:0
+};
+bridge.taskList = async () => ({tasks:[roundTripDef],runs:[durable],history_error:null});
+await store.loadAll();
+assert(store.taskHistoryAvailable && store.isPersistedRun("run-ux"), "TASKUX-07 原生精确回执可用");
+assert(store.runs.filter(r=>r.run_id==="run-ux").length===1 && store.runs.find(r=>r.run_id==="run-ux")?.status==="succeeded", "TASKUX-07 持久回执替换同一 Run 的即时快照");
+assert(store.runsFor("t-1").some(r=>r.run_id==="run-ux") && !store.runsFor("t-2").some(r=>r.run_id==="run-ux"), "TASKUX-07 按真实 task_id 分组");
+bridge.taskList = async () => ({tasks:[roundTripDef],runs:null,history_error:"TASK_HISTORY_UNAVAILABLE"});
+await store.refreshReceipts();
+assert(!store.taskHistoryAvailable && !!store.taskHistoryError && !store.isPersistedRun("run-ux"), "TASKUX-07 读取失败区别于空历史");
+bridge.taskList = async () => [roundTripDef];
+await store.refreshReceipts();
+assert(!store.taskHistoryAvailable && !!store.taskHistoryError, "TASKUX-07 旧数组回执明确降级");
+
 // ---------------- 汇总 ----------------
 console.log(`\ncheck-scheduler-ui-logic: ${passed} assertions passed, ${failures.length} failed`);
 if (failures.length > 0) {
