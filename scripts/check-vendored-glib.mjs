@@ -224,9 +224,6 @@ const COMPILER_SYNTAX_EDITS = [
     "after": "fn obj(&self) -> crate::BorrowedObject<'_, Self::Type> {"
   }
 ];
-// During the incremental publication only, accept the exact original pinned
-// upstream file OR the complete exact syntax patch. Never partial edits.
-const COMPILER_SYNTAX_TRANSITION = true;
 const REQUIRED_TESTS = [
   "glib_variant_str_iter_forward_preserves_utf8_and_empty_values",
   "glib_variant_str_iter_reverse_preserves_utf8_and_empty_values",
@@ -294,11 +291,7 @@ function verifyContents(files) {
     const content = files.get(entry.path);
     requireValue(content, "MISSING_FILE:" + entry.path);
     let upstream = content;
-    const edits = EDITS.filter(edit => edit.path === entry.path);
-    const syntaxEdits = COMPILER_SYNTAX_EDITS.filter(edit => edit.path === entry.path);
-    const exactOriginal = COMPILER_SYNTAX_TRANSITION && !edits.length &&
-      content.length === entry.size && gitBlob(content) === entry.gitBlob;
-    if (!exactOriginal) edits.push(...syntaxEdits);
+    const edits = [...EDITS, ...COMPILER_SYNTAX_EDITS].filter(edit => edit.path === entry.path);
     if (edits.length) {
       let text = utf8(content, entry.path);
       for (const edit of edits) {
@@ -398,6 +391,7 @@ function selfTest() {
   rejectFile("Cargo.toml", text => text.replace('version = "0.18.5"', 'version = "0.20.0"'));
   rejectFile("Cargo.toml", text => text + '\n[patch.crates-io]\nlibc = { path = "/unreviewed" }\n');
   rejectFile("LICENSE", text => text + "changed\n");
+  rejectFile("src/value_array.rs", text => text.replace("let func_obj: &mut dyn FnMut", "let func_obj: &mut (dyn FnMut"));
   const extra = new Map(files);
   extra.set("extra.rs", Buffer.from("fn unreviewed() {}\n"));
   assert.throws(() => verifyContents(extra), /GLIB_VENDOR_/);
@@ -434,7 +428,7 @@ function selfTest() {
   assert.throws(() => verifyCargoMetadata({ ...graph, workspace_members: ["host", "local-glib"] }), /GLIB_VENDOR_CARGO_GLIB_WORKSPACE_MEMBER/);
   assert.throws(() => verifyCargoMetadata({ ...graph, packages: [{ ...graph.packages[0], source: REGISTRY }] }), /GLIB_VENDOR_CARGO_GLIB_SOURCE/);
   assert.throws(() => verifyCargoMetadata({ ...graph, resolve: { nodes: [] } }), /GLIB_VENDOR_CARGO_GLIB_NOT_RESOLVED/);
-  console.log("GLIB_VENDOR_SELF_TEST=PASS source_tamper=7 lock_projection=2 patch_target=1 runtime_negative=6 graph_negative=3");
+  console.log("GLIB_VENDOR_SELF_TEST=PASS source_tamper=8 lock_projection=2 patch_target=1 runtime_negative=6 graph_negative=3");
 }
 
 function main() {
