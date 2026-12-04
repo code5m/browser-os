@@ -170,3 +170,21 @@ PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白
 - [ ] 所有回归及正式验收 NOT_RUN：Rust 合成水位/历史上限/脱敏测试已加入；前端持久回执去重、旧数组兼容及读失败测试：[f9aab46](https://github.com/code5m/browser-os/commit/f9aab46cf8c3c67b96af119505b2215cb34b443d)。既有未知命令变异测试锚点适配返回类型：[5acc7a1](https://github.com/code5m/browser-os/commit/5acc7a1555c9408deed362c174c45b0fa063aa73)，未取消门禁或放宽判定。仍使用原五条 task 命令、同一 scheduler、原 ACL 和权限；未运行 CI、编译、安装或真实任务。
 
 上表早期 TASKUX-07「无精确持久历史」和 TASKUX-09「仅目标历史」描述为历史，以上述后续源码证据为准。
+
+## 2026-12-04 构建日志专项 BUILD-01～09（固定分支增量）
+
+用户原始日志显示 Vite 2m43s；历史 JS 1014.65 kB、Monaco iconLabel 919.00 kB、tsMode 581.80 kB、editor.api 564.38 kB；GLib 34 条、portable-pty 2 条警告。Rust 日志停在 794/795，未给出最终成功回执或源 commit。以下为当前固定分支真实源码提交，非已完成编译的证明。历史候选 `400d204` 未直接发布；并发分支变化及 GitHub 原子 ref 更新故障后，使用带 blob SHA 的增量更新，保留下载/定时任务及其他并发修改。
+
+| ID | 已交付源码（禁止重复实施） | 尚需验收或处理 |
+| --- | --- | --- |
+| BUILD-01 | [598c802](https://github.com/code5m/browser-os/commit/598c802c8cce596e0dcb7dde77ee5bc9b359e447) 全量 Git 历史改为内容哈希紧凑 JSON，按需读取，兼容旧导出；[115a9a7](https://github.com/code5m/browser-os/commit/115a9a7bd64ebd671fdff0cfad75b64cf7e79284) roundtrip、资产和开发模式回归 | Windows/Linux 安装版同源本地资源读取、总字节与耗时 NOT_RUN |
+| BUILD-02 | [beb9ad2](https://github.com/code5m/browser-os/commit/beb9ad2a74cbd9bc0c52e02d75b68516ac603b75) 浅响应式、空搜索不复制、详情懒渲染、分页与搜索重置展开态 | 历史完整性、GUI、键鼠及失败重试 NOT_RUN |
+| BUILD-03 | [2dc6a8c](https://github.com/code5m/browser-os/commit/2dc6a8c11fa1dc983a7485c795bb84341bf3a71f)、[a263fe8](https://github.com/code5m/browser-os/commit/a263fe81dda456f05026f4866dcb782333ce8945) 赋值及三个 Binding 内部接口可见性修正 | Rust 两平台编译、审批/恢复回执 NOT_RUN |
+| BUILD-04 | [bb6fc45](https://github.com/code5m/browser-os/commit/bb6fc4590fb3e755a3ed3294e791eebf1198493e)、[5626861](https://github.com/code5m/browser-os/commit/5626861d2a7805181c0ec2da4c28c4c408bb585d) Monaco 语言定义按实际模型加载，保留 Rust、TS/JS、HTML/Vue、Markdown 嵌入语言；[4493e07](https://github.com/code5m/browser-os/commit/4493e07fdb70978a15060884fb3a06e9100302fa) 去重/重试夹具；[b93394d](https://github.com/code5m/browser-os/commit/b93394d67a03e91cbc92a435d806da024877084b) 实际大 chunk 依赖及模块组成审计 | 三个 Monaco 大 chunk 仍需真实构建图才能安全拆分；不凭名称强切共享单例；实际资源大小 NOT_RUN |
+| BUILD-05 | [bdf260e](https://github.com/code5m/browser-os/commit/bdf260e6eebab1b1cc6efb6c4d2bed9100c112c2) GLib 12 个文件共 34 处精确语法修正，原 manifest SHA 不变，逐一逆向还原并重算原始 Git blob 和字节长度全部吻合；最终 verifier 要求完整精确修改，过渡状态已移除；[c08712a](https://github.com/code5m/browser-os/commit/c08712a06578239442d57e449b2c8436d3cf1c18) 更新来源说明 | Rust 编译、完整供应链 checker、五个锁定 release 行为回归 NOT_RUN；不能由语法修改数断言旧日志警告全部消失 |
+| BUILD-06 | [5577976](https://github.com/code5m/browser-os/commit/55779765cbde70d137b0dc80c427022658da5436) portable-pty 两处标准 clippy cfg 替代不存在的 feature 条件，保留原局部 lint 意图 | Rust 编译及 Clippy NOT_RUN |
+| BUILD-07 | Agent Guard 测试字段/方法及 atomic_write、begin 测试入口已移至 test cfg；[0c14799](https://github.com/code5m/browser-os/commit/0c147999ef440b8368a466927c38bf1f922c1c0f) Foundation 测试审批入口；[7955f3c](https://github.com/code5m/browser-os/commit/7955f3cbd44fad8a551faeeefde1fdcf3c5fa3a7) BFC 测试常量 | 剩余 native 生命周期、IPC、跨平台 wrapper、session 内部诊断和旧 recovery 辅助函数的调用方与测试门禁需全仓核对，禁止盲删 |
+| BUILD-08 | Git 历史大数据移出 Terser，语言定义按需；审计增加超 500kB chunk 的实际发射字节、静态入口依赖和模块组成。保留现有 maxWorkers=1、8 passes、原预算与阈值 | 同机同 SHA/lockfile 完整构建耗时、峰值 RSS、dist 和冷启动对比；不能先降低压缩 pass 或抬高阈值来伪造提速 |
+| BUILD-09 | 本表与性能 TODO 记录真实提交及未完成验收 | 代码/安装/GUI 分别结案；保持 NOT_RUN/GUI_PENDING |
+
+所有已交付范围为源码候选，不重复实施。Git 历史 JSON 仍属于 core/shared 完整 dist 预算；模块 renderedLength 是 Rollup 字符数而非 minified 字节。未改变权限、锁定 GTK 热路径、工作流、包版本或体积阈值。没有实际构建、测试、安装、CI 或 GUI 证据；不得勾最终完成。
