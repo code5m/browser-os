@@ -191,10 +191,12 @@ const selectedTargetRuns = computed(() =>
 
     <div v-if="tasks.selectedTaskId" class="history target-history">
       <div class="hist-head">
-        <strong>目标执行记录 · {{ selectedTaskName }}</strong><button type="button" @click="tasks.selectTask(tasks.selectedTaskId!)">关闭</button>
+        <strong>目标执行记录 · {{ selectedTaskName }}</strong><button type="button" @click="tasks.selectedTaskId && tasks.selectTask(tasks.selectedTaskId)">关闭</button>
         <span class="muted">按执行目标读取，包含其他任务和手工触发，不代表这个任务的完整记录。</span>
       </div>
-      <div v-if="selectedTargetRuns.length === 0" class="muted">暂无该目标的执行记录。</div>
+      <div v-if="tasks.historyLoading" class="muted" role="status">正在读取目标执行记录…</div>
+      <div v-else-if="tasks.historyError" class="banner err-banner" role="status">{{tasks.historyError}}</div>
+      <div v-else-if="selectedTargetRuns.length === 0" class="muted">暂无该目标的已返回执行记录。</div>
       <ul v-else class="run-list">
         <li v-for="r in selectedTargetRuns" :key="r.run_id" class="run-row">
           <span class="tag" :class="runStatusClass(r.status)">{{ statusLabel(r.status) }}</span>
