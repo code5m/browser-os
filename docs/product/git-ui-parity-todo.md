@@ -162,3 +162,11 @@ Git Log：筛选与提交表 → 改动文件 → Diff / 提交详情
 ### 23:21 独立复核补记（北京时间）
 
 - **GITUX-16｜缩小焦点验收范围。** [按键处理](https://github.com/code5m/browser-os/blob/79228e6e27e22a103bb0ffd33a093e906f25c54c/src/capabilities/git/ui/GitStudio.vue#L699-L722)在 [窗口级注册](https://github.com/code5m/browser-os/blob/79228e6e27e22a103bb0ffd33a093e906f25c54c/src/capabilities/git/ui/GitStudio.vue#L750-L754)。独立复核用合成事件调用处理函数：INPUT、文件 BUTTON 上的 ArrowDown 都被拦截并切换提交；TEXTAREA 的 Ctrl+D 同样被拦截、切换了 Diff 展示。只证明处理函数行为，Windows/Linux 安装版焦点 NOT_RUN。补验收：分别聚焦文件筛选、文件行、提交表，只有提交表方向键应切换提交；文本框 Ctrl+D 不应切换 Diff，Diff 焦点下再验证显式快捷键。不得削弱操作保护。
+
+### 2026-12-04 · 数据库 / Git 已定位缺陷源码交付
+
+- [x] GITUX-16 源码子项：输入/编辑区不消费 Log 快捷键；提交方向键仅作用于聚焦的提交行，菜单键仅在当前菜单内生效，Ctrl+D 限定聚焦 Diff 容器；[5adfc5c](https://github.com/code5m/browser-os/commit/5adfc5cc4395e22ed1aeb8ed6f78563289444d12)。
+- [x] GITUX-14 源码子项：切换合并提交父节点时，保留同一文件路径；该路径无变更则提示并留空，不自动跳往另一个文件；同上提交。
+- [ ] GITUX-14/16 完整键盘往返、真实 merge 仓库和安装版 GUI 验收：NOT_RUN；未将原任务全部勾完。
+
+仅上述提交覆盖范围禁止重复实施；保留未完成条目。未运行编译、测试、CI 或安装。
