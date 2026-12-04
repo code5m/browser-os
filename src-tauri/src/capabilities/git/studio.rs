@@ -1526,6 +1526,23 @@ fn validate(root: &Path, input: &StudioInput) -> Result<Option<String>, String> 
         _ => Err("GIT_STUDIO_WRITE_ACTION_DENIED".into()),
     }
 }
+// Use the exact verified source object and destination ref, not a later HEAD.
+fn verified_push_args(pin: Option<&str>) -> Result<Vec<String>, String> {
+    let plan: Value = serde_json::from_str(pin.ok_or("GIT_STUDIO_PIN_MISSING")?)
+        .map_err(|_|"GIT_STUDIO_PUSH_PLAN_INVALID")?;
+    if plan["remote_verified"] != true || plan["state"] != "known" {
+        return Err("GIT_STUDIO_REMOTE_PUSH_PLAN_INCOMPLETE".into());
+    }
+    let sha=plan["source_oid"].as_str().ok_or("GIT_STUDIO_PIN_MISSING")?;
+    let dest=plan["remote_ref"].as_str().ok_or("GIT_STUDIO_PIN_MISSING")?;
+    if ![40,64].contains(&sha.len())||!sha.bytes().all(|b|b.is_ascii_hexdigit())||
+        !dest.starts_with("refs/heads/")||plan["source_ref"].as_str()!=Some(dest)||
+        dest.chars().any(|c|c.is_control()||c==':'||c.is_whitespace()){
+        return Err("GIT_STUDIO_PUSH_PLAN_INVALID".into());
+    }
+    Ok(vec!["push".into(),"--no-force".into(),"--no-follow-tags".into(),
+        "--recurse-submodules=no".into(),"origin".into(),format!("{sha}:{dest}")])
+}
 fn execute(
     root: &Path,
     input: &StudioInput,
@@ -1574,6 +1591,7 @@ fn execute(
             };
             ("git", vec!["pull".into(), flag.into()])
         }
+        "push" if input.other.as_deref()==Some("verify_remote") => ("git", verified_push_args(pin)?),
         "push" => ("git", vec!["push".into(), "origin".into(), "HEAD".into()]),
         "merge" => (
             "git",
@@ -1961,7 +1979,9 @@ pub async fn git_studio_confirm(
             if snapshot(&root)? != ticket.fingerprint {
                 return Err("GIT_STUDIO_CHANGED_SINCE_PREVIEW".into());
             }
+            if ticket.expires <= Instant::now(){return Err("GIT_STUDIO_PREVIEW_EXPIRED".into());}
         }
+        if cancel.load(Ordering::Relaxed){return Err("GIT_STUDIO_INTERRUPTED_CHECK_REPOSITORY_STATE".into());}
         let result = execute(&root, &ticket.input, ticket.remote_pin.as_deref(), &cancel);
         crate::workspace::log_audit(
             &app,
@@ -2123,6 +2143,18 @@ mod tests {
         git(&path, &["add", "--", "a.txt", "b.txt"]).unwrap();
         git(&path, &["commit", "-m", "initial"]).unwrap();
         path
+    }
+    #[test]
+    fn verified_push_uses_pinned_source_and_only_one_destination() {
+        let sha="a".repeat(40);
+        let plan=json!({"remote_verified":true,"state":"known","source_oid":sha,"source_ref":"refs/heads/main","remote_ref":"refs/heads/main"});
+        let args=verified_push_args(Some(&plan.to_string())).unwrap();
+        assert!(args.contains(&"--no-force".to_string()));
+        assert!(args.contains(&"--no-follow-tags".to_string()));
+        assert!(args.contains(&"--recurse-submodules=no".to_string()));
+        assert_eq!(args.last().unwrap(),&format!("{sha}:refs/heads/main"));
+        let mut changed=plan;changed["remote_ref"]=json!("refs/heads/other");
+        assert!(verified_push_args(Some(&changed.to_string())).is_err());
     }
     #[test]
     fn exact_remote_ref_parser_rejects_wrong_refs_or_ambiguous_answers() {

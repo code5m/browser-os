@@ -409,6 +409,12 @@ function focusObjectNode(tree:HTMLElement,key:string){
   objectFocus.value=key;
   void nextTick(()=>Array.from(tree.querySelectorAll<HTMLElement>('[data-object-key]')).find(node=>node.dataset.objectKey===key)?.focus());
 }
+function clickObjectFolder(event:MouseEvent,folder:'tables'|'views'){
+  const target=(event.currentTarget as HTMLElement).closest<HTMLElement>('[role=treeitem]');
+  objectFocus.value=folder;
+  if(folder==='tables')tablesOpen.value=!tablesOpen.value;else viewsOpen.value=!viewsOpen.value;
+  target?.focus();
+}
 function objectTreeKey(event:KeyboardEvent,connId:string){
   if(connId!==db.activeId||event.altKey||event.ctrlKey||event.metaKey)return;
   const target=event.target as HTMLElement,tree=event.currentTarget as HTMLElement;
@@ -542,13 +548,13 @@ function deleteConnection() {
               <input v-model="objectFilter" class="schema-search" type="search" aria-label="筛选当前数据源的表和视图" placeholder="搜索当前数据库表和视图…" />
               <div role="tree" aria-label="当前连接的表和视图" @keydown="objectTreeKey($event,c.id)">
                 <div role="treeitem" class="db-object-branch" data-object-key="tables" :tabindex="objectFocus==='tables'?0:-1" :aria-expanded="tablesOpen" aria-level="1" @focus.self="objectFocus='tables'">
-                  <div class="db-tree-folder" @click.stop="objectFocus='tables';tablesOpen=!tablesOpen">{{tablesOpen?'▾':'▸'}} ▦ Tables ({{tables.length}})</div>
+                  <div class="db-tree-folder" @click.stop="clickObjectFolder($event,'tables')">{{tablesOpen?'▾':'▸'}} ▦ Tables ({{tables.length}})</div>
                   <div v-if="tablesOpen" role="group">
                     <button v-for="object in tables" :key="objectNodeKey('tables',object.name)" type="button" role="treeitem" aria-level="2" class="db-tree-object" :data-object-key="objectNodeKey('tables',object.name)" :tabindex="objectFocus===objectNodeKey('tables',object.name)?0:-1" :aria-label="'表 '+object.name" :class="{selected:db.selectedObject===object.name}" :aria-selected="db.selectedObject===object.name" @focus="objectFocus=objectNodeKey('tables',object.name)" @click="db.selectObject(object.name)" @dblclick="db.previewTable(object.name)">▦ {{object.name}}</button>
                   </div>
                 </div>
                 <div role="treeitem" class="db-object-branch" data-object-key="views" :tabindex="objectFocus==='views'?0:-1" :aria-expanded="viewsOpen" aria-level="1" @focus.self="objectFocus='views'">
-                  <div class="db-tree-folder" @click.stop="objectFocus='views';viewsOpen=!viewsOpen">{{viewsOpen?'▾':'▸'}} ◈ Views ({{views.length}})</div>
+                  <div class="db-tree-folder" @click.stop="clickObjectFolder($event,'views')">{{viewsOpen?'▾':'▸'}} ◈ Views ({{views.length}})</div>
                   <div v-if="viewsOpen" role="group">
                     <button v-for="object in views" :key="objectNodeKey('views',object.name)" type="button" role="treeitem" aria-level="2" class="db-tree-object" :data-object-key="objectNodeKey('views',object.name)" :tabindex="objectFocus===objectNodeKey('views',object.name)?0:-1" :aria-label="'视图 '+object.name" :class="{selected:db.selectedObject===object.name}" :aria-selected="db.selectedObject===object.name" @focus="objectFocus=objectNodeKey('views',object.name)" @click="db.selectObject(object.name)" @dblclick="db.previewTable(object.name)">◈ {{object.name}}</button>
                   </div>

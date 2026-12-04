@@ -8,8 +8,8 @@
 
 | 专项 | 当前范围 | 剩余范围 |
 |---|---|---|
-| DBUX-01～11 | 11/11 主项有候选；筛选/多列排序、草稿/事务、导出、列布局、值和记录、分页、SQL 来源、DEFAULT、对象树 | DBUX-08 性能实测与是否需要虚拟渲染；DBUX-11 完整 WAI-ARIA 焦点模型；DBUX-03 键鼠/各视图一致性和所有主项独立验收。列布局仅本会话保存；不假称跨重启持久化 |
-| GITUX-01～11 | 11/11 主项有候选；分支起点、冲突、精确哈希、原生历史筛选、整仓 Stash、提交检查、紧凑/键盘布局、Push 明细、跨页比较、无效偏好；只读 Rebase 计划 | GITUX-02 真正交互式变基执行尚未接通；GITUX-07 各 hook 独立真实状态待补；GITUX-09 仅本地跟踪引用对账，不是远端实时核实；所有主项独立验收 |
+| DBUX-01～11 | 11/11 主项有候选；筛选/多列排序、草稿/事务、导出、列布局、值和记录、分页、SQL 来源、DEFAULT、对象树 | DBUX-08 宽表渲染预算已接通，性能实测与是否需要进一步虚拟化；DBUX-11 对象树语义与 roving 焦点已接通；DBUX-03 网格焦点和键鼠/各视图一致性仍需独立验收。列布局仅本会话保存；不假称跨重启持久化 |
+| GITUX-01～11 | 11/11 主项有候选；分支起点、冲突、精确哈希、原生历史筛选、整仓 Stash、提交检查、紧凑/键盘布局、Push 明细、跨页比较、无效偏好；只读 Rebase 计划 | GITUX-02 真正交互式变基执行尚未接通；GITUX-07 Hook 配置元数据已接通，各 Hook 独立执行回执待补；GITUX-09 显式远端实查与源/目标票据复核已接通，真实远端及所有主项独立验收 |
 | 图解 | 两张 SVG 与 22 项中文说明已提交 | 会话原始两张 PNG 字节未传入仓库，不重复绘制 |
 
 本轮源码链：[6f97f97](https://github.com/code5m/browser-os/commit/6f97f972b948d78187078944de48223a0977a898)、[a7a4e0d](https://github.com/code5m/browser-os/commit/a7a4e0da14f754f1f37ff71fccf1d59891519615)、[7437834](https://github.com/code5m/browser-os/commit/7437834d25b05b8dcc56605638e5141556bc566f)、[6d059d0](https://github.com/code5m/browser-os/commit/6d059d0ddcd713f0eab7daee5621b5fcc2b007b9)、[6da4363](https://github.com/code5m/browser-os/commit/6da4363541f5b7f312ce9073a0f3943ca6bd3af4)、本对账所在提交。冻结的是已有源码范围；真实缺陷经复现和审批可定点返修。
@@ -26,7 +26,7 @@
 | PERF-04 | 当前 `grid_runtime.rs` affordable_grid_count 与 URL 导航判定；生命周期历史已有记录 | 冻结已有复用，复核关闭/休眠恢复/进程组回收真实结果 |
 | PERF-05 | 当前 `src-tauri/src/capabilities/agent/coding_lsp.rs` MAX_CACHED_SESSIONS=2、TTL=300s、后台回收 | Linux/Windows 隔离语义、跨工作区、失败驱逐、诊断与真实客户端回归 |
 | PERF-06 | 当前 `src/capabilities/agent/ui/CodingCodeEditor.vue` setModel 复用；`model/codingEditorServices.mjs` setEagerModelSync(false)、syncOpenScriptModels | 验证打开/关闭模型同步、诊断一致性与资源释放；不重复实现关闭 eager sync |
-| PERF-07 | 原有 Agent tree_page 与加载更多；本次工作区树每批 200 子节点、定位自动选批、请求合并与刷新代次保护 | 全树虚拟滚动仍未实现；原生目录 IO 与并发刷新、1 万文件真机指标、定位/拖拽回归 |
+| PERF-07 | 原有 Agent tree_page 与加载更多；工作区树全树 viewport 虚拟滚动、原分批退路、定位、请求合并与刷新代次保护 | 原生目录 IO 与并发刷新、1 万文件真机指标、定位/拖拽/键盘回归 |
 | PERF-08 | 当前 `src-tauri/src/capabilities/agent/coding.rs` SESSION_LOCKS、WORKSPACE_LOCKS、tree_page 读取路径；历史有界 provider 和 SSE | 当前 provider 取消、session/工作区冲突域、审批端到端及并发实测；不新增第二执行 runtime |
 | PERF-09 | 历史默认关闭的内存压力休眠及保护条件；当前完整实现链未逐函数核实 | 对账现行状态 owner，媒体/草稿/焦点/恢复竞态和实际内存指标 |
 | PERF-10 | 当前 `.github/workflows/browseros-sustained-performance.yml` 有手工入口 | 无本 SHA 安装版 5/30 分钟数据；不触发工作流、不改门禁，不从旧分支复制 PASS |
@@ -69,3 +69,7 @@ PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白
 - GITUX-02：继续保持交互式变基演练与真正执行区分。现有 Windows apply 后端兼容限制、可审查 sequence editor 机制和冲突恢复尚缺实际验证；不以普通 rebase 冒充交互式执行。
 
 新增解析和 Hook 元数据合成仓库测试候选。编译、测试、CI、真实远端/GUI 均 NOT_RUN，已提交范围禁止重复实施。
+
+## 补充静态复核与修正（2026-12-04）
+
+基线 `dfe297cba0c72d18771675dff144f07ffa98624f`。实时核实的普通 Push 改用票据中固定源 SHA 与完整目标 ref（禁用 force、follow-tags 与递归子模块推送，不跳过已有 hook），再次核验结束后检查票据有效期和取消请求；仍不承诺远端读取与 Push 原子化。文件树固定拖拽源之外也固定键盘焦点节点，并支持上下/Home/End 跨虚拟窗口导航，拖拽结束清除旧目标；数据库对象树鼠标折叠将焦点回到父项。对应纯逻辑/原生测试候选已补充，未执行。上述已提交范围不重复实施。

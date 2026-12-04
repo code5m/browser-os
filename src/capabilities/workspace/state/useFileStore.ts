@@ -1349,7 +1349,7 @@ export const useFileStore = defineStore("files", () => {
     mdPreview.value = isPreview;
     editingFile.value = !isPreview;
   }
-  function clearDragSource() { dragSource.value = ""; }
+  function clearDragSource() { dragSource.value = ""; dropTarget.value = ""; }
 
   return {
     fileEntries,

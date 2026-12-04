@@ -44,6 +44,8 @@ export function treeViewportRange(length,top,height,rowHeight=VIRTUAL_TREE_ROW_H
 }
 export function treeRenderIndices(range,pinnedIndex,length){
   const indices=Array.from({length:Math.max(0,range.end-range.start)},(_,i)=>range.start+i);
-  if(Number.isInteger(pinnedIndex)&&pinnedIndex>=0&&pinnedIndex<length&&!indices.includes(pinnedIndex))indices.push(pinnedIndex);
+  for(const index of Array.isArray(pinnedIndex)?pinnedIndex:[pinnedIndex]){
+    if(Number.isInteger(index)&&index>=0&&index<length&&!indices.includes(index))indices.push(index);
+  }
   return indices.sort((a,b)=>a-b);
 }

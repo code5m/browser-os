@@ -18,3 +18,5 @@ assert.ok(treeRenderIndices(range,2,flattened.rows.length).includes(2));
 assert.equal(flattenVisibleTree([root],children,new Set(),new Set(),new Map()).rows.length,1);
 assert.equal(flattenVisibleTree([root],children,new Set(['/root']),new Set(),new Map(),10).limited,true);
 assert.equal(flattenVisibleTree([root],new Map(),new Set(['/root']),new Set(['/root']),new Map()).rows[1].kind,'loading');
+
+assert.deepEqual(treeRenderIndices({start:10,end:12},[3,14,10,-1],20),[3,10,11,14]);
