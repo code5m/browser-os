@@ -1,5 +1,7 @@
 # BrowserOS Git 界面竞品差异 TODO
 
+认领、决策和审核统一登记到 [BrowserOS Agent 需求与任务总入口](agent-intake-todo.md)。
+
 首轮：2026-12-03；BrowserOS 源码基线 `4e7d9754e323189126c7bb0bd8d8a839e8043ed0`。
 参照 [IntelliJ IDEA Git Log](https://www.jetbrains.com/help/idea/log-tab.html)、[IDEA 分支应用变更与变基](https://www.jetbrains.com/help/idea/apply-changes-from-one-branch-to-another.html)、[IDEA 冲突解决](https://www.jetbrains.com/help/idea/resolve-conflicts.html) 和开源 [Rebased](https://github.com/DetachHead/rebased)（[已有选型证据](../design/rebased-prototype-audit-2026-10-20.md)、[上游版本 1.1.24](https://github.com/DetachHead/rebased/releases/tag/1.1.24)）。这是源码与官方资料对照，不是已安装版测评；以下全部待评审，桌面验收 **NOT_RUN**。
 
