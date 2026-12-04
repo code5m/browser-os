@@ -593,6 +593,49 @@ await store.loadTargets();
 assert(store.isDangerous({ ...roundTripDef, kind: "command", target_id: "cmd-1" }) === true, "L-17 高风险命令片段可被识别");
 assert(store.isDangerous(roundTripDef) === false, "L-18 普通脚本不误判为高风险");
 
+// TASKUX schedule creation: exact phrase mapping, reject ambiguous or out-of-range input.
+const { cronForSchedule, parseSchedulePhrase, describeCron } = taskUi;
+assert(cronForSchedule("daily","09:05") === "5 9 * * *", "TASKUX-04 每天");
+assert(cronForSchedule("weekdays","08:30") === "30 8 * * 1-5", "TASKUX-04 工作日");
+assert(cronForSchedule("weekly","23:59",0) === "59 23 * * 0", "TASKUX-04 周日");
+assert(cronForSchedule("weekly","09:00",7) === null && cronForSchedule("daily","24:00") === null, "TASKUX-04 拒绝无效日时");
+assert(JSON.stringify(parseSchedulePhrase("每周一 9：05")) === JSON.stringify({cron:{expr:"5 9 * * 1"}}), "TASKUX-03 周一短句");
+assert(JSON.stringify(parseSchedulePhrase("每 30 分钟")) === JSON.stringify({interval:{every_secs:1800}}), "TASKUX-03 固定间隔短句");
+for (const bad of ["明天 9:00","每天 09:00 运行任意命令","每天 24:01","每 0 分钟","每 31 天","每周三 9:5"]) {
+  assert(parseSchedulePhrase(bad) === null, "TASKUX-03 拒绝未支持短句: "+bad);
+}
+assert(validateCron("1-2-3 * * * *") !== null, "TASKUX-10 拒绝多重范围分隔符");
+assert(describeCron("*/15 9 * * *") === "*/15 9 * * *", "TASKUX-06 不把受小时约束的 Cron 描述成全天间隔");
+
+// A manual run is single-flight even if the user clicks again before the native receipt.
+store.tasks = [roundTripDef];
+let finishManual;
+bridge.taskRunNow = id => { calls.push(["task_run_now",id]); return new Promise(resolve => {finishManual=resolve;}); };
+resetCalls();
+const running = store.runNow("t-1");
+const duplicate = await store.runNow("t-1");
+assert(duplicate === null && calls.filter(([n])=>n==="task_run_now").length===1, "TASKUX-07 手工执行请求单飞");
+finishManual({run_id:"run-ux",script_id:"scr-1",status:"running"});
+await running;
+assert(!store.loading, "TASKUX-07 回执结束释放忙状态");
+bridge.taskRemove = async () => false;
+await store.removeTask("t-1");
+assert(store.tasks.some(t=>t.id==="t-1") && !!store.error, "TASKUX-02 未确认删除不移除任务");
+
+// Reversed replies must not replace the currently selected target.
+store.tasks = [roundTripDef,{...roundTripDef,id:"t-2",target_id:"cmd-1",kind:"command"}];
+const historyWait = new Map();
+bridge.scriptRunsList = id => new Promise(resolve => historyWait.set(id,resolve));
+const historyA = store.selectTask("t-1");
+const historyB = store.selectTask("t-2");
+historyWait.get("cmd-1")([{run_id:"new"}]);
+await historyB;
+historyWait.get("scr-1")([{run_id:"old"}]);
+await historyA;
+assert(store.selectedTaskId==="t-2" && store.targetRuns[0]?.run_id==="new", "TASKUX-07 迟到历史不覆盖当前任务");
+await store.selectTask("t-2");
+assert(store.targetRuns.length===0 && store.selectedTaskId===null, "TASKUX-07 收起历史清空旧记录");
+
 // ---------------- 汇总 ----------------
 console.log(`\ncheck-scheduler-ui-logic: ${passed} assertions passed, ${failures.length} failed`);
 if (failures.length > 0) {
