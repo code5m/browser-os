@@ -1,5 +1,34 @@
 // Only browser workers and already-open Monaco models. No filesystem, tsconfig,
 // package scripts, plugins, automatic type downloads or external language process.
+// A single shared registration promise per language; failed imports can retry.
+export function createLanguageDefinitionLoader(loaders){
+  const pending=new Map();
+  return language=>{
+    const load=loaders.get(language);
+    if(!load)return Promise.resolve();
+    if(!pending.has(language))pending.set(language,Promise.resolve().then(load).catch(error=>{pending.delete(language);throw error;}));
+    return pending.get(language);
+  };
+}
+const definitionLoaders=new Map([
+  ['typescript',()=>import('monaco-editor/languages/definitions/typescript/register.js')],
+  ['javascript',()=>import('monaco-editor/languages/definitions/javascript/register.js')],
+  ['rust',()=>import('monaco-editor/languages/definitions/rust/register.js')],
+  ['python',()=>import('monaco-editor/languages/definitions/python/register.js')],
+  ['sql',()=>import('monaco-editor/languages/definitions/sql/register.js')],
+  ['markdown',()=>import('monaco-editor/languages/definitions/markdown/register.js')],
+  ['html',()=>import('monaco-editor/languages/definitions/html/register.js')],
+  ['css',()=>import('monaco-editor/languages/definitions/css/register.js')],
+  ['java',()=>import('monaco-editor/languages/definitions/java/register.js')],
+  ['shell',()=>import('monaco-editor/languages/definitions/shell/register.js')],
+]);
+const loadDefinition=createLanguageDefinitionLoader(definitionLoaders);
+export function ensureEditorLanguageDefinitions(language){
+  // Preserve embedded languages: Markdown fences may use any registered
+  // definition, HTML/Vue includes styles and script, TS/JS share workers.
+  const group=language==='markdown'?[...definitionLoaders.keys()]:language==='html'?['html','css','typescript','javascript']:['typescript','javascript'].includes(language)?['typescript','javascript']:[language];
+  return Promise.all(group.map(loadDefinition));
+}
 let users=0,basePromise,typescriptPromise,EditorWorker,TypeScriptWorker,services;
 let serviceGeneration=0,configuredGeneration=-1;
 const workers=new Set();
@@ -38,6 +67,7 @@ export async function ensureEditorWorkers(){
 }
 export async function ensureTypeScriptServices(){
   await ensureEditorWorkers();
+  await ensureEditorLanguageDefinitions('typescript');
   if(!typescriptPromise)typescriptPromise=(async()=>{
     TypeScriptWorker=(await import('monaco-editor/languages/features/typescript/ts.worker.js?worker')).default;
     services=await import('monaco-editor/languages/features/typescript/register.js');
