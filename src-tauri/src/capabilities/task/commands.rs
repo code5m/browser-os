@@ -13,7 +13,10 @@ use std::collections::HashMap;
 
 use tauri::{AppHandle, Webview};
 
-use crate::domain::{MissedRunPolicy, RetryPolicy, ScriptParam, TaskDef, TaskKind, TaskRunRecord, TaskTrigger, SCHED_MAX_HISTORY};
+use crate::domain::{
+    MissedRunPolicy, RetryPolicy, ScriptParam, TaskDef, TaskKind, TaskRunRecord, TaskTrigger,
+    SCHED_MAX_HISTORY,
+};
 use crate::images::check_id;
 use crate::script_runner::RunSnapshot;
 use crate::shared::invocation::check_invocation_source;
@@ -69,15 +72,33 @@ pub struct TaskListView {
 
 fn task_history_view(mut rows: Vec<TaskRunRecord>) -> Vec<TaskRunRecord> {
     if rows.len() > SCHED_MAX_HISTORY {
-        rows.drain(..rows.len() - SCHED_MAX_HISTORY);
+        let keep_from = rows.len() - SCHED_MAX_HISTORY;
+        rows.drain(..keep_from);
     }
     // Expose only bounded, code-shaped failure labels, not arbitrary
     // process stderr, arguments or error details from historical records.
     for row in &mut rows {
         if let Some(code) = row.error_code.as_mut() {
-            if code.is_empty() || code.len() > 64
-                || !code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            {
+            if !matches!(
+                code.as_str(),
+                "reentrant"
+                    | "target_busy"
+                    | "global_limit"
+                    | "TASK_TARGET_NOT_FOUND"
+                    | "TASK_SECRET_PARAM_FORBIDDEN"
+                    | "TASK_PARAM_INVALID"
+                    | "TASK_ALREADY_RUNNING"
+                    | "TASK_PERSIST_FAILED"
+                    | "SCRIPT_ALREADY_RUNNING"
+                    | "SCRIPT_DISABLED"
+                    | "SNIPPET_DISABLED"
+                    | "SCRIPT_NOT_FOUND"
+                    | "SNIPPET_NOT_FOUND"
+                    | "SCRIPT_TIMEOUT"
+                    | "SCRIPT_CANCELLED"
+                    | "TIMEOUT"
+                    | "CANCELLED"
+            ) {
                 *code = "TASK_RUN_ERROR".to_string();
             }
         }
@@ -91,13 +112,18 @@ pub fn task_list(app: AppHandle, webview: Webview) -> Result<TaskListView, Strin
     check_invocation_source(&webview, "task_list", None, &app)?;
     let _store_guard = crate::tasks::task_store_lock();
     let list = crate::tasks::load_tasks_at(&crate::tasks::tasks_file(&app))?;
-    let (runs, history_error) = match crate::tasks::load_task_runs_at(&crate::tasks::task_runs_file(&app)) {
-        Ok(rows) => (Some(task_history_view(rows)), None),
-        Err(_) => (None, Some("TASK_HISTORY_UNAVAILABLE")),
-    };
+    let (runs, history_error) =
+        match crate::tasks::load_task_runs_at(&crate::tasks::task_runs_file(&app)) {
+            Ok(rows) => (Some(task_history_view(rows)), None),
+            Err(_) => (None, Some("TASK_HISTORY_UNAVAILABLE")),
+        };
     let count = list.len();
     workspace::log_audit(&app, "task.runs.list", format!("count={count}"));
-    Ok(TaskListView { tasks: list, runs, history_error })
+    Ok(TaskListView {
+        tasks: list,
+        runs,
+        history_error,
+    })
 }
 
 /// 新建任务。默认 **不启用**（裁定 R-A6-1：自动执行必须是显式动作）；
@@ -166,7 +192,11 @@ pub fn task_add(
 
 /// Merge user-editable fields while preserving the scheduler-owned watermark.
 /// Recompute display schedule only on trigger changes or explicit re-enable.
-fn merge_task_update(current: &TaskDef, mut next: TaskDef, now: chrono::DateTime<chrono::Utc>) -> TaskDef {
+fn merge_task_update(
+    current: &TaskDef,
+    mut next: TaskDef,
+    now: chrono::DateTime<chrono::Utc>,
+) -> TaskDef {
     let plan_changed = current.trigger != next.trigger || (!current.enabled && next.enabled);
     next.created_at = current.created_at;
     next.last_fired_at = current.last_fired_at;
@@ -259,13 +289,22 @@ mod task_command_receipt_tests {
     fn fixture() -> TaskDef {
         let t = Utc.with_ymd_and_hms(2026, 12, 4, 8, 0, 0).single().unwrap();
         TaskDef {
-            id: "task-a".into(), name: "test".into(), kind: TaskKind::Script,
-            target_id: "script-a".into(), params: HashMap::new(), enabled: true,
+            id: "task-a".into(),
+            name: "test".into(),
+            kind: TaskKind::Script,
+            target_id: "script-a".into(),
+            params: HashMap::new(),
+            enabled: true,
             trigger: TaskTrigger::Interval { every_secs: 3600 },
-            missed_run_policy: MissedRunPolicy::Skip, catch_up_limit: 3,
-            misfire_grace_secs: 60, retry: RetryPolicy::default(), timeout_secs: 0,
-            last_fired_at: Some(t), next_run_at: Some(t + Duration::hours(1)),
-            created_at: t - Duration::days(1), updated_at: t,
+            missed_run_policy: MissedRunPolicy::Skip,
+            catch_up_limit: 3,
+            misfire_grace_secs: 60,
+            retry: RetryPolicy::default(),
+            timeout_secs: 0,
+            last_fired_at: Some(t),
+            next_run_at: Some(t + Duration::hours(1)),
+            created_at: t - Duration::days(1),
+            updated_at: t,
         }
     }
 
@@ -295,4 +334,29 @@ mod task_command_receipt_tests {
         assert_eq!(result.last_fired_at, current.last_fired_at);
         assert_eq!(result.next_run_at, Some(now + Duration::minutes(30)));
     }
+
+    #[test]
+    fn task_history_is_bounded_and_unknown_error_details_are_not_returned() {
+        use crate::domain::{RunStatus, TaskRunTrigger};
+        let t = fixture().updated_at;
+        let rows = (0..SCHED_MAX_HISTORY + 1)
+            .map(|i| TaskRunRecord {
+                task_id: "task-a".into(),
+                run_id: format!("run-{i}"),
+                trigger: TaskRunTrigger::Scheduled,
+                scheduled_at: t,
+                attempt: 1,
+                started_at: t,
+                finished_at: Some(t),
+                status: RunStatus::Failed,
+                exit_code: Some(1),
+                error_code: Some("SENSITIVE_IDENTIFIER".into()),
+            })
+            .collect();
+        let view = task_history_view(rows);
+        assert_eq!(view.len(), SCHED_MAX_HISTORY);
+        assert_eq!(view[0].run_id, "run-1");
+        assert_eq!(view[0].error_code.as_deref(), Some("TASK_RUN_ERROR"));
+    }
+
 }
