@@ -9,13 +9,36 @@ export function readGitHistory(cwd) {
   }
   return { shallow: git('rev-parse', '--is-shallow-repository').trim() === 'true', entries };
 }
+// Keep the complete history, but avoid duplicating each subject (already the
+// first line of message) or serializing repeated field names per commit.
+export function packGitHistory(history) {
+  return { shallow: history.shallow, rows: history.entries.map(
+    ({ hash, date, author, message }) => [hash, date, author, message]
+  ) };
+}
 export function gitHistoryPlugin() {
   const id = '\0virtual:browseros-git-history';
   let root;
+  let productionBuild = false;
   return {
     name: 'browseros-git-history',
-    configResolved(config) { root = config.root; },
+    configResolved(config) {
+      root = config.root;
+      productionBuild = config.command === 'build';
+    },
     resolveId(source) { if (source === 'virtual:browseros-git-history') return id; },
-    load(source) { if (source === id) return `export default ${JSON.stringify(readGitHistory(root))};`; },
+    load(source) {
+      if (source !== id) return;
+      const packed = JSON.stringify(packGitHistory(readGitHistory(root)));
+      if (!productionBuild) return `export default async function loadHistory() { return ${packed}; }`;
+      // Rollup owns the content-hashed local asset URL. No network service or
+      // runtime Git access is required. Count this asset in the full dist budget.
+      const asset = this.emitFile({ type: 'asset', name: 'browseros-git-history.json', source: packed });
+      return `export default async function loadHistory() {
+        const response = await fetch(import.meta.ROLLUP_FILE_URL_${asset});
+        if (!response.ok) throw new Error('HISTORY_LOAD_FAILED');
+        return response.json();
+      }`;
+    },
   };
 }
