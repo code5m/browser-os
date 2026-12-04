@@ -150,8 +150,9 @@ function validateCronItem(item: string, name: string, min: number, max: number):
   }
   if (item.includes("/")) return `${name}字段不支持范围步长写法（${item}），仅支持 */n`;
   if (item.includes("-")) {
-    const [a, b] = item.split("-");
-    if (!isIntToken(a) || !isIntToken(b)) return `${name}字段范围必须是整数（${item}）`;
+    const parts = item.split("-");
+    const [a, b] = parts;
+    if (parts.length !== 2 || !isIntToken(a) || !isIntToken(b)) return `${name}字段范围必须是整数（${item}）`;
     const lo = Number(a);
     const hi = Number(b);
     if (lo < min || hi > max) return `${name}字段范围越界（${item}），合法区间 ${min}~${max}`;
@@ -168,14 +169,52 @@ function validateCronItem(item: string, name: string, min: number, max: number):
 export function describeCron(expr: string): string {
   if (validateCron(expr) !== null) return "—";
   const [minute, hour, dom, month, dow] = expr.trim().split(/\s+/);
-  if (minute.startsWith("*/")) return `每 ${minute.slice(2)} 分钟`;
+  if (/^\*\/\d+$/.test(minute) && hour === "*" && dom === "*" && month === "*" && dow === "*") return `每小时内每 ${minute.slice(2)} 分钟（Cron）`;
   if (/^\d+$/.test(minute) && hour === "*" && dom === "*" && month === "*" && dow === "*") {
     return `每小时第 ${minute} 分`;
   }
   if (/^\d+$/.test(minute) && /^\d+$/.test(hour) && dom === "*" && month === "*" && dow === "*") {
     return `每天 ${hour}:${String(minute).padStart(2, "0")}`;
   }
+  if (/^\d+$/.test(minute) && /^\d+$/.test(hour) && dom === "*" && month === "*" && dow === "1-5") {
+    return `工作日 ${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  }
+  if (/^\d+$/.test(minute) && /^\d+$/.test(hour) && dom === "*" && month === "*" && /^[0-7]$/.test(dow)) {
+    return `每周${"日一二三四五六日"[Number(dow)]} ${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  }
   return expr.trim();
+}
+
+export type SchedulePreset = "daily" | "weekdays" | "weekly";
+export function cronForSchedule(preset: SchedulePreset, time: string, weekday = 1): string | null {
+  if (!["daily", "weekdays", "weekly"].includes(preset)) return null;
+  if (!/^\d{2}:\d{2}$/.test(time)) return null;
+  const [hour, minute] = time.split(":").map(Number);
+  if (hour > 23 || minute > 59) return null;
+  if (preset === "weekly" && (!Number.isInteger(weekday) || weekday < 0 || weekday > 6)) return null;
+  const dow = preset === "daily" ? "*" : preset === "weekdays" ? "1-5" : String(weekday);
+  const expr = `${minute} ${hour} * * ${dow}`;
+  return validateCron(expr) === null ? expr : null;
+}
+
+// Only interpret the entire, narrowly supported schedule phrase. Never infer
+// a shell command, target, timezone, or permission from free-form input.
+export function parseSchedulePhrase(input: string): TaskTrigger | null {
+  const text = input.trim().replace(/：/g, ":");
+  const timeMatch = /^(每天|工作日|每周[日天一二三四五六])\s*(\d{1,2}):(\d{2})$/.exec(text);
+  if (timeMatch) {
+    const label = timeMatch[1], time = timeMatch[2].padStart(2,"0") + ":" + timeMatch[3];
+    const weekday = "日一二三四五六".indexOf(label.slice(-1).replace("天","日"));
+    const expr = cronForSchedule(label === "每天" ? "daily" : label === "工作日" ? "weekdays" : "weekly", time, weekday);
+    return expr === null ? null : { cron: { expr } };
+  }
+  const interval = /^每\s*(\d+)\s*(分钟|小时|天)$/.exec(text);
+  if (interval) {
+    const units = interval[2] === "分钟" ? 60 : interval[2] === "小时" ? 3600 : 86400;
+    const secs = Number(interval[1]) * units;
+    return validateIntervalSecs(secs) === null ? { interval: { every_secs: secs } } : null;
+  }
+  return null;
 }
 
 export function validateIntervalSecs(secs: number): string | null {
