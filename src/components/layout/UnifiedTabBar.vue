@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { useLayoutStore } from "../../stores/useLayoutStore";
 import { useBrowserStore } from "../../capabilities/browser/public";
-import { ref, computed, watch } from "vue";
+import { ref, computed, watch, nextTick, onUnmounted } from "vue";
 import { useFileStore } from "../../capabilities/workspace/public";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Globe, Plus, X } from '@lucide/vue';
+import { Globe, Plus, X, Download, File, RefreshCw } from '@lucide/vue';
 import { bridge, isDownloadOwnerObservation, type DownloadInventory, type DownloadOwnerObservation, type DownloadTaskTarget, type DownloadTaskView, type NativeDownloadTask, type DownloadHistoryView } from '../../bridge';
 import { useUnifiedTabs } from "../../composables/useUnifiedTabs";
 import { documentPathName, relativeDocumentPath } from "../../application/documentPaths.mjs";
@@ -62,6 +62,9 @@ async function confirmRendererPark() {
   } finally { parking.value = false; }
 }
 const downloadPanelOpen = ref(false);
+const downloadButton = ref<HTMLButtonElement | null>(null);
+const downloadSearch = ref("");
+let downloadTimer: number | null = null;
 const downloadAvailable = computed(() => canQueryDownloads(browser.downloadCapability));
 const downloadEntryTitle = computed(() => browser.downloadCapability.mode === "unsupported"
   ? "当前平台没有下载跟踪适配器" : downloadAvailable.value
@@ -78,6 +81,10 @@ const taskConfirm=ref<{target:DownloadTaskTarget;task:NativeDownloadTask;operati
 let taskEpoch=0;
 const savedHistory=ref<DownloadHistoryView|null>(null);
 const historyBusy=ref(false),historyNotice=ref(""),confirmClearHistory=ref(false);
+const filteredHistory=computed(()=>(savedHistory.value?.rows || []).filter(row=>
+  (row.name || "").toLocaleLowerCase().includes(downloadSearch.value.trim().toLocaleLowerCase())));
+const filteredTasks=computed(()=>(taskView.value?.observation.items || []).filter(row=>
+  (row.name || "").toLocaleLowerCase().includes(downloadSearch.value.trim().toLocaleLowerCase())));
 async function readSavedHistory(clear=false){
   if(!downloadAvailable.value||!downloadPanelOpen.value||historyBusy.value||taskBusy.value)return;
   const epoch=downloadPanelEpoch;
@@ -93,13 +100,14 @@ async function readSavedHistory(clear=false){
     if(epoch===downloadPanelEpoch){savedHistory.value=null;historyNotice.value=clear?"清空结果未确认，请重新查询。":"本机历史不可读取。";}
   }finally{historyBusy.value=false;}
 }
-async function readDownloadTasks(target:DownloadTaskTarget,control?:{transfer_id:string;operation:"pause"|"resume"|"cancel"},remember=false){
-  if(taskBusy.value||!downloadPanelOpen.value||!downloadAvailable.value
+async function readDownloadTasks(target:DownloadTaskTarget,control?:{transfer_id:string;operation:"pause"|"resume"|"cancel"},remember=false, polling=false){
+  if(taskBusy.value||historyBusy.value||!downloadPanelOpen.value||!downloadAvailable.value
       ||!validDownloadTarget(target,browser.downloadCapability))return;
   const capability = browser.downloadCapability;
   const epoch=++taskEpoch;
   taskTarget.value={id:target.id,pid:target.pid,spawn_epoch:target.spawn_epoch};
-  taskBusy.value=true;taskView.value=null;taskConfirm.value=null;taskNotice.value="";
+  taskBusy.value=true;
+  if (!polling) { taskView.value=null;taskConfirm.value=null;taskNotice.value=""; }
   try{
     const result=await bridge.downloadTasks(target,control,remember);
     const view=result.download_tasks;
@@ -113,7 +121,7 @@ async function readDownloadTasks(target:DownloadTaskTarget,control?:{transfer_id
       savedHistory.value=null;
     }
   }catch{
-    if(epoch===taskEpoch)taskNotice.value=control?"下载操作结果未确认；不会自动重试，请先重新读取原任务。":"原生下载对象暂不可用，请重新查询。";
+    if(epoch===taskEpoch){taskView.value=null;taskNotice.value=control?"下载操作结果未确认；不会自动重试，请先重新读取原任务。":"原生下载对象暂不可用，请重新查询。";}
   }finally{taskBusy.value=false;}
 }
 function confirmTask(row:NativeDownloadTask,operation:"pause"|"resume"|"cancel"){
@@ -135,7 +143,7 @@ function executeTaskControl(){
 const transferLabels:Record<string,string>={in_progress:"下载中",paused:"已暂停",interrupted:"已中断",completed:"已完成",cancelled:"已取消",failed:"失败",unknown:"未知"};
 const controlLabels={pause:"暂停",resume:"继续",cancel:"取消"};
 async function refreshDownloadInventory(sample?: DownloadOwnerObservation) {
-  if (downloadPanelBusy.value || taskBusy.value || !downloadPanelOpen.value
+  if (downloadPanelBusy.value || taskBusy.value || historyBusy.value || !downloadPanelOpen.value
       || browser.downloadCapability.mode !== "isolated") return;
   // A fresh owner inventory invalidates any task/control review obtained
   // against the previous inventory. The native operation is never replayed.
@@ -174,6 +182,10 @@ async function refreshDownloadInventory(sample?: DownloadOwnerObservation) {
   } finally {
     downloadPanelBusy.value = false;
     if (epoch !== downloadPanelEpoch && downloadPanelOpen.value) void refreshDownloadInventory();
+    else if (!sample && epoch === downloadPanelEpoch && downloadPanelOpen.value && downloadInventory.value) {
+      const active = downloadInventory.value.live.find(row => row.id === browser.activeTabId && row.connection_current);
+      if (active && validDownloadTarget(active,browser.downloadCapability)) void readDownloadTasks(active);
+    }
   }
 }
 function toggleDownloadInventory() {
@@ -192,8 +204,48 @@ function toggleDownloadInventory() {
     // Keep the unresolved native request's single-flight ownership until
     // it actually settles. A reopened panel can refresh after settlement.
     downloadPanelError.value = "";
+    downloadSearch.value = "";
   }
 }
+function closeDownloads() {
+  if (!downloadPanelOpen.value) return;
+  toggleDownloadInventory();
+  void nextTick(() => downloadButton.value?.focus());
+}
+function selectDownloadSource(id: string) {
+  if (!id || taskBusy.value || downloadPanelBusy.value || historyBusy.value) return;
+  if (browser.downloadCapability.mode === "embedded") {
+    if (browser.tabs.some(tab => tab.id === id)) void readDownloadTasks({id});
+  } else {
+    const row = downloadInventory.value?.live.find(item => item.id === id && item.connection_current);
+    if (row) void readDownloadTasks(row);
+  }
+}
+function downloadSourceName(id: string) {
+  const tab = browser.tabs.find(item => item.id === id);
+  return tab?.title || tab?.url || "网页 " + id;
+}
+function downloadBytes(value: string | null): string {
+  if (value === null) return "未知";
+  let size = Number(value), unit = 0;
+  if (!Number.isFinite(size) || size < 0) return "未知";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit++; }
+  return (unit === 0 ? String(size) : size.toFixed(size >= 100 ? 0 : 1)) + " " + units[unit];
+}
+function stopDownloadPolling() {
+  if (downloadTimer !== null) window.clearInterval(downloadTimer);
+  downloadTimer = null;
+}
+watch(downloadPanelOpen, open => {
+  stopDownloadPolling();
+  if (open) downloadTimer = window.setInterval(() => {
+    if (document.hidden || !downloadPanelOpen.value || taskBusy.value || downloadPanelBusy.value || historyBusy.value || taskConfirm.value || confirmClearHistory.value || taskNotice.value) return;
+    const target = taskTarget.value;
+    if (target && taskView.value?.observation.items.some(row => row.state === "in_progress")) void readDownloadTasks(target,undefined,false,true);
+  }, 2000);
+});
+onUnmounted(() => { stopDownloadPolling(); ++taskEpoch; ++downloadPanelEpoch; });
 watch(() => browser.downloadCapability, () => {
   if (downloadPanelOpen.value) toggleDownloadInventory();
 }, {flush:"sync"});
@@ -404,9 +456,10 @@ async function newTab() {
     <button v-if="recoveryNeeded" class="native-recovery"
       :aria-expanded="recoveryPanelOpen" aria-controls="browser-recovery-panel"
       @click.stop="toggleRecoveryPanel" :title="browser.tabRecoveryMessage || '查看浏览器异常与恢复选项'">浏览器异常</button>
-    <button class="download-entry" :aria-expanded="downloadPanelOpen" aria-controls="native-download-panel"
-      :disabled="!downloadAvailable" @click.stop="toggleDownloadInventory" :title="downloadEntryTitle">下载</button>
     <div class="titlebar-drag" aria-hidden="true"></div>
+    <button ref="downloadButton" class="download-entry" type="button" aria-label="下载"
+      :aria-expanded="downloadPanelOpen" aria-controls="native-download-panel"
+      :disabled="!downloadAvailable" @click.stop="toggleDownloadInventory" :title="downloadEntryTitle"><Download :size="19" :stroke-width="1.9" aria-hidden="true"/></button>
     <div class="window-controls" aria-label="窗口控制">
       <button title="最小化" @click.stop="minimizeWindow">−</button>
       <button title="最大化或还原" @click.stop="toggleWindowMaximize">□</button>
@@ -428,19 +481,68 @@ async function newTab() {
     </template>
     <button @click="closeRecoveryPanel">收起</button>
   </div>
-  <div v-if="downloadPanelOpen" id="native-download-panel" class="tab-actions" role="group" aria-label="下载管理">
-    <strong>下载任务</strong>
-    <button @click="toggleDownloadInventory">收起</button>
-      <button v-if="browser.downloadCapability.mode === 'isolated'" :disabled="downloadPanelBusy||taskBusy" @click="refreshDownloadInventory()">重新查询缓存及回收记录</button>
-      <template v-if="browser.downloadCapability.mode === 'embedded'">
-        <span v-if="!browser.tabs.length">当前没有打开的网页，可查看本机下载记录。</span>
-        <button v-for="tab in browser.tabs" :key="tab.id" :title="tab.title || tab.url" :disabled="taskBusy" @click="readDownloadTasks({id:tab.id})">{{tab.title || tab.url || '未命名网页'}} 的下载任务</button>
+  <!-- In-flow card, never a DOM overlay above native webviews. -->
+  <section v-if="downloadPanelOpen" id="native-download-panel" class="downloads-surface" aria-label="下载管理" @keydown.esc.stop.prevent="closeDownloads">
+    <div class="downloads-card">
+      <header class="downloads-head">
+        <div><h2>下载内容</h2><p>当前网页的下载任务与本机记录</p></div>
+        <button type="button" class="download-icon" aria-label="刷新下载" title="刷新下载" :disabled="downloadPanelBusy||taskBusy||historyBusy" @click="taskTarget ? readDownloadTasks(taskTarget) : browser.downloadCapability.mode === 'isolated' ? refreshDownloadInventory() : selectDownloadSource(browser.activeTabId)"><RefreshCw :size="17" aria-hidden="true"/></button>
+        <button type="button" class="download-icon" aria-label="收起下载" title="收起下载" @click="closeDownloads"><X :size="18" aria-hidden="true"/></button>
+      </header>
+      <div class="downloads-source">
+        <label for="download-source">下载来源</label>
+        <select id="download-source" :value="taskTarget?.id || ''" :disabled="downloadPanelBusy||taskBusy||historyBusy" @change="selectDownloadSource(($event.target as HTMLSelectElement).value)">
+          <option value="" disabled>选择网页</option>
+          <template v-if="browser.downloadCapability.mode === 'embedded'"><option v-for="tab in browser.tabs" :key="tab.id" :value="tab.id">{{tab.title || tab.url || '未命名网页'}}</option></template>
+          <template v-else><option v-for="row in downloadInventory?.live || []" :key="row.id" :value="row.id" :disabled="!row.connection_current">{{downloadSourceName(row.id)}}</option></template>
+        </select>
+      </div>
+      <input v-model="downloadSearch" class="download-search" type="search" aria-label="搜索下载文件名" placeholder="搜索文件名"/>
+      <p v-if="downloadPanelBusy||taskBusy" class="downloads-state" role="status">正在读取下载内容…</p>
+      <p v-else-if="downloadPanelError" class="downloads-state" role="status">{{downloadPanelError}}</p>
+      <p v-if="taskNotice" class="downloads-state" role="status">{{taskNotice}}</p>
+      <template v-if="taskView">
+        <p v-if="taskView.observation.limited" class="downloads-state">部分较早记录已超出观察容量。</p>
+        <p v-if="!filteredTasks.length" class="downloads-empty">{{downloadSearch ? '没有匹配的下载' : '当前网页暂无已观察到的下载内容'}}</p>
+        <article v-for="task in filteredTasks" :key="task.transfer_id" class="download-item">
+          <span class="download-file-icon"><File :size="23" :stroke-width="1.5" aria-hidden="true"/></span>
+          <div class="download-content">
+            <strong class="download-name" :title="task.name || '未命名下载'">{{task.name || '未命名下载'}}</strong>
+            <div class="download-meta">{{transferLabels[task.state] || '未知'}} · {{downloadBytes(task.received_bytes)}}<template v-if="task.total_bytes!==null"> / {{downloadBytes(task.total_bytes)}}</template><template v-if="task.progress!==null"> · {{Math.round(task.progress*100)}}%</template></div>
+            <progress v-if="task.progress!==null && (task.state==='in_progress' || task.state==='paused')" class="download-progress" :value="task.progress" max="1" :aria-label="(task.name || '下载')+'的已观察进度'"/>
+            <div v-if="task.controls.length" class="download-controls"><button v-for="operation in task.controls" :key="operation" type="button" :disabled="taskBusy||downloadPanelBusy||historyBusy" @click="confirmTask(task,operation)">{{controlLabels[operation]}}</button></div>
+          </div>
+        </article>
       </template>
-      <span v-if="downloadPanelBusy" role="status">正在核对原生记录…</span>
-      <span v-else-if="downloadPanelError" role="status">{{downloadPanelError}}</span>
-      <span v-else-if="downloadInventory">当前宿主 {{downloadInventory.live.length}} / 回收中 {{downloadInventory.retiring.length}} / 最近回收 {{downloadInventory.retired.length}}（最多 128）</span>
-      <span v-if="downloadSampleLabel" role="status">{{downloadSampleLabel}}</span>
-      <div v-if="downloadInventory" class="download-owner-list">
+      <p v-else-if="!downloadPanelBusy&&!taskBusy&&!downloadPanelError&&!taskNotice" class="downloads-empty">选择网页查看下载，或展开本机记录。</p>
+      <div v-if="taskConfirm" class="download-confirm" role="group" aria-label="确认下载操作">
+        <span>确认{{controlLabels[taskConfirm.operation]}} {{taskConfirm.task.name||taskConfirm.task.transfer_id}}？</span>
+        <button type="button" :disabled="taskBusy||downloadPanelBusy||historyBusy" @click="executeTaskControl">确认执行</button><button type="button" @click="taskConfirm=null">返回</button>
+      </div>
+      <div v-if="taskTarget" class="download-controls download-save"><button type="button" :disabled="taskBusy||historyBusy||downloadPanelBusy" @click="readDownloadTasks(taskTarget,undefined,true)">保存当前观察到本机</button></div>
+      <details class="download-section">
+        <summary>本机下载记录</summary>
+        <p class="download-meta">仅显示曾手动保存的观察，不代表文件仍存在；清空不会删除文件。</p>
+        <div class="download-controls">
+          <button :disabled="historyBusy||taskBusy||downloadPanelBusy" @click="readSavedHistory()">查看记录</button>
+          <button :disabled="historyBusy||taskBusy||downloadPanelBusy" @click="confirmClearHistory=true">清空记录</button>
+          <template v-if="confirmClearHistory"><span>确定清空本机观察？</span><button :disabled="historyBusy||taskBusy||downloadPanelBusy" @click="readSavedHistory(true)">确认清空</button><button @click="confirmClearHistory=false">返回</button></template>
+        </div>
+        <span v-if="historyBusy" role="status">正在读取本机记录…</span><span v-if="historyNotice" role="status">{{historyNotice}}</span>
+        <template v-if="savedHistory">
+          <p v-if="!filteredHistory.length" class="downloads-empty">{{downloadSearch ? '没有匹配的历史' : '暂无已保存记录'}}</p>
+          <article v-for="row in filteredHistory" :key="row.session+':'+row.id+':'+row.pid+':'+row.spawn_epoch+':'+row.transfer_id" class="download-item">
+            <span class="download-file-icon"><File :size="21" aria-hidden="true"/></span><div class="download-content"><strong class="download-name">{{row.name||'未命名下载'}}</strong><div class="download-meta">{{transferLabels[row.state]||'未知'}} · {{downloadBytes(row.received_bytes)}} · {{new Date(row.observed_at_ms).toLocaleString()}}</div></div>
+          </article>
+        </template>
+      </details>
+      <details class="download-section">
+        <summary>高级 · 下载诊断</summary>
+        <p class="download-meta">仅来自原生观察，不自动保存 URL 或路径；宿主退出后无法控制原任务。{{taskView?.observation.platform==='linux'?' WebKitGTK 仅提供原生取消，不提供暂停/继续。':''}}</p>
+        <button v-if="browser.downloadCapability.mode === 'isolated'" :disabled="downloadPanelBusy||taskBusy||historyBusy" @click="refreshDownloadInventory()">重新查询宿主</button>
+        <p v-if="downloadInventory" class="download-meta">当前宿主 {{downloadInventory.live.length}} / 回收中 {{downloadInventory.retiring.length}} / 最近回收 {{downloadInventory.retired.length}}（最多 128）</p>
+        <p v-if="downloadSampleLabel" role="status">{{downloadSampleLabel}}</p>
+        <div v-if="downloadInventory" class="download-owner-list">
         <div v-if="!downloadRows.length">暂无宿主观察</div>
         <div v-for="row in downloadRows" :key="row.phase + ':' + row.id + ':' + row.pid + ':' + row.spawn_epoch">
           <strong>{{row.id}} · {{row.phase === 'live' ? '当前宿主' : row.phase === 'owner_retiring' ? '回收中' : '已回收'}}</strong>
@@ -449,43 +551,9 @@ async function newTab() {
           <button v-if="row.phase === 'live'" :disabled="taskBusy||downloadPanelBusy" @click="readDownloadTasks(row)">逐项任务</button>
         </div>
       </div>
-      <div v-if="taskTarget" class="download-owner-list">
-        <strong>{{taskTarget.id}} · 原生下载任务</strong>
-        <button :disabled="taskBusy||downloadPanelBusy" @click="readDownloadTasks(taskTarget)">重新读取</button>
-        <button :disabled="taskBusy||historyBusy||downloadPanelBusy" @click="readDownloadTasks(taskTarget,undefined,true)">重新读取并保存本机历史</button>
-        <span v-if="taskBusy" role="status">正在读取原生对象…</span>
-        <span v-if="taskNotice" role="status">{{taskNotice}}</span>
-        <template v-if="taskView">
-          <span>自原生监听注册以来的观察。{{taskView.observation.limited?'记录已达容量限制，部分历史不可见。':''}} {{taskView.observation.platform==='linux'?'WebKitGTK 仅支持取消；不提供原生暂停/继续。':''}}</span>
-          <div v-if="!taskView.observation.items.length">暂无已观察任务</div>
-          <div v-for="task in taskView.observation.items" :key="task.transfer_id">
-            <strong>{{task.name||('下载 '+task.transfer_id)}} · {{transferLabels[task.state]}}</strong>
-            <span>{{task.received_bytes??'未知'}} / {{task.total_bytes??'未知'}} 字节<span v-if="task.progress!==null"> · {{Math.round(task.progress*100)}}%</span></span>
-            <button v-for="operation in task.controls" :key="operation" :disabled="taskBusy||downloadPanelBusy" @click="confirmTask(task,operation)">{{controlLabels[operation]}}</button>
-          </div>
-        </template>
-        <div v-if="taskConfirm">
-          <span>确认{{controlLabels[taskConfirm.operation]}} {{taskConfirm.task.name||taskConfirm.task.transfer_id}}？仅作用于原始原生任务。</span>
-          <button :disabled="taskBusy||downloadPanelBusy" @click="executeTaskControl">确认执行</button><button @click="taskConfirm=null">返回</button>
-        </div>
-      </div>
-      <div class="download-owner-list">
-        <strong>本机保存的下载观察（跨重启）</strong>
-        <button :disabled="historyBusy||taskBusy" @click="readSavedHistory()">查询本机历史</button>
-        <button :disabled="historyBusy||taskBusy" @click="confirmClearHistory=true">清空历史</button>
-        <template v-if="confirmClearHistory"><span>仅清空保存的观察记录，确定？</span><button :disabled="historyBusy||taskBusy" @click="readSavedHistory(true)">确认清空</button><button @click="confirmClearHistory=false">返回</button></template>
-        <span v-if="historyNotice" role="status">{{historyNotice}}</span>
-        <template v-if="savedHistory">
-          <span>最多 256 个曾手动保存的任务，状态是当时观察，不代表当前文件存在或仍在下载。</span>
-          <div v-if="!savedHistory.rows.length">暂无已保存记录</div>
-          <div v-for="row in savedHistory.rows" :key="row.session+':'+row.id+':'+row.pid+':'+row.spawn_epoch+':'+row.transfer_id">
-            <strong>{{row.name||'未命名下载'}} · {{transferLabels[row.state]||'未知'}}</strong>
-            <span>{{row.id}} · {{new Date(row.observed_at_ms).toLocaleString()}} · {{row.received_bytes??'未知'}} / {{row.total_bytes??'未知'}} 字节</span>
-          </div>
-        </template>
-      </div>
-      <span>只有明确选择保存才落盘文件名及观察状态；不保存下载 URL 或完整路径。宿主退出后不能控制原下载对象。</span>
-  </div>
+      </details>
+    </div>
+  </section>
   <div v-if="context" class="tab-actions" role="menu" @keydown.esc="context = null">
     <button role="menuitem" @click="closeContext()">关闭</button>
     <button role="menuitem" @click="closeContext(true)">关闭其他</button>
@@ -549,8 +617,40 @@ async function newTab() {
 .tab-strip::-webkit-scrollbar{display:none}
 .native-recovery{flex:none;margin:4px;padding:4px 8px;border:1px solid #a97927;border-radius:4px;background:transparent;color:var(--chrome-text,#3c4043);cursor:pointer}
 .renderer-state{flex:none;font-size:10px;color:#a97927;white-space:nowrap}
-.download-entry{flex:none;align-self:center;margin:0 3px;padding:4px 8px;border:0;border-radius:5px;background:transparent;color:var(--chrome-text,#3c4043);cursor:pointer;font-size:12px}
-.download-entry:hover,.download-entry[aria-expanded="true"]{background:var(--chrome-hover,#dfe3e8)}
+.download-entry{flex:none;align-self:center;margin:0 5px;width:30px;height:30px;padding:0;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;color:var(--chrome-text,#3c4043);cursor:pointer}
+.download-entry:hover:not(:disabled),.download-entry[aria-expanded="true"]{background:var(--chrome-hover,#dfe3e8)}
+.download-entry:disabled{opacity:.38;cursor:default}
+.download-entry:focus-visible,.downloads-card :is(button,select,summary,input):focus-visible{outline:2px solid var(--home-accent,#2b6cb0);outline-offset:2px}
+:global(.shell-compact) .download-entry{width:25px;height:25px;margin:0 4px}
+.downloads-surface{flex:none;display:flex;justify-content:flex-end;max-height:min(380px,46vh);padding:7px 12px;background:var(--chrome-frame,#e8eaed);border-bottom:1px solid var(--chrome-border,#dadce0);overflow:hidden}
+.downloads-card{width:min(100%,440px);min-height:0;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;border:1px solid var(--chrome-border,#dadce0);border-radius:16px;background:var(--chrome-toolbar,#fff);color:var(--chrome-text,#202124);box-shadow:0 2px 8px #00000012;font-size:13px}
+.downloads-card>*{flex-shrink:0}
+.downloads-head{display:flex;align-items:flex-start;gap:4px}
+.downloads-head>div{flex:1;min-width:0}
+.downloads-head h2{font-size:17px;font-weight:600;margin:0}
+.downloads-head p,.download-meta,.downloads-state,.downloads-empty{font-size:12px;color:var(--chrome-muted,#70757a);margin:4px 0;overflow-wrap:anywhere}
+.download-icon{width:30px;height:30px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:transparent;color:inherit}
+.download-icon:hover:not(:disabled){background:var(--chrome-hover,#e8eaed)}
+.downloads-source{display:flex;align-items:center;gap:10px;color:var(--chrome-muted,#70757a)}
+.downloads-source label{flex:none;font-size:12px}
+.downloads-source select,.download-search{min-width:0;max-width:100%;padding:7px 9px;border:1px solid var(--chrome-border,#dadce0);border-radius:8px;background:var(--chrome-address,#f1f3f4);color:var(--chrome-text,#202124)}
+.downloads-source select{flex:1}
+.download-search{width:100%}
+.download-item{display:flex;align-items:flex-start;gap:12px;padding:10px 2px;border-bottom:1px solid var(--chrome-border,#dadce0)}
+.download-file-icon{flex:none;width:34px;height:34px;display:grid;place-items:center;border-radius:8px;background:var(--chrome-address,#f1f3f4);color:var(--chrome-muted,#70757a)}
+.download-content{flex:1;min-width:0}
+.download-name{display:block;font-weight:550;overflow-wrap:anywhere}
+.download-progress{display:block;width:100%;height:6px;accent-color:var(--home-accent,#1a73e8);margin:9px 0 4px}
+.download-controls,.download-confirm{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.download-controls button,.download-confirm button,.download-owner-list button{padding:5px 9px;font:inherit;font-size:12px;border:1px solid var(--chrome-border,#dadce0);border-radius:16px;background:transparent;color:var(--chrome-text,#3c4043)}
+.download-controls button:hover:not(:disabled),.download-confirm button:hover:not(:disabled),.download-owner-list button:hover:not(:disabled){background:var(--chrome-hover,#e8eaed)}
+.downloads-card button:disabled{opacity:.45;cursor:not-allowed}
+.download-confirm{padding:9px;border:1px solid var(--chrome-border,#dadce0);border-radius:9px}
+.download-confirm span{flex-basis:100%;overflow-wrap:anywhere}
+.download-save{justify-content:flex-end}
+.download-section{padding-top:9px;border-top:1px solid var(--chrome-border,#dadce0)}
+.download-section summary{cursor:pointer;font-weight:550}
+.download-owner-list>div{border-color:var(--chrome-border,#dadce0)}
 .titlebar-drag { flex: 1; min-width: 24px; align-self: stretch; cursor: default; }
 .window-controls { display: flex; flex: none; align-items: stretch; align-self:stretch; margin: -3px -6px 0 0; }
 .window-controls button { width: 42px; border: 0; border-radius: 0; background: transparent; display: grid; place-items: center; color:var(--chrome-text,#3c4043); cursor: pointer; }
