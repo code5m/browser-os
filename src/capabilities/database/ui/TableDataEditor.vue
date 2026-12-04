@@ -32,13 +32,16 @@ function ownsTable(documentId:string, current:any) {
   const owner = db.documents.find(doc => doc.id === documentId);
   return !!owner && !owner.closing && owner.tableData === current;
 }
-async function load(offset = table.value?.offset || 0, documentId = db.activeDocument, current = table.value) {
+async function load(offset = table.value?.offset || 0, documentId = db.activeDocument, current = table.value,
+  proposed: { filters?: any[]; order?: any[] } = {}) {
   const owner = db.documents.find(doc => doc.id === documentId);
   if (!current || !ownsTable(documentId, current) || owner!.busy || current.ticket || dirtyTable(current) || current.cell) return;
   const version = (readVersions.get(current) || 0) + 1;
   readVersions.set(current, version);
-  const reply = await db.tableOperation('table_read', request(current, { offset }), false, documentId);
+  const reply = await db.tableOperation('table_read', request(current, { offset, ...proposed }), false, documentId);
   if (!reply || !ownsTable(documentId, current) || readVersions.get(current) !== version || dirtyTable(current) || current.cell) return;
+  if (proposed.filters !== undefined) current.filters = proposed.filters;
+  if (proposed.order !== undefined) current.order = proposed.order;
   current.page = reply; current.offset = offset; current.displayPage = 0;
   // Loading never discards drafts. Only explicit Revert or a confirmed Apply
   // can consume them; a response for A must never refresh the active B tab.
@@ -113,17 +116,20 @@ async function apply() {
 }
 async function addFilter() {
   if(!table.value||blocked.value||dirtyTable(table.value)||table.value.filters.length>=16||!filterColumn.value)return;
-  table.value.filters.push({column:filterColumn.value,operator:filterOperator.value,value:['is_null','not_null'].includes(filterOperator.value)?null:filterValue.value});
-  await load(0);
+  const current = table.value;
+  const filter = {column:filterColumn.value,operator:filterOperator.value,value:['is_null','not_null'].includes(filterOperator.value)?null:filterValue.value};
+  await load(0, db.activeDocument, current, { filters: [...current.filters, filter] });
 }
 async function removeFilter(index:number) {
-  if(blocked.value||dirtyTable(table.value))return;
-  table.value.filters.splice(index,1);await load(0);
+  const current = table.value;
+  if(!current||blocked.value||dirtyTable(current)||index<0||index>=current.filters.length)return;
+  await load(0, db.activeDocument, current, { filters: current.filters.filter((_: unknown, i: number) => i !== index) });
 }
 async function sort(name:string) {
-  if(blocked.value||dirtyTable(table.value))return;
-  const old=table.value.order.find((x:any)=>x.column===name);
-  table.value.order=[{column:name,descending:old?!old.descending:false}];await load(0);
+  const current = table.value;
+  if(!current||blocked.value||dirtyTable(current))return;
+  const old=current.order.find((x:any)=>x.column===name);
+  await load(0, db.activeDocument, current, { order: [{column:name,descending:old?!old.descending:false}] });
 }
 async function imported(event:Event) {
   const input=event.target as HTMLInputElement,file=input.files?.[0];input.value='';
