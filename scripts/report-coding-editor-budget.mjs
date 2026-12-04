@@ -31,7 +31,9 @@ const bytes=item=>Buffer.byteLength(item.type==='chunk'?item.code:item.source);
 const chunks=outputs.filter(item=>item.type==='chunk').map(item=>{
  const ids=Object.keys(item.modules).filter(id=>!id.startsWith('\0'));
  const monaco=ids.some(isEditor),exclusive=ids.length>0&&ids.every(isEditor);
- return {file:item.fileName,bytes:bytes(item),entry:item.isEntry,editor:monaco,exclusive,imports:item.imports,dynamicImports:item.dynamicImports,css:[...(item.viteMetadata?.importedCss||[])],assets:[...(item.viteMetadata?.importedAssets||[])],other_modules:monaco&&!exclusive?ids.filter(id=>!isEditor(id)).map(id=>relative(process.cwd(),id)):[]};
+ // renderedLength is a pre-minifier character count; final chunk bytes remain authoritative.
+ const largestModules=Object.entries(item.modules).filter(([id,info])=>!id.startsWith('\0')&&Number.isFinite(info.renderedLength)).sort((a,b)=>b[1].renderedLength-a[1].renderedLength).slice(0,12).map(([id,info])=>({module:relative(process.cwd(),id).replaceAll('\\','/'),rollup_rendered_chars:info.renderedLength}));
+ return {file:item.fileName,bytes:bytes(item),entry:item.isEntry,editor:monaco,exclusive,largest_modules:largestModules,imports:item.imports,dynamicImports:item.dynamicImports,css:[...(item.viteMetadata?.importedCss||[])],assets:[...(item.viteMetadata?.importedAssets||[])],other_modules:monaco&&!exclusive?ids.filter(id=>!isEditor(id)).map(id=>relative(process.cwd(),id)):[]};
 });
 const assets=outputs.filter(item=>item.type==='asset').map(item=>{
  const owners=chunks.filter(c=>c.css.includes(item.fileName)||c.assets.includes(item.fileName));
@@ -61,7 +63,8 @@ if(verifyDist){
  for(const item of outputs)assert.equal(hash(readFileSync(join('dist',item.fileName))),hash(item.type==='chunk'?item.code:item.source),`Production content mismatch: ${item.fileName}`);
  distVerification={status:'PASS',files:diskFiles.length,comparison:'SHA256 of every emitted file; exact disk inventory'};
 }
-const report={schema:'browseros-editor-budget-audit-v1',css_split:split,dist_verification:distVerification,initial_js_graph:initialGraph,post_build_compaction_bytes_saved:compacted.bytesSaved,total_bytes:total,exclusive_editor_bytes:editor,core_and_shared_bytes:total-editor,chunks,assets,limitations:['The same-run master increment is recorded as advisory data, not a merge blocker.','Core includes every shared/unattributed byte.','Worker attribution uses exact content hashes and complete source-module ownership.','This is build attribution, not startup time, memory use or installed package size.']};
+const oversizedJsChunks=chunks.filter(chunk=>chunk.bytes>500000).sort((a,b)=>b.bytes-a.bytes).map(chunk=>({file:chunk.file,bytes:chunk.bytes,initial_static_import:initial.has(chunk.file),imports:chunk.imports,largest_modules:chunk.largest_modules}));
+const report={schema:'browseros-editor-budget-audit-v1',oversized_js_chunks:oversizedJsChunks,css_split:split,dist_verification:distVerification,initial_js_graph:initialGraph,post_build_compaction_bytes_saved:compacted.bytesSaved,total_bytes:total,exclusive_editor_bytes:editor,core_and_shared_bytes:total-editor,chunks,assets,limitations:['The same-run master increment is recorded as advisory data, not a merge blocker.','Core includes every shared/unattributed byte.','Worker attribution uses exact content hashes and complete source-module ownership.','This is build attribution, not startup time, memory use or installed package size.']};
 if(auditBudget){
  const policy=JSON.parse(readFileSync(new URL('../docs/engineering/coding-editor-budget.json',import.meta.url)));
  const manifest=JSON.parse(readFileSync('package.json')),lock=JSON.parse(readFileSync('package-lock.json'));
