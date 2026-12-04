@@ -504,9 +504,22 @@ fn bounded_commit_list(root: &Path, range: &str, reverse: bool) -> Result<(Vec<V
     Ok((rows, truncated))
 }
 
-// The existing push action is unchanged. This is a local tracking snapshot,
-// not a network probe or a promise that the remote still has the same ref.
+// The local preview does not contact the network. Live verification is an
+// explicit user action; it reads the exact remote ref without fetching objects.
+fn parse_remote_head(text: &str, expected: &str) -> Result<Option<String>, String> {
+    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+    let Some(line) = lines.next() else { return Ok(None); };
+    let (sha, name) = line.split_once('\t').ok_or("GIT_STUDIO_REMOTE_REF_INVALID")?;
+    if lines.next().is_some() || name != expected || ![40,64].contains(&sha.len())
+        || !sha.bytes().all(|b|b.is_ascii_hexdigit()) {
+        return Err("GIT_STUDIO_REMOTE_REF_INVALID".into());
+    }
+    Ok(Some(sha.to_ascii_lowercase()))
+}
 fn push_preview_plan(root: &Path) -> Result<Value, String> {
+    push_preview_plan_with_remote(root, false)
+}
+fn push_preview_plan_with_remote(root: &Path, verify_remote: bool) -> Result<Value, String> {
     let fetch_url = origin(root)?;
     let push_urls = git(root, &["remote", "get-url", "--push", "--all", "origin"])?;
     let head_ref = git(root, &["symbolic-ref", "--quiet", "HEAD"])?;
@@ -522,6 +535,48 @@ fn push_preview_plan(root: &Path) -> Result<Value, String> {
         "endpoint_pin":endpoint_pin,"commits":[]});
     if push_urls.lines().count() != 1 || push_urls.trim() != fetch_url {
         plan["reason"] = json!("推送地址与抓取地址不一致或有多个推送地址，不能用本地跟踪引用推断。");
+        if verify_remote { return Err("GIT_STUDIO_REMOTE_ENDPOINT_MISMATCH".into()); }
+        return Ok(plan);
+    }
+    if verify_remote {
+        // A configured mirror can send unrelated refs; do not advertise a
+        // verified single-branch push for that configuration.
+        let mirror = process(root,"git",&["config".into(),"--bool".into(),"--get".into(),"remote.origin.mirror".into()],None,None,&AtomicBool::new(false))?;
+        if mirror.code == 0 && mirror.text.trim() != "false" {
+            return Err("GIT_STUDIO_REMOTE_MIRROR_UNSUPPORTED".into());
+        }
+        if mirror.code != 0 && mirror.code != 1 {
+            return Err("GIT_STUDIO_REMOTE_CONFIG_UNKNOWN".into());
+        }
+        // Ref name comes from symbolic HEAD, not free-form UI text.
+        let answer = git(root, &["ls-remote", "--refs", "origin", head_ref])
+            .map_err(|_| "GIT_STUDIO_REMOTE_VERIFY_FAILED")?;
+        let remote_head = parse_remote_head(&answer, head_ref)?;
+        plan["remote_verified"] = json!(true);
+        plan["remote_ref"] = json!(head_ref);
+        plan["remote_oid"] = json!(remote_head.as_deref());
+        plan["remote_branch_exists"] = json!(remote_head.is_some());
+        let range = if let Some(sha) = remote_head.as_deref() {
+            if oid(root,sha).ok().as_deref() != Some(sha) {
+                plan["reason"] = json!("远端提交已核实，但本地没有该对象，请先 Fetch 后重新预览。");
+                return Ok(plan);
+            }
+            let ancestry = process(root,"git",&["merge-base".into(),"--is-ancestor".into(),sha.into(),head.clone()],None,None,&AtomicBool::new(false))?;
+            if ancestry.code == 1 {
+                plan["state"] = json!("diverged");
+                plan["reason"] = json!("远端不是本地 HEAD 的祖先，普通推送会被拒绝；请先整合远端。");
+                return Ok(plan);
+            } else if ancestry.code != 0 { return Err("GIT_STUDIO_REMOTE_ANCESTRY_UNKNOWN".into()); }
+            format!("{sha}..{head}")
+        } else {
+            // New remote branch: enumerate local history, bounded at 100.
+            head.clone()
+        };
+        match bounded_commit_list(root,&range,false) {
+            Ok((rows,false)) => { plan["state"]=json!("known"); plan["commits"]=json!(rows); }
+            Ok((_,true)) => { plan["state"]=json!("limited"); plan["reason"]=json!("远端已核实，但待发提交超过 100 笔。"); }
+            Err(_) => { plan["reason"]=json!("远端已核实，但本地历史清单读取失败。"); }
+        }
         return Ok(plan);
     }
     if upstream_ref.as_deref() != Some(expected_upstream.as_str()) {
@@ -570,6 +625,39 @@ fn rebase_read_plan(root: &Path, target: &str) -> Result<Value, String> {
     if truncated { return Err("GIT_STUDIO_REBASE_PLAN_LIMIT".into()); }
     Ok(json!({"source_ref":source_ref.trim(),"source_oid":head,"target":target,
         "target_oid":upstream,"commits":rows,"execution_supported":false}))
+}
+
+fn commit_hook_status(root: &Path) -> Result<Value, String> {
+    let repo_root = fs::canonicalize(root).map_err(|_|"GIT_STUDIO_REPOSITORY_MISSING")?;
+    let location = git(root, &["rev-parse","--git-path","hooks"])?;
+    let location = PathBuf::from(location.trim());
+    let directory = if location.is_absolute() { location } else { root.join(location) };
+    let allowed_directory = fs::canonicalize(&directory).ok().filter(|path|path.starts_with(&repo_root));
+    let parent_allowed = directory.parent().and_then(|path|fs::canonicalize(path).ok())
+        .is_some_and(|path|path.starts_with(&repo_root));
+    let absent_directory = parent_allowed && fs::symlink_metadata(&directory)
+        .err().is_some_and(|error|error.kind()==std::io::ErrorKind::NotFound);
+    let mut rows = Vec::new();
+    for name in ["pre-commit","prepare-commit-msg","commit-msg","post-commit","post-rewrite"] {
+        let state = if let Some(path) = allowed_directory.as_ref() {
+            match fs::symlink_metadata(path.join(name)) {
+                Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        if metadata.permissions().mode() & 0o111 == 0 {"non_executable"} else {"configured"}
+                    }
+                    #[cfg(not(unix))]
+                    {"configured"}
+                }
+                Ok(_) => "unknown",
+                Err(error) if error.kind()==std::io::ErrorKind::NotFound => "not_configured",
+                Err(_) => "unknown",
+            }
+        } else if absent_directory { "not_configured" } else { "unknown" };
+        rows.push(json!({"name":name,"state":state}));
+    }
+    Ok(json!({"hooks":rows,"executed":false}))
 }
 
 fn slug(root: &Path) -> Result<String, String> {
@@ -709,6 +797,7 @@ fn read(root: &Path, input: &StudioInput) -> Result<Value, String> {
     }
     match input.action.as_str() {
         "rebase_plan" => rebase_read_plan(root, input.target.as_deref().unwrap_or("")),
+        "commit_hook_status" => commit_hook_status(root),
         "status" => {
             let repo = git2::Repository::open(root).map_err(|_| "GIT_STUDIO_REPOSITORY_MISSING")?;
             let head = match repo.head() {
@@ -1298,7 +1387,13 @@ fn validate(root: &Path, input: &StudioInput) -> Result<Option<String>, String> 
                 if repo.head_detached().unwrap_or(true) {
                     return Err("GIT_STUDIO_DETACHED_HEAD".into());
                 }
-                return Ok(Some(push_preview_plan(root)?.to_string()));
+                let verify = match input.other.as_deref() {
+                    None => false,
+                    Some("verify_remote") => true,
+                    _ => return Err("GIT_STUDIO_PUSH_MODE_INVALID".into()),
+                };
+                let plan = push_preview_plan_with_remote(root,verify)?;
+                return Ok(Some(plan.to_string()));
             }
             Ok(None)
         }
@@ -1856,6 +1951,17 @@ pub async fn git_studio_confirm(
         if current_pin != ticket.remote_pin {
             return Err("GIT_STUDIO_TARGET_CHANGED".into());
         }
+        // A live verification may take seconds. Recheck local source after it.
+        if ticket.input.action == "push" && ticket.input.other.as_deref() == Some("verify_remote") {
+            let plan: Value = serde_json::from_str(current_pin.as_deref().ok_or("GIT_STUDIO_PIN_MISSING")?)
+                .map_err(|_|"GIT_STUDIO_PUSH_PLAN_INVALID")?;
+            if plan["remote_verified"] != true || plan["state"] != "known" {
+                return Err("GIT_STUDIO_REMOTE_PUSH_PLAN_INCOMPLETE".into());
+            }
+            if snapshot(&root)? != ticket.fingerprint {
+                return Err("GIT_STUDIO_CHANGED_SINCE_PREVIEW".into());
+            }
+        }
         let result = execute(&root, &ticket.input, ticket.remote_pin.as_deref(), &cancel);
         crate::workspace::log_audit(
             &app,
@@ -2017,6 +2123,28 @@ mod tests {
         git(&path, &["add", "--", "a.txt", "b.txt"]).unwrap();
         git(&path, &["commit", "-m", "initial"]).unwrap();
         path
+    }
+    #[test]
+    fn exact_remote_ref_parser_rejects_wrong_refs_or_ambiguous_answers() {
+        let sha = "a".repeat(40);
+        assert_eq!(parse_remote_head("", "refs/heads/main").unwrap(),None);
+        assert_eq!(parse_remote_head(&format!("{sha}\trefs/heads/main\n"),"refs/heads/main").unwrap(),Some(sha.clone()));
+        assert!(parse_remote_head(&format!("{sha}\trefs/heads/other\n"),"refs/heads/main").is_err());
+        assert!(parse_remote_head(&format!("{sha}\trefs/heads/main\n{sha}\trefs/heads/main\n"),"refs/heads/main").is_err());
+    }
+    #[test]
+    fn hook_metadata_does_not_execute_hook() {
+        let root=fixture();
+        let hooks=root.join(".git").join("hooks");
+        fs::create_dir_all(&hooks).unwrap();
+        fs::write(hooks.join("pre-commit"),"this is not an executable hook").unwrap();
+        let before=oid(&root,"HEAD").unwrap();
+        let result=commit_hook_status(&root).unwrap();
+        assert_eq!(result["executed"],false);
+        assert_eq!(result["hooks"][0]["name"],"pre-commit");
+        assert_ne!(result["hooks"][0]["state"],"not_configured");
+        assert_eq!(oid(&root,"HEAD").unwrap(),before);
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn push_preview_uses_local_upstream_and_changes_when_ref_moves() {

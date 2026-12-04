@@ -71,9 +71,9 @@
 | GITUX-04 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | GITUX-05 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | GITUX-06 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
-| GITUX-07 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 部分源码候选；提交检查与回执已提交，独立 hook 状态待补 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
+| GITUX-07 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 部分源码候选；配置检查及整体回执已提交，逐 Hook 执行回执待补 | — | — | ChatGPT；本轮源码及增量记录；验收 NOT_RUN |
 | GITUX-08 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 源码候选已提交；禁止重复实施，待独立审核/验收 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
-| GITUX-09 | dot | [2026-12-03 13:12:13](https://github.com/code5m/browser-os/commit/7663509e5b27b386111694b3a74b4bf08c57badf) | P1 | 中 | 高 | 源码候选已提交；禁止重复实施，待独立审核/验收 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
+| GITUX-09 | dot | [2026-12-03 13:12:13](https://github.com/code5m/browser-os/commit/7663509e5b27b386111694b3a74b4bf08c57badf) | P1 | 中 | 高 | 源码候选已提交；本地与实时远端预览已接通，待独立验收 | — | — | ChatGPT；本轮源码及增量记录；验收 NOT_RUN |
 | GITUX-10 | dot | [2026-12-03 13:39:29](https://github.com/code5m/browser-os/commit/ea8591b9daae42725a80319b336361dc0a9b6b90) | P2 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | GITUX-11 | dot | [2026-12-03 14:11:02](https://github.com/code5m/browser-os/commit/46c914326a39be124dc7703c1f2c6d4ea5fea36b) | P2 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
 
@@ -90,3 +90,12 @@
 
 同时限制 JSON 美化最大深度和输出大小，并修正精确哈希前缀比较。新增 Rust 合成仓库回归候选但未执行。只读变基计划不创建 ticket，不修改工作树，也不改变普通变基命令。
 
+
+## GITUX-07 / GITUX-09 后续实施（2026-12-04）
+
+基线 `0b0a0ed237c2bcea8102f15cf2cc99abd907a51f`。已提交：
+- GITUX-09：保留本地预览入口，增加明确的「联网核实远端并重新预览」；原生按当前 symbolic HEAD 的完整 ref 执行只读 ls-remote（不 fetch、不改远端），区分远端分支不存在、远端 SHA、本地缺对象、分歧及上限；仅接受单一且与 fetch 一致的 origin 地址，拒绝镜像模式。新票据绑定实时远端 SHA、源、提交清单和端点摘要；确认时再次核实并复查本地指纹，不完整实时预览拒绝执行。保持原普通 Push、不新增强推；两次远端操作不是原子 CAS，服务器仍可能变化。未实际联网执行或测试。
+- GITUX-07：在提交检查面板显式核对固定 5 个 Hook 的配置元数据，已配置、未配置、Unix 非可执行、未知区分；仅检查授权仓库内目录，不返回路径或脚本内容、不执行 Hook。实际逐 Hook 运行状态尚未接通，不把整体提交成功、文件存在或非可执行推断为真实通过、失败、跳过。
+- GITUX-02：继续保持交互式变基演练与真正执行区分。现有 Windows apply 后端兼容限制、可审查 sequence editor 机制和冲突恢复尚缺实际验证；不以普通 rebase 冒充交互式执行。
+
+新增解析和 Hook 元数据合成仓库测试候选。编译、测试、CI、真实远端/GUI 均 NOT_RUN，已提交范围禁止重复实施。

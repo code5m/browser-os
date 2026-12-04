@@ -26,6 +26,16 @@ const remoteOperation = ref<{action:string;phase:'idle'|'checking'|'executing'|'
 const loading = ref(false), writeBusy = ref(false), preview = ref<any>(null), acknowledged = ref(false);
 const pushAfterCommit = ref(false);
 const commitReceipt=ref<{state:string;message:string}|null>(null);
+const hookStatus=ref<{name:string;state:string}[]|null>(null);
+const hookStatusLabels:Record<string,string>={configured:'已配置（是否实际执行待核实）',not_configured:'未配置',non_executable:'无执行权限（预计跳过，未实际执行）',unknown:'未知 / 目录不在授权仓库内'};
+async function inspectHooks(){
+  if(blocked.value||!source.value)return;
+  const gen=generation;hookStatus.value=null;
+  try{
+    const data=await read({action:'commit_hook_status'});
+    if(data&&gen===generation)hookStatus.value=data.hooks||[];
+  }catch(e){if(gen===generation)error.value=friendly(e);}
+}
 const rebasePlan=ref<any>(null);
 const planRows=ref<{oid:string;summary:string;action:string;description:string}[]>([]);
 const selected = ref<string[]>([]), activeFile = ref(''), staged = ref(false);
@@ -592,13 +602,23 @@ async function prepare(action:string,extras:Record<string,unknown>={}) {
     previewSource=key;preview.value=next;acknowledged.value=false;
   }catch(e){if(['commit','amend'].includes(action))pushAfterCommit.value=false;if(['fetch','update','push'].includes(action)) remoteOperation.value={action,phase:'error',message:friendly(e)};error.value=friendly(e);}finally{loading.value=requestCount>0;}
 }
+async function verifyPushPreview(){
+  const job=preview.value;
+  if(!job||job.action!=='push'||blocked.value||!source.value)return;
+  const key=sourceIdentity(source.value),gen=generation;
+  // Cancel old one-shot ticket before producing the new network-verified one.
+  await cancelPreview();
+  if(gen!==generation||!source.value||sourceIdentity(source.value)!==key||preview.value)return;
+  await prepare('push',{other:'verify_remote'});
+}
 async function confirm(){
   const job=preview.value;
   if(!job||writeBusy.value||!acknowledged.value||!source.value||sourceIdentity(source.value)!==previewSource)return;
   if(job.action==='branch_create'&&!job.start_oid){error.value='分支起点尚未确认，请重新生成预览。';return;}
+  if(job.action==='push'&&job.push_plan?.remote_verified&&job.push_plan.state!=='known'){error.value='远端核实后的清单不完整或不满足普通推送条件，请先整合或重新预览。';return;}
   const shouldPushAfterCommit = pushAfterCommit.value && ['commit','amend'].includes(job.action);
   const isCommit=['commit','amend'].includes(job.action);
-  if(isCommit)commitReceipt.value={state:'执行中',message:'由原有 Git 提交流程执行；不额外运行脚本。'};
+  if(isCommit){hookStatus.value=null;commitReceipt.value={state:'执行中',message:'由原有 Git 提交流程执行；不额外运行脚本。'};}
   writeBusy.value=true;error.value='';preview.value=null;
   if (['fetch','update','push'].includes(job.action)) remoteOperation.value={action:job.action,phase:'executing',message:`正在执行${labels[job.action]}…`};
   try{
@@ -652,7 +672,7 @@ function handleCommitMenuPointer(event: PointerEvent) {
 // Invalidate synchronously so an action in the same event cannot reuse old state.
 function resetSourceContext() {
   generation++; detailGeneration++; logGeneration++;
-  commitReceipt.value=null;rebasePlan.value=null;planRows.value=[];
+  commitReceipt.value=null;hookStatus.value=null;rebasePlan.value=null;planRows.value=[];
   clearComparisonPins();search.value='';author.value='';dateFilter.value='';exactHashResult.value=false;
   void cancelPreview(); previewSource='';
   pane.value=defaultPane();
@@ -724,7 +744,10 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
   <details v-if="pane==='changes'&&info" class="git-extra-panel" aria-label="提交检查">
     <summary>提交检查与上次结果</summary>
     <ul><li v-for="check in commitChecks" :key="check.label">{{check.ok?'通过':'待处理'}} · {{check.label}}</li></ul>
-    <p>Git hooks：未独立核实；不会额外执行脚本或跳过现有门禁。</p>
+    <p>Git hooks：仅检查配置元数据，不执行脚本、不读取脚本内容、不跳过已有门禁。</p>
+    <button type="button" :disabled="blocked||!!preview" @click="inspectHooks">核对当前仓库 Hook 配置</button>
+    <ul v-if="hookStatus"><li v-for="hook in hookStatus" :key="hook.name"><code>{{hook.name}}</code> · {{hookStatusLabels[hook.state]||'未知'}}</li></ul>
+    <p>单个 Hook 的通过、失败和实际跳过仍未获得独立运行回执；整体提交成功不能代替它。</p>
     <p v-if="commitReceipt">上次提交：{{commitReceipt.state}} · {{commitReceipt.message}}</p><p v-else>尚未执行提交。</p>
   </details>
   <details v-if="pane==='log'&&info" class="git-extra-panel" aria-label="交互式变基计划">
@@ -744,7 +767,16 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
       <p v-if="!planRows.length">没有需要变基的本地提交。</p>
     </template>
   </details>
-  <section v-if="preview" class="preview" aria-label="Git 写入预览"><strong>确认{{labels[preview.action]||preview.action}}</strong><p>{{preview.root}} · {{preview.target||''}} · {{preview.scope==='whole_worktree_including_untracked'?'整个仓库，包含未跟踪文件':'仅明确指定的操作范围'}}</p><p v-if="preview.action==='branch_create'" class="hint">分支起点：{{preview.start_oid||'未确认'}}（不自动切换或推送）</p><p v-if="preview.action==='update'" class="hint">Update 策略：{{updateStrategy}}；确认后才会执行对应整合方式。</p><div v-if="preview.action==='push'"><p>目标 origin · 源 {{preview.push_plan?.source_ref||'未核实'}} · {{preview.push_plan?.source_oid||'未核实'}}</p><p>本地跟踪引用 {{preview.push_plan?.upstream_ref||'未核实'}} · {{preview.push_plan?.upstream_oid||'未核实'}}</p><p v-if="preview.push_plan?.state==='known'">本地待发提交 {{preview.push_plan.commits.length}} 笔（0 笔表示相对本地上游为空）。</p><ol v-if="preview.push_plan?.state==='known'"><li v-for="row in preview.push_plan.commits" :key="row.oid"><code>{{row.oid.slice(0,12)}}</code> {{row.summary}}</li></ol><p v-else>{{preview.push_plan?.reason||'待发提交尚未核实。'}}</p><p class="hint">这里只比较本地引用，没有读取实时远端；确认时重新核对票据，Git 最终结果以实际回执为准。</p></div><p v-if="preview.action==='update'&&incomingCount===0" class="hint">没有待更新提交；确认后仍会执行 {{updateStrategy}} 校验。</p><p>有效期 {{preview.expires_in_seconds}} 秒；HEAD、暂存区或工作区变化后拒绝执行。</p><pre v-if="preview.scope!=='whole_worktree_including_untracked'&&preview.paths?.length">{{preview.paths.join('\n')}}</pre><p v-if="preview.message">{{preview.message}}</p><label><input v-model="acknowledged" type="checkbox"/>我已检查目标、范围和改动，确认执行。</label><button :disabled="writeBusy||!acknowledged||(preview.action==='branch_create'&&!preview.start_oid)" @click="confirm">确认执行</button><button :disabled="writeBusy" @click="cancelPreview">取消预览</button></section>
+  <section v-if="preview" class="preview" aria-label="Git 写入预览"><strong>确认{{labels[preview.action]||preview.action}}</strong><p>{{preview.root}} · {{preview.target||''}} · {{preview.scope==='whole_worktree_including_untracked'?'整个仓库，包含未跟踪文件':'仅明确指定的操作范围'}}</p><p v-if="preview.action==='branch_create'" class="hint">分支起点：{{preview.start_oid||'未确认'}}（不自动切换或推送）</p><p v-if="preview.action==='update'" class="hint">Update 策略：{{updateStrategy}}；确认后才会执行对应整合方式。</p><div v-if="preview.action==='push'">
+      <p>目标 origin · 源 {{preview.push_plan?.source_ref||'未核实'}} · {{preview.push_plan?.source_oid||'未核实'}}</p>
+      <p v-if="preview.push_plan?.remote_verified">远端实查 {{preview.push_plan.remote_ref}} · {{preview.push_plan.remote_branch_exists?preview.push_plan.remote_oid:'目标分支尚不存在'}}</p>
+      <p v-else>本地跟踪引用 {{preview.push_plan?.upstream_ref||'未核实'}} · {{preview.push_plan?.upstream_oid||'未核实'}}（不是实时远端）</p>
+      <button v-if="!preview.push_plan?.remote_verified" type="button" :disabled="blocked" @click="verifyPushPreview">联网核实远端并重新预览</button>
+      <p v-if="preview.push_plan?.state==='known'">{{preview.push_plan.remote_verified?'相对实时远端':'相对本地跟踪引用'}}待发提交 {{preview.push_plan.commits.length}} 笔。</p>
+      <ol v-if="preview.push_plan?.state==='known'"><li v-for="row in preview.push_plan.commits" :key="row.oid"><code>{{row.oid.slice(0,12)}}</code> {{row.summary}}</li></ol>
+      <p v-else>{{preview.push_plan?.reason||'待发提交尚未核实。'}}</p>
+      <p class="hint">{{preview.push_plan?.remote_verified?'确认时再次读取远端并核对源、目标和清单；变化则拒绝。最后一次读取与实际 Push 并非服务器原子事务。':'当前仍为本地预览，可显式联网核实。确认普通推送会联系远端；不提供强推。'}}</p>
+    </div><p v-if="preview.action==='update'&&incomingCount===0" class="hint">没有待更新提交；确认后仍会执行 {{updateStrategy}} 校验。</p><p>有效期 {{preview.expires_in_seconds}} 秒；HEAD、暂存区或工作区变化后拒绝执行。</p><pre v-if="preview.scope!=='whole_worktree_including_untracked'&&preview.paths?.length">{{preview.paths.join('\n')}}</pre><p v-if="preview.message">{{preview.message}}</p><label><input v-model="acknowledged" type="checkbox"/>我已检查目标、范围和改动，确认执行。</label><button :disabled="writeBusy||!acknowledged||(preview.action==='branch_create'&&!preview.start_oid)||(preview.action==='push'&&preview.push_plan?.remote_verified&&preview.push_plan.state!=='known')" @click="confirm">确认执行</button><button :disabled="writeBusy" @click="cancelPreview">取消预览</button></section>
   <div v-if="info" class="workspace" :class="{ 'history-layout': pane === 'log' }" :style="pane==='log' ? historyLayoutStyle : undefined">
     <template v-if="pane==='changes'">
       <aside id="git-file-pane" class="files"><div class="toolbar"><strong>文件</strong><button :disabled="blocked" @click="selected=[]">清空选择</button></div><p class="hint">同一文件可同时有已暂存和未暂存改动。</p><section v-for="group in groups" :key="group.id"><h4>{{group.name}}（{{group.files.length}}）</h4><label v-for="entry in group.files" :key="entry.path" class="file-row" :class="{active:activeFile===entry.path}"><input type="checkbox" :checked="selected.includes(entry.path)" :disabled="writeBusy" @change="toggle(entry.path)"/><button :title="entry.path" :disabled="blocked" @click="openFile(entry.path,group.id==='index')">{{entry.path}}</button><small>{{entry.index}}{{entry.worktree}}</small></label></section><p v-if="!groups.length">工作区干净。</p></aside>
