@@ -174,3 +174,9 @@ Git Log：筛选与提交表 → 改动文件 → Diff / 提交详情
 ## 2026-12-05 00:15 北京 · 独立复核补记（dot）
 
 - **GITUX-16 修复后独立复核：6 个合成按键场景通过，安装版仍 NOT_RUN。** [当前处理函数](https://github.com/code5m/browser-os/blob/51c56f9138ea2f7d8bf6022a59193814ac4a1d2a/src/capabilities/git/ui/GitStudio.vue#L701-L734)：筛选输入、文件按钮、Git 外部的方向键以及文本框 Ctrl+D 都未被拦截；提交行方向键只定位下一提交，Diff 容器 Ctrl+D 切换展示。此回执仅为抽取函数的合成事件，不代表真实 WebView、Tab 顺序或 Windows/Linux 安装版通过。
+
+## 2026-12-05 00:40 北京 · Log 历史范围与空态（dot）
+
+- [ ] **GITUX-05 补验收 · P1 · 功能 / 交互 / UI · 重要性高 · 难度中：让用户分得清空仓、筛选无结果和浅克隆边界。** [IDEA Log](https://www.jetbrains.com/help/idea/log-tab.html)将分支范围、提交列表、文件与详情分区，筛选语义有明确上下文；未验证 IDEA 或 [Rebased 1.1.24](https://github.com/DetachHead/rebased/releases/tag/1.1.24) 对浅克隆或未提交仓的具体空态，不把建议冒充竞品已有行为。[Git 文档](https://git-scm.com/docs/git-rev-parse#Documentation/git-rev-parse.txt---is-shallow-repository)提供只读浅克隆识别。
+  - **BrowserOS 证据：** [原生 status](https://github.com/code5m/browser-os/blob/f480ea5c9a95ab32247b1f943996ff0246ba5d7f/src-tauri/src/capabilities/git/studio.rs#L1011-L1033)已给出未产生当前分支提交时的 `(unborn)` 与空 HEAD，但不提供浅克隆标志；当前分支无提交也不等于其他引用无历史。[Log 原生读取](https://github.com/code5m/browser-os/blob/f480ea5c9a95ab32247b1f943996ff0246ba5d7f/src-tauri/src/capabilities/git/studio.rs#L1097-L1144)无指定修订时默认查本地所有引用，查询失败另有错误码。[前端结果](https://github.com/code5m/browser-os/blob/f480ea5c9a95ab32247b1f943996ff0246ba5d7f/src/capabilities/git/ui/GitStudio.vue#L969-L973)把成功回传的空列表统一显示为“没有符合条件的提交”，未解释空原因或本地历史边界；未证明所有空仓都会成功回空列表。
+  - **建议验收：** 在 IDEA 类似的提交列表区域保留范围与筛选上下文。隔离夹具分别核对①无可读提交的全新仓库②当前分支未提交、其他本地引用仍有历史③普通仓库筛选无结果，`Tab` 可到“清除筛选”、`Enter` 执行后保留本仓范围④浅克隆可有结果也可无结果，两种均明确“只包含已下载的历史”，不把未下载历史说成不存在⑤原生失败保留错误状态，不落成正常空态。换仓后迟到回执不得带回旧仓提示；选中分支只筛选、不自动检出。不给仓库自动 Fetch、深化克隆或写入；不改变现有授权和分页。源码检查，安装版 Windows/Linux 与竞品实机均 NOT_RUN；执行、复核人待登记。
