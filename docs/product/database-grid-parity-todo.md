@@ -2,6 +2,12 @@
 
 认领、决策和审核统一登记到 [BrowserOS Agent 需求与任务总入口](agent-intake-todo.md)。
 
+## 2026-12-04 · 首批验收更新（dot，16:40 北京）
+
+- **DBUX-01/02 · 代码候选，父项开放。** [实现候选](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749) 已把本地筛选提示放到控件旁，并能限定某一列；表数据另标数据库端。尚无安装版回执，多列排序未完成。不因提示上线而宣称查询范围已全量验收。
+- **DBUX-05 · 代码候选，仍有范围决策。** [当前面板](https://github.com/code5m/browser-os/blob/4bc9dd81eed669eff891085fb99cf424f29063f7/src/capabilities/database/ui/DatabaseOutput.vue#L162-L175) 已在操作前显示已匹配行数、原始列数和隐藏列数量。[复制和下载使用的范围](https://github.com/code5m/browser-os/blob/4bc9dd81eed669eff891085fb99cf424f29063f7/src/capabilities/database/ui/DatabaseOutput.vue#L118-L134) 仍是已加载且匹配的全部行、全部原始列，不按可见列投影或当前页截取。因此本次不能关单。**建议待决策**：默认不含隐藏列，含隐藏列需显式选择；区分当前页与已加载匹配结果，暂不增加全库范围。
+- 独立验收：合成 52 行、其中 51 行匹配、两列可见和一列隐藏备注。分别核对复制与文件：当前页仅 50 行，已加载匹配结果 51 行；默认不带隐藏字段，明确选择后才包含；换结果或连接不沿用旧范围。全部 **NOT_RUN**，无已验收记录。
+
 阅读图解：[数据库工作区与交互场景](browseros-ui-visual-guide-20261204.md)。图为设计示意，验收 NOT_RUN。
 
 首轮：2026-12-03；BrowserOS 源码基线 `4e7d9754e323189126c7bb0bd8d8a839e8043ed0`。

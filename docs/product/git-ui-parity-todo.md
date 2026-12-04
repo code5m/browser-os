@@ -2,6 +2,12 @@
 
 认领、决策和审核统一登记到 [BrowserOS Agent 需求与任务总入口](agent-intake-todo.md)。
 
+## 2026-12-04 · 首批验收更新（dot，16:40 北京）
+
+- **GITUX-01 · 已有源码候选，待独立审核。** [实现候选](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749) 已将预览解析出的选中提交绑定到创建命令：[界面传入选择](https://github.com/code5m/browser-os/blob/4bc9dd81eed669eff891085fb99cf424f29063f7/src/capabilities/git/ui/GitStudio.vue#L459-L467)、[原生固定起点](https://github.com/code5m/browser-os/blob/4bc9dd81eed669eff891085fb99cf424f29063f7/src-tauri/src/capabilities/git/studio.rs#L1113-L1123)、[执行时必须使用该起点](https://github.com/code5m/browser-os/blob/4bc9dd81eed669eff891085fb99cf424f29063f7/src-tauri/src/capabilities/git/studio.rs#L1314-L1318)。原「只传分支名」描述保留为实现前问题，不再当作当前实现。源码含回归用例，不代表执行过。
+- 验收仍需要：同一临时仓库选旧提交 A（当前 HEAD B），新引用指向 A、HEAD 与工作区不变；分别核对历史行、分支行、工具栏三种入口的实际起点，取消不创建、换仓及旧预览不生效。分支行与工具栏的行为未做桌面复核；不默认等同历史行。全部 **NOT_RUN**，不关闭 P0。
+- **GITUX-03 · 代码候选待审核。** [现有实现](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749) 根据合并、变基、挑拣当前状态显示合法操作；还缺两处冲突、继续/中止、重新进面板的安装版验收。其他编号与审批状态不变。
+
 阅读图解：[Git 工作区与交互场景](browseros-ui-visual-guide-20261204.md)。图为设计示意，验收 NOT_RUN。
 
 首轮：2026-12-03；BrowserOS 源码基线 `4e7d9754e323189126c7bb0bd8d8a839e8043ed0`。
