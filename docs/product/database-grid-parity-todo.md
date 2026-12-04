@@ -169,3 +169,7 @@
 - [ ] **DBUX-18 · P1 · 重要性高 · 难度中：从工作页反向定位左侧对象。** 当前 [对象树](https://github.com/code5m/browser-os/blob/350d4eea55b01688ee59ca7baf092df59d9e0102/src/capabilities/database/ui/DatabasePanel.vue#L534-L565)能搜表和视图并打开编辑器，DBUX-11 已记录正向导航；缺少从当前表页返回并指出其真实来源的对应入口。建议一条「在对象树显示」：用连接 ID＋对象限定身份，不靠可见名称猜测；定位不静默切换 SQL 会话。验收：在两连接创建同名表，打开第二个后反向定位第二个；树折叠或过滤挡住目标时提示并可恢复原搜索；键盘退出返回调用处。
 
 **布局与性能验收建议（NOT_RUN）**：Windows/Linux 同 SHA、同硬件与窗口尺寸（1280×800 和 1536×864），在两连接、100 个对象、三张查询页的合成库记录找表、回源、切页用时。测量用户输入到可见反馈与实际查询响应分开；建议本地切页/还原焦点 p95 ≤ 150 ms，连做 20 次无焦点跳失、无请求串页。该数字是待验收目标，不是竞品实测或当前成绩。提出人 dot；执行人与独立验收人待指派。
+
+### 23:21 独立复核补记（北京时间）
+
+- **DBUX-16｜同一批次内往返也要保留位置。** [结果切换](https://github.com/code5m/browser-os/blob/79228e6e27e22a103bb0ffd33a093e906f25c54c/src/capabilities/database/state/useDatabaseStore.ts#L656-L661)直接替换当前结果，[监听](https://github.com/code5m/browser-os/blob/79228e6e27e22a103bb0ffd33a093e906f25c54c/src/capabilities/database/ui/DatabaseOutput.vue#L94-L100)因此清除筛选、排序、页码和选区；[结果编号按钮](https://github.com/code5m/browser-os/blob/79228e6e27e22a103bb0ffd33a093e906f25c54c/src/capabilities/database/ui/DatabaseOutput.vue#L226-L229)未暴露当前选中状态。补验收：同一批次结果 1 → 2 → 1 不重跑 SQL，各自还原筛选、滚动、排序和有效数据选区；重新执行后才清旧选区，键盘或读屏能获知当前结果编号。源码证据；安装版 NOT_RUN。

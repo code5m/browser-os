@@ -158,3 +158,7 @@ Git Log：筛选与提交表 → 改动文件 → Diff / 提交详情
 - [ ] **GITUX-16 · P1 · 重要性高 · 难度中：键盘在提交表、文件列表和 Diff 之间各走各的。** 当前已有 [Log 方向键、Diff 切换键](https://github.com/code5m/browser-os/blob/350d4eea55b01688ee59ca7baf092df59d9e0102/src/capabilities/git/ui/GitStudio.vue#L699-L722)及 [上一／下一变更文件](https://github.com/code5m/browser-os/blob/350d4eea55b01688ee59ca7baf092df59d9e0102/src/capabilities/git/ui/GitStudio.vue#L895-L906)；现有按键处理按 Log 工作区状态分支，未在该函数中排除筛选输入和 Diff 内部焦点，需做键盘回归。建议按焦点收敛快捷键，提供下一差异、从 Diff 回选中文件、从文件回选中提交；不重写现有 Diff。验收：输入框方向键仍编辑，文件列表方向键不切提交，Diff 中能定位下一处且返回后保持原滚动；键位以当前平台为准并可查看，不硬编码覆盖浏览器和系统快捷键。
 
 **实际操作验收建议（NOT_RUN）**：同一 SHA 在 Windows/Linux 用 100 笔提交、20 个变化文件的临时仓库，记录 Commit → Log → 文件 → Diff → 返回，以及筛选/折叠、清除和换仓表现；连续 20 次不丢选区、不触发无关写操作。建议本地键盘焦点/切换反馈 p95 ≤ 150 ms，真正 Git 读回时长单列，禁止以加载动画代替结果，禁止先报性能达标。提出人 dot；执行人与独立验收人待指派。
+
+### 23:21 独立复核补记（北京时间）
+
+- **GITUX-16｜缩小焦点验收范围。** [按键处理](https://github.com/code5m/browser-os/blob/79228e6e27e22a103bb0ffd33a093e906f25c54c/src/capabilities/git/ui/GitStudio.vue#L699-L722)在 [窗口级注册](https://github.com/code5m/browser-os/blob/79228e6e27e22a103bb0ffd33a093e906f25c54c/src/capabilities/git/ui/GitStudio.vue#L750-L754)。独立复核用合成事件调用处理函数：INPUT、文件 BUTTON 上的 ArrowDown 都被拦截并切换提交；TEXTAREA 的 Ctrl+D 同样被拦截、切换了 Diff 展示。只证明处理函数行为，Windows/Linux 安装版焦点 NOT_RUN。补验收：分别聚焦文件筛选、文件行、提交表，只有提交表方向键应切换提交；文本框 Ctrl+D 不应切换 Diff，Diff 焦点下再验证显式快捷键。不得削弱操作保护。
