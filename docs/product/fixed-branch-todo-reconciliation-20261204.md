@@ -131,3 +131,31 @@ PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白
 - `b4b502e` GITUX-02：变基写入观察与恢复票据。
 
 独立验收状态：NOT_RUN。Windows/macOS 交互式 Rebase、真实数据库与资源性能、Agent 真模型审批执行/恢复及跨平台安装仍未结案；禁止将本次源码提交或测试夹具当作实际通过。设备离线，未运行编译、测试、CI、安装或真实远端推送测试。
+
+
+## 2026-12-04 下载与定时任务体验整改（用户明确要求）
+
+统一分支 `ci/browseros-v2-final-20261127`。以下勾选只代表对应**源码范围已交付**，不等于 CODE_PASS、GUI_PASS 或正式结案。真实运行、跨平台与安装验收均 NOT_RUN。禁止重复实施已提交范围，复核发现真实缺陷时只重新打开对应子项。
+
+| ID | 源码状态与证据 | 剩余验收或范围 |
+|---|---|---|
+| DLUX-01 | [x] 圆形下载图标移至右侧、明暗主题、焦点、Esc 收起：[2af3aa4](https://github.com/code5m/browser-os/commit/2af3aa4510c1c609e67a1607753e2e1a40820ec4) | 普通/紧凑窗口和真机 GUI |
+| DLUX-02 | [x] Chrome 风格正常布局流卡片、来源选择和诊断折叠，同上 | WebView 实际几何同步；全宿主聚合仍待设计 |
+| DLUX-03 | [x] 文件图标、名称、字节格式化、真实确定进度，同上 | 原生进度/未知值验收 |
+| DLUX-04 | [x] 按原生 controls 呈现暂停/继续/取消；保留二次确认，同上 | 各平台实际支持不同，不模拟 WebKitGTK 暂停/继续 |
+| DLUX-05 | [x] 当前任务与手动保存历史的文件名搜索，同上 | 自动持久历史不在本次已交付范围 |
+| DLUX-06 | [ ] 打开文件/文件夹 | 原生现有 DTO 仅安全文件名、无受信任完整目标路径；须新增可验证的原生授权契约后实施，不拼接猜测路径 |
+| DLUX-07 | [x] 面板打开且所选来源有下载中任务时 2 秒有限轮询，单飞、隐藏/确认/失败停止；同上 | 所有宿主实时聚合、下载开始事件和原生终态验收 |
+| DLUX-08 | [x] 下载明暗色、键盘和窄窗样式候选，同上 | 实际键鼠/布局和读屏 |
+| TASKUX-01 | [x] 简洁任务管理与创建页面：[456f01f](https://github.com/code5m/browser-os/commit/456f01fa7a22f73bdfe3bbe0108d9f7bbd276abc)、[6e202cb](https://github.com/code5m/browser-os/commit/6e202cbf4b4e4732b20c6569ae412850fc58b32c) | GUI/主题/尺寸 |
+| TASKUX-02 | [x] 全部/启用/暂停、搜索、删除回执不明不移除：[456f01f](https://github.com/code5m/browser-os/commit/456f01fa7a22f73bdfe3bbe0108d9f7bbd276abc)、[9afdb8a](https://github.com/code5m/browser-os/commit/9afdb8ae776f039809e8f3129a04cd79581735b0) | 真机启停与删除 |
+| TASKUX-03 | [x] 有界中文时间短句生成草稿：[b2256a2](https://github.com/code5m/browser-os/commit/b2256a22346c79089622decd243d5a82058ed840)、[6e202cb](https://github.com/code5m/browser-os/commit/6e202cbf4b4e4732b20c6569ae412850fc58b32c) | 完整自然语言任务理解不等于时间解析；自由指令与 Agent 执行待实现 |
+| TASKUX-04 | [x] 每天、工作日、每周、时间选择及显式应用预览，同上 | 时区/DST/实际调度 |
+| TASKUX-05 | [x] 既有任务名称、目标、非敏感参数、计划和高级设置编辑界面，6e202cb | 自由 Agent 指令字段及执行契约未实现 |
+| TASKUX-06 | [x] 真实下次执行回执、本机时区/绝对时间展示，b2256a2、456f01f | 不是任意时区选择；跨时区与 DST 真机回归 |
+| TASKUX-07 | [x] 手工运行单飞、目标历史代次和加载/失败/空状态，9afdb8a、[f33920d](https://github.com/code5m/browser-os/commit/f33920d70e9faf69a2b8790c0111942c0858efde) | 后端仅已有 task_list 数组及目标 script-runs；真正按 task_id 的跨重启历史、终态与取消仍需原生接口 |
+| TASKUX-08 | [ ] Agent 定时执行 | 现有唯一 scheduler 只支持脚本/命令；需审查并扩展既有 Agent execution owner 与无人值守审批，不建立第二执行器 |
+| TASKUX-09 | [ ] 完整任务结果/通知 | 已有会话手工回执/按目标历史，不是持久 task_id 结果；通知及结果回执需原生契约，禁止模拟 |
+| TASKUX-10 | [x] 高级 Cron/补跑/重试/超时折叠，错误范围校验与受限 Cron 文案，b2256a2、6e202cb | 真实调度、参数边界、失败补偿和夏令时 |
+
+新增任务逻辑回归候选：[cd29235](https://github.com/code5m/browser-os/commit/cd29235958911f036fad763284d51e82aefb3c73)（时间短句、拒绝非法输入、手工运行单飞、删除失败及历史迟到），NOT_RUN。全部源码均未运行编译、自动化、GUI、安装及 CI。OS12、历史模块 11、Agent 真实执行等旧清单验收维持未关闭；不得把本次前端范围标为完整竞品等价。
