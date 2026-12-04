@@ -17,6 +17,7 @@ const resultViewMode=ref<ViewMode>('table');
 const transposed=ref(false);
 const exportFormat=ref('csv');
 const filter=ref('');
+const filterColumn=ref(-1);
 const page=ref(0);
 const sortColumn=ref(-1);
 const ascending=ref(true);
@@ -49,7 +50,8 @@ function displayCell(value:unknown):string {
 }
 const rows=computed(()=>{
   const needle=filter.value.toLocaleLowerCase();
-  const filtered=rawRows.value.filter(row=>row.some(cell=>String(cell??'NULL').toLocaleLowerCase().includes(needle)));
+  const matches=(cell:unknown)=>String(cell??'NULL').toLocaleLowerCase().includes(needle);
+  const filtered=rawRows.value.filter(row=>filterColumn.value<0?row.some(matches):matches(row[filterColumn.value]));
   if(sortColumn.value<0)return filtered;
   return [...filtered].sort((a,b)=>compareCells(a[sortColumn.value],b[sortColumn.value])*(ascending.value?1:-1));
 });
@@ -61,10 +63,11 @@ const textPreview=computed(()=>{
     return text.length>160000?text.slice(0,160000)+'…预览已截断；完整内容请使用“导出”。':text;
   }catch(error){return '无法生成文本预览：'+String(error);}
 });
-watch(()=>[db.activeDocument,raw.value,filter.value],()=>{
-  page.value=0;sortColumn.value=-1;hiddenColumns.value=new Set();valueEditor.value=null;
+watch(()=>[db.activeDocument,raw.value],()=>{
+  page.value=0;filter.value='';filterColumn.value=-1;sortColumn.value=-1;hiddenColumns.value=new Set();valueEditor.value=null;
   if(raw.value){resultOpen.value=true;saveResultDock();}
 });
+watch([filter,filterColumn],()=>{page.value=0;valueEditor.value=null;});
 function saveResultDock(){
   writeDock({...readDock(),output:resultHeight.value,resultOpen:resultOpen.value,resultMaximized:resultMaximized.value});
 }
@@ -161,6 +164,7 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
             <option value="markdown">Markdown</option>
           </select>
         </label>
+        <span v-if="view" class="output-status">复制／导出：{{rows.length}} 行 × {{view.columns.length}} 列（含 {{hiddenColumns.size}} 隐藏列；仅已读取筛选结果）</span>
         <button type="button" :disabled="!view" @click="copyData">复制</button>
         <button type="button" :disabled="!view" @click="downloadData">导出</button>
         <span class="output-divider"></span>
@@ -169,8 +173,11 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
         <details v-if="view" class="db-column-menu"><summary>列 ▾</summary>
           <label v-for="(column,index) in view.columns" :key="index"><input type="checkbox" :checked="!hiddenColumns.has(index)" :disabled="visibleColumns.length===1&&!hiddenColumns.has(index)" @change="toggleColumn(index)"/>{{column}}</label>
         </details>
-        <input v-model="filter" type="search" class="db-output-filter" aria-label="本地筛选已读取结果" placeholder="筛选已读取行…" />
+        <span v-if="view" class="output-status">本地筛选／排序：仅已读取 {{rawRows.length}} 行</span>
+        <select v-if="view" v-model.number="filterColumn" aria-label="本地筛选字段"><option :value="-1">所有列</option><option v-for="(column,index) in view.columns" :key="index" :value="index">{{column}}（第 {{index+1}} 列）</option></select>
+        <input v-model="filter" type="search" class="db-output-filter" aria-label="本地筛选已读取结果" placeholder="仅筛选已读取行…" />
       </nav>
+      <p v-if="view&&filter&&rows.length===0" class="output-note" role="status">当前已读取 {{rawRows.length}} 行无匹配；这不代表整个数据库无匹配。</p>
       <p v-if="notice" class="output-note" role="status">{{notice}}</p>
       <nav v-if="db.document.batchResults?.length>1" class="db-batch-tabs" aria-label="多语句执行结果"><button v-for="(_,index) in db.document.batchResults" :key="index" @click="db.selectBatchResult(index)">结果 {{index+1}}</button></nav>
       <div v-if="view" class="ide-result-content">

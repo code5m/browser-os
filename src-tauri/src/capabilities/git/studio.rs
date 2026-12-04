@@ -1110,7 +1110,12 @@ fn validate(root: &Path, input: &StudioInput) -> Result<Option<String>, String> 
             }
             Ok(None)
         }
-        "branch_create" | "checkout" | "branch_delete" => {
+        "branch_create" => {
+            is_clean(root)?;
+            branch(root, target)?;
+            Ok(Some(oid(root, input.revision.as_deref().unwrap_or("HEAD"))?))
+        }
+        "checkout" | "branch_delete" => {
             is_clean(root)?;
             branch(root, target)?;
             Ok(None)
@@ -1197,8 +1202,18 @@ fn validate(root: &Path, input: &StudioInput) -> Result<Option<String>, String> 
             let state = git2::Repository::open(root)
                 .map_err(|_| "GIT_STUDIO_REPOSITORY_MISSING")?
                 .state();
-            if state == git2::RepositoryState::Clean {
-                return Err("GIT_STUDIO_NO_OPERATION_TO_CONTINUE".into());
+            use git2::RepositoryState::*;
+            let matches_operation = match state {
+                Merge => matches!(action, "merge_continue" | "merge_abort"),
+                Rebase | RebaseInteractive | RebaseMerge => matches!(action, "rebase_continue" | "rebase_abort"),
+                CherryPick | CherryPickSequence => matches!(action, "cherry_pick_continue" | "cherry_pick_abort"),
+                _ => false,
+            };
+            if !matches_operation {
+                return Err("GIT_STUDIO_OPERATION_STATE_MISMATCH".into());
+            }
+            if action.ends_with("_continue") && status(root)?.iter().any(|entry| entry["conflicted"] == true) {
+                return Err("GIT_STUDIO_UNRESOLVED_CONFLICTS".into());
             }
             Ok(None)
         }
@@ -1296,7 +1311,10 @@ fn execute(
         "index_edit" => {
             return write_index(root, &selected[0], input.content.as_deref().unwrap_or(""))
         }
-        "branch_create" => ("git", vec!["branch".into(), target.into()]),
+        "branch_create" => (
+            "git",
+            vec!["branch".into(), target.into(), pin.ok_or("GIT_STUDIO_PIN_MISSING")?.into()],
+        ),
         "branch_delete" => ("git", vec!["branch".into(), "-d".into(), target.into()]),
         "checkout" => ("git", vec!["switch".into(), target.into()]),
         "tag_create" => (
@@ -1641,7 +1659,7 @@ pub async fn git_studio_preview(
     tauri::async_runtime::spawn_blocking(move||{
         let root=resolve(&app,&source)?;let runtime=app.state::<GitStudioRuntime>();if runtime.active.lock().map_err(|_|"GIT_STUDIO_LOCK_FAILED")?.contains_key(&root){return Err("GIT_STUDIO_REPOSITORY_BUSY".into());}
         let remote_pin=validate(&root,&input)?;let fingerprint=snapshot(&root)?;let id=uuid::Uuid::new_v4().to_string();let mut tickets=runtime.tickets.lock().map_err(|_|"GIT_STUDIO_LOCK_FAILED")?;tickets.retain(|_,t|t.expires>Instant::now());if tickets.len()>=32{return Err("GIT_STUDIO_PREVIEW_LIMIT".into());}
-        let reply=json!({"job_id":id,"root":root,"action":input.action,"paths":input.paths,"target":input.target,"message":input.message,"expires_in_seconds":300,"requires_confirmation":true,"scope":if input.action=="stash_save"{"whole_worktree_including_untracked"}else{"explicit_operation"}});
+        let reply=json!({"job_id":id,"root":root,"action":input.action,"paths":input.paths,"target":input.target,"message":input.message,"expires_in_seconds":300,"requires_confirmation":true,"scope":if input.action=="stash_save"{"whole_worktree_including_untracked"}else{"explicit_operation"},"start_oid":if input.action=="branch_create"{remote_pin.as_deref()}else{None}});
         tickets.insert(id,Ticket{source,input,fingerprint,root,expires:Instant::now()+Duration::from_secs(300),remote_pin});Ok(reply)
     }).await.map_err(|_|"GIT_STUDIO_WORKER_FAILED".to_string())?
 }
@@ -1835,6 +1853,31 @@ mod tests {
         path
     }
     #[test]
+    fn branch_creation_pins_selected_commit_without_switching_head() {
+        let root = fixture();
+        let initial = oid(&root, "HEAD").unwrap();
+        fs::write(root.join("a.txt"), "second\n").unwrap();
+        git(&root, &["add", "--", "a.txt"]).unwrap();
+        git(&root, &["commit", "-m", "second"]).unwrap();
+        let head = oid(&root, "HEAD").unwrap();
+        let input = StudioInput {
+            action: "branch_create".into(),
+            target: Some("from-history".into()),
+            revision: Some(initial.clone()),
+            ..Default::default()
+        };
+        let pin = validate(&root, &input).unwrap();
+        assert_eq!(pin.as_deref(), Some(initial.as_str()));
+        assert_eq!(
+            execute(&root, &input, pin.as_deref(), &AtomicBool::new(false)).unwrap()["success"],
+            true
+        );
+        assert_eq!(oid(&root, "from-history").unwrap(), initial);
+        assert_eq!(oid(&root, "HEAD").unwrap(), head);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn commit_history_returns_real_changed_paths_and_per_file_diffs() {
         let root = fixture();
         let initial = git(&root, &["rev-parse", "HEAD"])
@@ -2019,6 +2062,9 @@ mod tests {
         git(&root, &["add", "--", "a.txt"]).unwrap();
         git(&root, &["commit", "-m", "base changes"]).unwrap();
         assert!(git(&root, &[operation, "incoming"]).is_err());
+        let wrong = if continuation == "merge_continue" { "rebase_abort" } else { "merge_abort" };
+        assert!(validate(&root, &StudioInput { action: wrong.into(), ..Default::default() }).is_err());
+        assert!(validate(&root, &StudioInput { action: continuation.into(), ..Default::default() }).is_err());
         fs::write(root.join("a.txt"), "resolved a\n").unwrap();
         git(&root, &["add", "--", "a.txt"]).unwrap();
         let before = snapshot(&root).unwrap();

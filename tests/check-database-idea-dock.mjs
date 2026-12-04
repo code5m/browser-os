@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {KEY, normalizeDock, readDock, writeDock, resizedWidth, resizedOutput, markdownResult} from '../src/capabilities/database/model/ideaDock.mjs';
 import {exportRows, assertLosslessQueryExport} from '../src/capabilities/database/model/studioSql.mjs';
-import {projectTableRows, tableTextPreview} from '../src/capabilities/database/model/studioTable.mjs';
+import {projectTableRows, tableTextPreview, tableChanges, restoreInsertDefault, insertValueLabel} from '../src/capabilities/database/model/studioTable.mjs';
 import {decodeDbRows, projectTableRows as projectRawRows} from '../src/capabilities/database/model/resultProjection.mjs';
 assert.equal(normalizeDock().side,'right');
 assert.deepEqual(normalizeDock({side:'unsafe',navigator:Infinity,output:9000}),{side:'right',navigator:268,inspector:258,output:750,resultOpen:true,resultMaximized:false});
@@ -59,6 +59,14 @@ assert.deepEqual(projectTableRows({page:{table:{columns:[{name:'id'}]}},edits:{}
   {id:'2',key:'row:2',status:'unchanged',values:['2']}
 ],'second display page does not repeat inserted drafts');
 
+const defaultDraft={page:{table:{columns:[{name:'id'},{name:'note'}]},rows:[]},edits:{},removed:[],inserts:[{id:'new',values:{id:'7',note:'DEFAULT'}}]};
+assert.equal(insertValueLabel(defaultDraft.inserts[0].values,'note'),'"DEFAULT"（文本）');
+assert.equal(restoreInsertDefault(defaultDraft,'new','note'),true);
+assert.deepEqual(tableChanges(defaultDraft),[{action:'insert',row_id:null,values:{id:'7'}}]);
+assert.equal(insertValueLabel(defaultDraft.inserts[0].values,'note'),'DEFAULT（数据库默认值）');
+assert.equal(insertValueLabel({note:null},'note'),'NULL');
+assert.equal(insertValueLabel({note:''},'note'),'（空字符串）');
+assert.equal(restoreInsertDefault(defaultDraft,'missing','note'),false);
 const panel=readFileSync('src/capabilities/database/ui/DatabasePanel.vue','utf8');
 const workspace=readFileSync('src/capabilities/database/ui/DatabaseWorkspace.vue','utf8');
 const output=readFileSync('src/capabilities/database/ui/DatabaseOutput.vue','utf8');

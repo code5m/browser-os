@@ -291,6 +291,10 @@ ok(parsed.rows.some(row => row.removed && row.added && row.before === "old value
 ok(parsed.rows.some(row => row.kind === "context" && row.beforeLine === 1 && row.afterLine === 1), "context line number derived from hunk header");
 ok(parseUnifiedPatch(patch, 3).truncated, "large patch bounded by row cap");
 ok(studioSource.includes('v-for="group in groups"') && studioSource.includes("selected.length"), "Git Studio grouped changes and explicit commit scope are visible");
+ok(studioSource.includes('preview.start_oid') && studioSource.includes('分支起点'), "branch creation preview displays the native pinned commit");
+ok(studioSource.includes('v-for="op in operationActions"') && studioSource.includes('unresolvedConflicts.length'), "only active operation actions and unresolved conflict count are displayed");
+ok(studioSource.includes('Stash 整仓') && studioSource.includes('不局限于已勾选文件'), "whole worktree stash scope is explicit before preview");
+ok(studioSource.includes('writeIdeaMetadata" type="checkbox" disabled') && studioSource.includes('indexEnabled" type="checkbox" disabled'), "not connected preferences cannot be mistaken for enabled functionality");
 
 section("File-manager Git path intent is ephemeral and shared with Git History");
 const localNavigation=await import(ROOT+"src/composables/gitLocalNavigation.ts");

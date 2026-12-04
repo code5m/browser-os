@@ -50,6 +50,22 @@ export function projectTableRows(document, rows = document?.page?.rows ?? [], in
   return projected;
 }
 
+/** Restore an inserted field to database-default semantics without modifying adjacent fields. */
+export function restoreInsertDefault(document, id, column) {
+  const row = document?.inserts?.find(item => item.id === id);
+  if (!row || !document?.page?.table?.columns?.some(item => item.name === column && !item.generated && !item.binary)) return false;
+  delete row.values[column];
+  return true;
+}
+export function insertValueLabel(values, column) {
+  if (!Object.prototype.hasOwnProperty.call(values, column)) return 'DEFAULT（数据库默认值）';
+  const value = values[column];
+  if (value === null) return 'NULL';
+  if (value === '') return '（空字符串）';
+  if (value === 'DEFAULT') return '"DEFAULT"（文本）';
+  return String(value).slice(0,240);
+}
+
 export function tableChanges(document) {
   const page = document.page;
   if (!page) return [];

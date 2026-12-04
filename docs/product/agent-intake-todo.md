@@ -9,13 +9,43 @@
 
 ## 待决策与验收队列
 
-以下为首批入口，不代表已认领或已批准。更新条目时写实际身份和时间，不用角色名冒充人员。
+以下覆盖两份专项清单的全部 22 个主项及既有子项。依据用户 2026-12-04 在聊天中要求全面优化，本次只提供已有明确问题的增量源码候选；不代签正式决策、独立审核或结案。其余设计和权限决策仍开放。基线 `e96406ee5101f95f1ed2b61c2286584c37ee4832`；编译、自动检查、桌面和安装版均 `NOT_RUN`，不勾专项完成项。
 
 | 编号 | 事项／证据 | 优先级 | 难度 | 重要性 | 状态 | 认领人／时间 | 指定决策人 | 独立审核人 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| GITUX-01 | [从所选提交创建分支](git-ui-parity-todo.md)：界面所选提交与实际起点需一致 | P0 | 中 | 高 | 待决策 | — | 待指定 | 待指定 |
+| GITUX-01 | [从所选提交创建分支](git-ui-parity-todo.md)：界面所选提交与实际起点需一致 | P0 | 中 | 高 | 代码候选，待审核 | ChatGPT（本次源码候选） | 待指定 | 待指定 |
 | DBUX-01 / 05 子项 | [查询失败时保留生效条件和旧结果](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e)；其余范围提示和导出建议仍开放 | P1 | 中 | 高 | 代码已提交，待独立验收 | dot（已有实现） | 不追填 | 待指定 |
-| GITUX-03 | [冲突页面只显示当前操作可用的动作](git-ui-parity-todo.md) | P1 | 高 | 高 | 待决策 | — | 待指定 | 待指定 |
+| GITUX-03 | [冲突页面只显示当前操作可用的动作](git-ui-parity-todo.md) | P1 | 高 | 高 | 代码候选，待审核 | ChatGPT（本次源码候选） | 待指定 | 待指定 |
+| DBUX-01 | [查询范围提示](database-grid-parity-todo.md) | P1 | 中 | 高 | 代码候选，待审核 | ChatGPT（本次源码候选） | 待指定 | 待指定 |
+| DBUX-02 | [按列筛选；多列排序待补齐](database-grid-parity-todo.md) | P1 | 高 | 中 | 部分源码候选，父项开放 | ChatGPT（本次源码候选） | 待指定 | 待指定 |
+| DBUX-03 | [键盘网格焦点](database-grid-parity-todo.md) | P1 | 高 | 高 | 待决策 | — | 待指定 | 待指定 |
+| DBUX-04 | [草稿／事务状态及单格撤销](database-grid-parity-todo.md) | P1 | 高 | 高 | 待决策 | — | 待指定 | 待指定 |
+| DBUX-05 | [复制与导出范围；选区待补齐](database-grid-parity-todo.md) | P1 | 中 | 高 | 部分源码候选，父项开放 | ChatGPT（本次源码候选） | 待指定 | 待指定 |
+| DBUX-06 | [列管理](database-grid-parity-todo.md) | P2 | 高 | 中 | 待决策 | — | 待指定 | 待指定 |
+| DBUX-07 | [独立值／记录面板](database-grid-parity-todo.md) | P2 | 中 | 中 | 待决策 | — | 待指定 | 待指定 |
+| DBUX-08 | [分页及滚动](database-grid-parity-todo.md) | P2 | 高 | 中 | 待决策 | — | 待指定 | 待指定 |
+| DBUX-09 | [SQL 来源](database-grid-parity-todo.md) | P1 | 中 | 中 | 待决策 | — | 待指定 | 待指定 |
+| DBUX-10 | [新行单格恢复 DEFAULT；桌面及数据库结果待验收](database-grid-parity-todo.md) | P1 | 中 | 高 | 代码候选，待审核 | ChatGPT（本次源码候选） | 待指定 | 待指定 |
+| DBUX-11 | [对象树键盘导航](database-grid-parity-todo.md) | P1 | 中 | 中 | 待决策 | — | 待指定 | 待指定 |
+| GITUX-02 | [交互式 Rebase](git-ui-parity-todo.md) | P1 | 高 | 中 | 待决策 | — | 待指定 | 待指定 |
+| GITUX-04 | [哈希定位](git-ui-parity-todo.md) | P1 | 中 | 高 | 待决策 | — | 待指定 | 待指定 |
+| GITUX-05 | [跨页历史筛选](git-ui-parity-todo.md) | P1 | 中 | 高 | 待决策 | — | 待指定 | 待指定 |
+| GITUX-06 | [Stash 整仓范围](git-ui-parity-todo.md) | P1 | 中 | 高 | 代码候选，待审核 | ChatGPT（本次源码候选） | 待指定 | 待指定 |
+| GITUX-07 | [提交检查](git-ui-parity-todo.md) | P2 | 中 | 中 | 待决策 | — | 待指定 | 待指定 |
+| GITUX-08 | [窄窗／键盘布局](git-ui-parity-todo.md) | P2 | 中 | 中 | 待决策 | — | 待指定 | 待指定 |
+| GITUX-09 | [Push 提交明细](git-ui-parity-todo.md) | P1 | 中 | 高 | 待决策 | — | 待指定 | 待指定 |
+| GITUX-10 | [跨页比较端点](git-ui-parity-todo.md) | P2 | 中 | 中 | 待决策 | — | 待指定 | 待指定 |
+| GITUX-11 | [未接通偏好禁用](git-ui-parity-todo.md) | P2 | 中 | 中 | 代码候选，待审核 | ChatGPT（本次源码候选） | 待指定 | 待指定 |
+
+## 界面专项实施说明（2026-12-04）
+- GITUX-01：复用现有 revision 和预览票据 pin，分支起点显示准确提交；增加临时仓库回归。
+- GITUX-03：界面按真实操作状态收口按钮，原生校验匹配操作并拒绝未解决冲突的继续请求；测试覆盖错误操作和未解决状态。
+- GITUX-06：在操作入口明确整仓含未跟踪文件；确认中不把选中文件误显示为整仓作用范围。
+- GITUX-11：未接通的两个偏好开关禁用并说明；不新增原生权限。
+- DBUX-01/02：本地筛选范围靠近控件，支持指定列，空结果不暗示全库无匹配；保留排序和列显隐。多列排序仍开放。
+- DBUX-05：复制及导出前展示真实行列数量、隐藏列和草稿边界；选区导出仍开放。
+- DBUX-10：新行可单格恢复未赋值，保留邻列；表格明确区别默认值、NULL、空串及文本 DEFAULT。其他视图和实际数据库结果需核对。
+- 未运行任何编译、CI 或真实 GUI 验收；本次不新增 Tauri 命令或修改 GTK、WebView、权限配置、发布门禁。
 
 ## 统筹与分派
 
