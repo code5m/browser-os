@@ -173,3 +173,11 @@
 ### 23:21 独立复核补记（北京时间）
 
 - **DBUX-16｜同一批次内往返也要保留位置。** [结果切换](https://github.com/code5m/browser-os/blob/79228e6e27e22a103bb0ffd33a093e906f25c54c/src/capabilities/database/state/useDatabaseStore.ts#L656-L661)直接替换当前结果，[监听](https://github.com/code5m/browser-os/blob/79228e6e27e22a103bb0ffd33a093e906f25c54c/src/capabilities/database/ui/DatabaseOutput.vue#L94-L100)因此清除筛选、排序、页码和选区；[结果编号按钮](https://github.com/code5m/browser-os/blob/79228e6e27e22a103bb0ffd33a093e906f25c54c/src/capabilities/database/ui/DatabaseOutput.vue#L226-L229)未暴露当前选中状态。补验收：同一批次结果 1 → 2 → 1 不重跑 SQL，各自还原筛选、滚动、排序和有效数据选区；重新执行后才清旧选区，键盘或读屏能获知当前结果编号。源码证据；安装版 NOT_RUN。
+
+### 2026-12-04 · 数据库 / Git 已定位缺陷源码交付
+
+- [x] DBUX-13 源码子项：区分文本预览截断、原生行/字段截断及失败/取消/超时，导出不承诺恢复未返回值，提示手工缩小只读查询；不发起自动查询。[c08054c](https://github.com/code5m/browser-os/commit/c08054c84fbe19781ac2d705fd70d440a7e785c6)。
+- [x] DBUX-14 源码子项：根据实际结果 SQL 来源与 MySQL 连接类型显示 EXPLAIN SELECT 优化器估算标识，不把普通 SQL 或 ANALYZE 标成估算计划；同上提交。
+- [ ] DBUX-13/14 独立回归、真实数据库与安装版 GUI：NOT_RUN。
+
+仅上述提交覆盖范围禁止重复实施；保留未完成条目。未运行编译、测试、CI 或安装。
