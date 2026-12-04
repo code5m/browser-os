@@ -27,6 +27,9 @@ const loading = ref(false), writeBusy = ref(false), preview = ref<any>(null), ac
 const pushAfterCommit = ref(false);
 const commitReceipt=ref<{state:string;message:string}|null>(null);
 const hookStatus=ref<{name:string;state:string}[]|null>(null);
+const hookRunReceipt=ref<{complete:boolean;hooks:{name:string;state:string;observed_runs:number}[]}|null>(null);
+const hookRunLabels:Record<string,string>={passed:'实际执行 · 退出码 0',failed:'实际执行 · 非零退出码',not_observed:'本次未观察到执行（不推断原因）',unknown:'回执缺失或不完整'};
+const hookConfigAtCommit=ref<{name:string;state:string}[]|null>(null);
 const hookStatusLabels:Record<string,string>={configured:'已配置（是否实际执行待核实）',not_configured:'未配置',non_executable:'无执行权限（预计跳过，未实际执行）',unknown:'未知 / 目录不在授权仓库内'};
 async function inspectHooks(){
   if(blocked.value||!source.value)return;
@@ -618,14 +621,18 @@ async function confirm(){
   if(job.action==='push'&&job.push_plan?.remote_verified&&job.push_plan.state!=='known'){error.value='远端核实后的清单不完整或不满足普通推送条件，请先整合或重新预览。';return;}
   const shouldPushAfterCommit = pushAfterCommit.value && ['commit','amend'].includes(job.action);
   const isCommit=['commit','amend'].includes(job.action);
-  if(isCommit){hookStatus.value=null;commitReceipt.value={state:'执行中',message:'由原有 Git 提交流程执行；不额外运行脚本。'};}
+  if(isCommit){hookRunReceipt.value=null;hookConfigAtCommit.value=null;hookStatus.value=null;commitReceipt.value={state:'执行中',message:'由原有 Git 提交流程执行；不额外运行脚本。'};}
   writeBusy.value=true;error.value='';preview.value=null;
   if (['fetch','update','push'].includes(job.action)) remoteOperation.value={action:job.action,phase:'executing',message:`正在执行${labels[job.action]}…`};
   try{
     const result=await bridge.gitStudioConfirm(job.job_id,true);
     notice.value=result.success?'操作完成；已重新读取真实仓库状态。':'操作未完成，请查看仓库状态；不要重复执行写入。';
     if (['fetch','update','push'].includes(job.action)) remoteOperation.value={action:job.action,phase:result.success?'success':'error',message:result.success?'远程操作完成并已刷新分支状态。':friendly(result.message)};
-    if(isCommit)commitReceipt.value={state:result.success?'通过':result.commit_created?'已创建，暂存区需修复':'失败',message:result.success?'Git 提交操作成功；不代表每个 hook 均已执行。':friendly(result.message)};
+    if(isCommit){
+      hookRunReceipt.value=result.hook_receipts||null;
+      hookConfigAtCommit.value=result.hook_config?.hooks||null;
+      commitReceipt.value={state:result.success?'通过':result.commit_created?'已创建，暂存区需修复':'失败',message:result.success?'Git 提交操作成功；各 Hook 以本次独立观察为准。':friendly(result.message)};
+    }
     if(!result.success)error.value=friendly(result.message);
   }catch(e){if(isCommit)commitReceipt.value={state:'未核实',message:'执行回执未取得，请刷新仓库核对。'};error.value=friendly(e);}finally{writeBusy.value=false;acknowledged.value=false;pushAfterCommit.value=false;if(disposed)unregister();else{await refresh();if(activeFile.value)await openFile(activeFile.value);if(shouldPushAfterCommit&&!error.value&&!disposed)await prepare('push');}}
 }
@@ -672,7 +679,7 @@ function handleCommitMenuPointer(event: PointerEvent) {
 // Invalidate synchronously so an action in the same event cannot reuse old state.
 function resetSourceContext() {
   generation++; detailGeneration++; logGeneration++;
-  commitReceipt.value=null;hookStatus.value=null;rebasePlan.value=null;planRows.value=[];
+  commitReceipt.value=null;hookStatus.value=null;hookRunReceipt.value=null;hookConfigAtCommit.value=null;rebasePlan.value=null;planRows.value=[];
   clearComparisonPins();search.value='';author.value='';dateFilter.value='';exactHashResult.value=false;
   void cancelPreview(); previewSource='';
   pane.value=defaultPane();
@@ -747,7 +754,12 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
     <p>Git hooks：仅检查配置元数据，不执行脚本、不读取脚本内容、不跳过已有门禁。</p>
     <button type="button" :disabled="blocked||!!preview" @click="inspectHooks">核对当前仓库 Hook 配置</button>
     <ul v-if="hookStatus"><li v-for="hook in hookStatus" :key="hook.name"><code>{{hook.name}}</code> · {{hookStatusLabels[hook.state]||'未知'}}</li></ul>
-    <p>单个 Hook 的通过、失败和实际跳过仍未获得独立运行回执；整体提交成功不能代替它。</p>
+    <section v-if="hookRunReceipt" aria-label="上次提交 Hook 执行回执">
+      <strong>上次提交 · {{hookRunReceipt.complete?'已取得 Git 进程事件':'回执不完整'}}</strong>
+      <ul><li v-for="hook in hookRunReceipt.hooks" :key="hook.name"><code>{{hook.name}}</code> · {{hookRunLabels[hook.state]||'未知'}}<template v-if="hook.observed_runs"> · 观察 {{hook.observed_runs}} 次</template><template v-if="hookConfigAtCommit?.find(item=>item.name===hook.name)"> · 提交前配置：{{hookStatusLabels[hookConfigAtCommit.find(item=>item.name===hook.name)?.state||'unknown']}}</template></li></ul>
+      <small>未观察到不是实际跳过证明；事件缺失、截断或不支持均显示未知。不以 Hook 回执替代提交成功或权限判断。</small>
+    </section>
+    <p v-else>尚未取得上次提交的独立 Hook 执行回执。</p>
     <p v-if="commitReceipt">上次提交：{{commitReceipt.state}} · {{commitReceipt.message}}</p><p v-else>尚未执行提交。</p>
   </details>
   <details v-if="pane==='log'&&info" class="git-extra-panel" aria-label="交互式变基计划">

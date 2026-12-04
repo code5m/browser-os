@@ -157,10 +157,58 @@ fn read_worktree_file(root: &Path, path: &Path, limit: usize) -> Result<Option<V
         Err(_) => Err("GIT_STUDIO_FILE_READ".into()),
     }
 }
+const COMMIT_HOOKS: [&str;5] = ["pre-commit","prepare-commit-msg","commit-msg","post-commit","post-rewrite"];
+
+// Trace2 is execution telemetry, not an authorization signal. Only correlate
+// direct child_start/child_exit of this Git process, with the exact hook name.
+// Never store or return argv, path, environment, messages or raw Trace2 JSON.
+fn commit_hook_receipts(stderr: &str, truncated: bool) -> Value {
+    let mut sid: Option<String> = None;
+    let mut started = false;
+    let mut ended = false;
+    let mut valid = !truncated;
+    let mut children: HashMap<u64,(String,Option<i64>)> = HashMap::new();
+    for line in stderr.lines() {
+        let Ok(event) = serde_json::from_str::<Value>(line) else { continue; };
+        let Some(kind)=event["event"].as_str() else {continue;};
+        let Some(event_sid)=event["sid"].as_str() else {continue;};
+        if sid.is_none() && kind=="version" {sid=Some(event_sid.to_owned());}
+        if sid.as_deref()!=Some(event_sid) {continue;}
+        match kind {
+            "start" => {if started {valid=false;} started=true;},
+            "exit" => {ended=event["code"].as_i64().is_some();},
+            "child_start" if event["child_class"]=="hook" => {
+                let Some(name)=event["hook_name"].as_str() else {valid=false;continue;};
+                if !COMMIT_HOOKS.contains(&name){continue;}
+                let Some(id)=event["child_id"].as_u64() else {valid=false;continue;};
+                if children.len()>=256 || children.contains_key(&id){valid=false;continue;}
+                children.insert(id,(name.to_owned(),None));
+            },
+            "child_exit" => {
+                if let Some((_,code))=event["child_id"].as_u64().and_then(|id|children.get_mut(&id)){
+                    if code.is_some(){valid=false;}
+                    *code=event["code"].as_i64();
+                    if code.is_none(){valid=false;}
+                }
+            },
+            _=>{}
+        }
+    }
+    let complete=valid && started && ended && children.values().all(|(_,code)|code.is_some());
+    let hooks=COMMIT_HOOKS.iter().map(|name|{
+        let runs=children.values().filter(|(hook,_)|hook.as_str()==*name).collect::<Vec<_>>();
+        let state=if !complete {"unknown"} else if runs.is_empty() {"not_observed"}
+            else if runs.iter().any(|(_,code)|code.is_some_and(|code|code!=0)) {"failed"} else {"passed"};
+        json!({"name":name,"state":state,"observed_runs":runs.len()})
+    }).collect::<Vec<_>>();
+    json!({"complete":complete,"hooks":hooks})
+}
+
 struct Output {
     code: i32,
     text: String,
     stderr: String,
+    hook_receipts: Option<Value>,
 }
 fn process(
     root: &Path,
@@ -170,6 +218,17 @@ fn process(
     index: Option<&Path>,
     cancel: &AtomicBool,
 ) -> Result<Output, String> {
+    process_with_receipts(root,program,args,input,index,cancel,false)
+}
+fn process_with_receipts(
+    root: &Path,
+    program: &str,
+    args: &[String],
+    input: Option<&[u8]>,
+    index: Option<&Path>,
+    cancel: &AtomicBool,
+    trace_hooks: bool,
+) -> Result<Output,String> {
     if program != "git" && program != "gh" {
         return Err("GIT_STUDIO_PROGRAM_DENIED".into());
     }
@@ -206,6 +265,15 @@ fn process(
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
     }
+    if trace_hooks {
+        // Explicitly capture this existing commit's Trace2 to the already
+        // bounded stderr pipe, not a file or additional hook invocation.
+        command.env("GIT_TRACE2_EVENT","2")
+            .env("GIT_TRACE2_EVENT_NESTING","1")
+            .env_remove("GIT_TRACE2_ENV_VARS")
+            .env_remove("GIT_TRACE2_CONFIG_PARAMS")
+            .env_remove("GIT_TRACE2_PARENT_SID");
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -241,20 +309,21 @@ fn process(
         let mut stderr = stderr;
         let mut kept = Vec::new();
         let mut buffer = [0u8; 8192];
+        let mut truncated = false;
         loop {
             match stderr.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(n) => {
                     let count = n.min(OUTPUT_CAP.saturating_sub(kept.len()));
                     kept.extend_from_slice(&buffer[..count]);
-                    if count < n {
-                        break;
-                    }
+                    // Continue draining after the cap: closing the pipe could
+                    // change a Git/hook result through SIGPIPE.
+                    if count < n { truncated=true; }
                 }
-                Err(_) => break,
+                Err(_) => {truncated=true;break;}
             }
         }
-        kept
+        (kept,truncated)
     });
     let bytes = input.unwrap_or_default().to_vec();
     let writer = child.stdin.take().map(|mut stdin| {
@@ -286,7 +355,7 @@ fn process(
         let _ = writer.join();
     }
     let bytes = reader.join().map_err(|_| "GIT_STUDIO_READER_FAILED")?;
-    let error_bytes = error_reader
+    let (error_bytes,error_truncated) = error_reader
         .join()
         .map_err(|_| "GIT_STUDIO_READER_FAILED")?;
     if overflow.load(Ordering::Relaxed) {
@@ -296,11 +365,17 @@ fn process(
         return Err("GIT_STUDIO_INTERRUPTED_CHECK_REPOSITORY_STATE".into());
     }
     let text = String::from_utf8(bytes).map_err(|_| "GIT_STUDIO_NON_UTF8_OUTPUT".to_string())?;
-    let stderr = String::from_utf8_lossy(&error_bytes).trim().to_string();
+    let hook_receipts=if trace_hooks {
+        Some(commit_hook_receipts(&String::from_utf8_lossy(&error_bytes),error_truncated))
+    } else {None};
+    // For traced commits never allow a partial JSON event or raw argv to
+    // escape the native owner; the existing commit path reports a safe code.
+    let stderr=if trace_hooks {String::new()} else {String::from_utf8_lossy(&error_bytes).trim().to_string()};
     Ok(Output {
         code: status.code().unwrap_or(-1),
         text,
         stderr,
+        hook_receipts,
     })
 }
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
@@ -638,7 +713,7 @@ fn commit_hook_status(root: &Path) -> Result<Value, String> {
     let absent_directory = parent_allowed && fs::symlink_metadata(&directory)
         .err().is_some_and(|error|error.kind()==std::io::ErrorKind::NotFound);
     let mut rows = Vec::new();
-    for name in ["pre-commit","prepare-commit-msg","commit-msg","post-commit","post-rewrite"] {
+    for name in COMMIT_HOOKS {
         let state = if let Some(path) = allowed_directory.as_ref() {
             match fs::symlink_metadata(path.join(name)) {
                 Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
@@ -1871,10 +1946,12 @@ fn commit_selected(root: &Path, input: &StudioInput, cancel: &AtomicBool) -> Res
     if input.action == "amend" {
         args.push("--amend".into());
     }
-    let result = process(root, "git", &args, None, Some(&temp_path), cancel)?;
+    let config=commit_hook_status(root).ok();
+    let result = process_with_receipts(root, "git", &args, None, Some(&temp_path), cancel,true)?;
+    let receipts=result.hook_receipts.unwrap_or_else(||json!({"complete":false,"hooks":[]}));
     if result.code != 0 {
         return Ok(
-            json!({"success":false,"action":input.action,"message":"GIT_STUDIO_COMMIT_OR_HOOK_REJECTED"}),
+            json!({"success":false,"action":input.action,"message":"GIT_STUDIO_COMMIT_OR_HOOK_REJECTED","hook_receipts":receipts,"hook_config":config}),
         );
     }
     // Preserve unrelated staged changes; never reset the working tree.
@@ -1887,7 +1964,7 @@ fn commit_selected(root: &Path, input: &StudioInput, cancel: &AtomicBool) -> Res
     args.extend(selected);
     let reconciled = process(root, "git", &args, None, None, &AtomicBool::new(false))?;
     Ok(
-        json!({"success":reconciled.code==0,"commit_created":true,"head":oid(root,"HEAD")?,"recovery_required":reconciled.code!=0,"message":if reconciled.code==0{"GIT_STUDIO_COMMITTED"}else{"GIT_STUDIO_COMMIT_CREATED_INDEX_REPAIR_REQUIRED"}}),
+        json!({"success":reconciled.code==0,"commit_created":true,"head":oid(root,"HEAD")?,"recovery_required":reconciled.code!=0,"hook_receipts":receipts,"hook_config":config,"message":if reconciled.code==0{"GIT_STUDIO_COMMITTED"}else{"GIT_STUDIO_COMMIT_CREATED_INDEX_REPAIR_REQUIRED"}}),
     )
 }
 #[tauri::command]
@@ -2163,6 +2240,29 @@ mod tests {
         assert_eq!(parse_remote_head(&format!("{sha}\trefs/heads/main\n"),"refs/heads/main").unwrap(),Some(sha.clone()));
         assert!(parse_remote_head(&format!("{sha}\trefs/heads/other\n"),"refs/heads/main").is_err());
         assert!(parse_remote_head(&format!("{sha}\trefs/heads/main\n{sha}\trefs/heads/main\n"),"refs/heads/main").is_err());
+    }
+    #[test]
+    fn hook_receipts_correlate_direct_children_and_do_not_guess_absence() {
+        let trace = [
+            r#"{"event":"version","sid":"root"}"#,
+            r#"{"event":"start","sid":"root","argv":["git","commit","sensitive"]}"#,
+            r#"{"event":"child_start","sid":"root","child_class":"hook","hook_name":"pre-commit","child_id":1}"#,
+            r#"{"event":"child_exit","sid":"root/nested","child_id":1,"code":99}"#,
+            r#"{"event":"child_exit","sid":"root","child_id":1,"code":0}"#,
+            r#"{"event":"child_start","sid":"root","child_class":"hook","hook_name":"commit-msg","child_id":2}"#,
+            r#"{"event":"child_exit","sid":"root","child_id":2,"code":1}"#,
+            r#"{"event":"exit","sid":"root","code":1}"#,
+        ].join("\n");
+        let receipt=commit_hook_receipts(&trace,false);
+        assert_eq!(receipt["complete"],true);
+        assert_eq!(receipt["hooks"][0]["state"],"passed");
+        assert_eq!(receipt["hooks"][2]["state"],"failed");
+        assert_eq!(receipt["hooks"][3]["state"],"not_observed");
+        assert!(!receipt.to_string().contains("sensitive"));
+        assert_eq!(commit_hook_receipts(&trace,true)["hooks"][0]["state"],"unknown");
+        assert_eq!(commit_hook_receipts("",false)["complete"],false);
+        let incomplete=trace.lines().filter(|line|!line.contains("\"child_exit\",\"sid\":\"root\",\"child_id\":2")).collect::<Vec<_>>().join("\n");
+        assert_eq!(commit_hook_receipts(&incomplete,false)["complete"],false);
     }
     #[test]
     fn hook_metadata_does_not_execute_hook() {
