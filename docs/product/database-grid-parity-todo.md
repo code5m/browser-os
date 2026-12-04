@@ -2,6 +2,8 @@
 
 认领、决策和审核统一登记到 [BrowserOS Agent 需求与任务总入口](agent-intake-todo.md)。
 
+阅读图解：[数据库工作区与交互场景](browseros-ui-visual-guide-20261204.md)。图为设计示意，验收 NOT_RUN。
+
 首轮：2026-12-03；BrowserOS 源码基线 `4e7d9754e323189126c7bb0bd8d8a839e8043ed0`。
 参照：[IDEA Data Editor and Viewer](https://www.jetbrains.com/help/idea/data-editor-and-viewer.html)、[IDEA 提交和撤销](https://www.jetbrains.com/help/idea/submitting-and-reverting-changes.html)、开源 [DBX t8y2/dbx](https://github.com/t8y2/dbx) 的 [Data Grid](https://dbxio.com/en/docs/data-grid)。对照官方产品资料和 BrowserOS 源码，不是三个产品的真机测评。所有条目是待评审建议，桌面验收 **NOT_RUN**。
 
