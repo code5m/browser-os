@@ -5,12 +5,12 @@ import { sameDocumentPath, containsDocumentPath } from "../../../application/doc
 import { TREE_PAGE_SIZE, treePageCount, treePageForIndex, treePageSlice } from "../model/treePaging.mjs";
 
 // 递归树节点：文件夹点击展开/收起（懒加载子级），文件点击打开
-const props = defineProps<{ entry: DirEntry; depth: number; ide: boolean }>();
+const props = defineProps<{ entry: DirEntry; depth: number; ide: boolean; shallow?: boolean }>();
 const ws = useFileStore();
 
 const expanded = computed(() => ws.treeExpanded.has(props.entry.path));
 const loading = computed(() => ws.treeLoading.has(props.entry.path));
-const children = computed(() => ws.treeChildren.get(props.entry.path) || []);
+const children = computed(() => props.shallow?[]:ws.treeChildren.get(props.entry.path) || []);
 const error = computed(() => ws.treeErrors.get(props.entry.path) || "");
 const childPage=ref(0);
 const pageCount=computed(()=>treePageCount(children.value.length));
@@ -72,6 +72,11 @@ function onDrop(ev: DragEvent) {
     :title="entry.path"
     :data-path="entry.path"
     draggable="true"
+    tabindex="0"
+    role="button"
+    :aria-expanded="entry.is_dir?expanded:undefined"
+    @keydown.enter.self.prevent="onClick"
+    @keydown.space.self.prevent="onClick"
     @click="onClick"
     @contextmenu="ws.onFileContext($event, entry)"
     @dragstart="onDragStart"
@@ -84,7 +89,7 @@ function onDrop(ev: DragEvent) {
     <span class="icon">{{ entry.is_dir ? "📁" : isMd ? "📝" : "📄" }}</span>
     <span class="fname">{{ entry.name }}</span>
   </div>
-  <template v-if="entry.is_dir && expanded">
+  <template v-if="!props.shallow && entry.is_dir && expanded">
     <div v-if="loading" class="tnode" :style="{ paddingLeft: 8 + (depth + 1) * 14 + 'px' }">
       <span class="fname dim">加载中…</span>
     </div>
@@ -127,6 +132,7 @@ function onDrop(ev: DragEvent) {
   white-space: nowrap;
   user-select: none;
 }
+.tnode:focus-visible{outline:2px solid #3683cf;outline-offset:-2px}
 .tnode:hover {
   background: #edf3fa;
 }

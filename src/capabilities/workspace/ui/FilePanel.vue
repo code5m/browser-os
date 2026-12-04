@@ -8,6 +8,7 @@ import { documentPathName, documentPathParent } from "../../../application/docum
 import { useWorkbenchStore } from "../../../stores/useWorkbenchStore";
 import { useLayoutStore } from "../../../stores/useLayoutStore";
 import FileTreeNode from "./FileTreeNode.vue";
+import VirtualFileTree from "./VirtualFileTree.vue";
 import { requestLocalGitIntent, type LocalGitMode } from "../../../composables/gitLocalNavigation";
 import { requestIdeaProjectScan } from "../../../composables/ideaProjectNavigation";
 import { Crosshair, ChevronsDownUp, ChevronsUpDown, FilePlus, FolderPlus, RefreshCw } from "@lucide/vue";
@@ -36,6 +37,8 @@ function startResize(e: MouseEvent) {
 }
 
 const ftreeBody = ref<HTMLElement | null>(null);
+const virtualTree = ref(true);
+const virtualTreeView = ref<InstanceType<typeof VirtualFileTree>|null>(null);
 // Local presentation-only menu state; file operations remain owned by useFileStore.
 const fileActionsOpen = ref(false);
 const inlineConflictTarget = ref("");
@@ -79,13 +82,14 @@ const vLazyThumb = {
 };
 
 function scrollToLocate() {
+  if(virtualTree.value&&virtualTreeView.value){virtualTreeView.value.locate();return;}
   const el = ftreeBody.value?.querySelector(".tnode.locate") as HTMLElement | null;
   el?.scrollIntoView({ block: "center" });
 }
 
 // 定位目标变化后滚动到可视区域
 watch(
-  () => ws.locateTarget,
+  [() => ws.locateTarget,virtualTree],
   () => setTimeout(scrollToLocate, 80)
 );
 
@@ -112,6 +116,7 @@ onMounted(async () => {
         <button @click="ws.locateCurrent();fileActionsOpen=false"><Crosshair :size="14" /> 定位当前目录</button>
         <button @click="ws.expandAllTree();fileActionsOpen=false"><ChevronsUpDown :size="14" /> 全部展开</button>
         <button @click="ws.collapseAllTree();fileActionsOpen=false"><ChevronsDownUp :size="14" /> 全部折叠</button>
+        <button type="button" :disabled="!!ws.dragSource" :aria-pressed="virtualTree" @click="virtualTree=!virtualTree;fileActionsOpen=false">{{virtualTree?'切换到分批文件树':'切换到虚拟滚动文件树'}}</button>
         <button @click="ws.toggleRecoveryPanel();fileActionsOpen=false">恢复加密草稿</button>
       </div>
       <section v-if="ws.recoveryPanelOpen" class="draft-recovery" aria-label="加密草稿恢复">
@@ -138,13 +143,10 @@ onMounted(async () => {
         <button v-if="ws.recoveryNextCursor" :disabled="ws.recoveryLoading" @click="ws.loadRecoverableDrafts(true)">加载更多</button>
       </section>
       <div class="ftree-body" ref="ftreeBody">
-        <FileTreeNode
-          v-for="r in ws.treeRoots"
-          :key="r.path"
-          :entry="r"
-          :depth="0"
-          :ide="props.ide"
-        />
+        <VirtualFileTree v-if="virtualTree" ref="virtualTreeView" :ide="props.ide" />
+        <template v-else>
+          <FileTreeNode v-for="r in ws.treeRoots" :key="r.path" :entry="r" :depth="0" :ide="props.ide"/>
+        </template>
         <div v-if="!ws.treeRoots.length" class="ftree-empty">加载中…</div>
       </div>
       <div class="ftree-resizer" @mousedown.prevent="startResize" title="拖拽调整宽度"></div>
