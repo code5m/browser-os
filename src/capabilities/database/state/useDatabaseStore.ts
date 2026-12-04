@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
-import { computed, ref, watch } from "vue";
+import { computed, ref, toRaw, watch } from "vue";
+import { resultSourceStatements } from "../model/resultGrid.mjs";
 import { sqlStatements, sqlReferencedTables } from "../model/studioSql.mjs";
 import { makeTableDocument, dirtyTable } from "../model/studioTable.mjs";
 import { bridge } from "../../../bridge";
@@ -44,6 +45,9 @@ export const useDatabaseStore = defineStore("database", () => {
   const documents = ref<QueryDocument[]>([makeDoc(sequence,null)]);
   const activeDocument = ref(documents.value[0].id);
   const document = computed(() => documents.value.find(d => d.id === activeDocument.value)!);
+  // Ephemeral, object-identity-bound provenance; never persisted to query history.
+  const resultSources=new WeakMap<object,{connId:string;sql:string}>();
+  const resultSqlSource=computed(()=>{const doc=document.value;if(!doc?.raw||!doc.connId)return null;const source=resultSources.get(toRaw(doc.raw));return source?.connId===doc.connId?source.sql:null;});
   const configs = ref<DbConnectionConfig[]>([]);
   const connecting = ref(false);
   let connectionListGeneration = 0;
@@ -489,13 +493,15 @@ export const useDatabaseStore = defineStore("database", () => {
     doc.busy=true; doc.error=''; doc.queryId=crypto.randomUUID();
     try {
       let result:DbQueryResult;
+      let returned:DbQueryResult[]=[];
+      const statements=batch?sqlStatements(text).map((s:{text:string})=>s.text):[text];
       if (typeof bridge.dbStudioOpen === 'function') {
         const sessionId=await ensureSession(doc);
         const reply=await bridge.dbStudioCall(sessionId, batch
-          ? {action:'batch',statements:sqlStatements(text).map((s:{text:string})=>s.text),confirmed,timeout_secs:30}
+          ? {action:'batch',statements,confirmed,timeout_secs:30}
           : {action:'execute',sql:text,confirmed,timeout_secs:30});
         doc.transaction=reply.transaction || doc.transaction;
-        doc.batchResults=reply.results || (reply.result ? [reply.result] : []);
+        returned=reply.results || (reply.result ? [reply.result] : []);
         result=(reply.result || reply.results?.at(-1)) as DbQueryResult;
         if(!result) throw new Error('数据库未返回可验证的查询结果');
       } else {
@@ -506,7 +512,12 @@ export const useDatabaseStore = defineStore("database", () => {
       }
       const current=databaseLifecycleSnapshot();
       if(!current.active || current.generation!==lifecycle.generation || doc.connId!==connId || !documents.value.some(d=>d.id===doc.id)) return;
-      const next=buildResultView(result); doc.raw=result; doc.result=next; doc.risk=next.risk; doc.verdict=next.verdict;
+      const next=buildResultView(result);
+      if(!returned.length&&!batch)returned=[result];
+      const sources=resultSourceStatements(statements,returned.length);
+      if(sources.length===returned.length) returned.forEach((row,index)=>{if(row&&typeof row==='object')resultSources.set(toRaw(row),{connId,sql:sources[index]});});
+      if(!batch&&result&&typeof result==='object')resultSources.set(toRaw(result),{connId,sql:text});
+      doc.batchResults=returned; doc.raw=result; doc.result=next; doc.risk=next.risk; doc.verdict=next.verdict;
       if(rememberQueries.value && (result as any).state!=='failed') {
         const connection=connections.value.find(c=>c.id===connId)?.name || '数据库';
         queryHistory.value.unshift({id:crypto.randomUUID(),connId,connection,sql:text,at:new Date().toLocaleTimeString(),elapsed:next.elapsedLabel});
@@ -676,7 +687,7 @@ export const useDatabaseStore = defineStore("database", () => {
   return {
     completionCatalog,
     openDataEditor, tableOperation,
-    configs, activateDocument, requestRunText, sessionAction, releaseSession, selectBatchResult,
+    configs, activateDocument, requestRunText, sessionAction, releaseSession, selectBatchResult, resultSqlSource,
     documents, activeDocument, document, closePending, newDocument, closeDocument, cancelQuery,
     schema, schemaBusy, schemaError, schemaLoaded, selectedObject, columnsBusy, objectDetailRows,
     objectDetailMode, selectObject, refreshSchema, previewTable, nextTablePage, previousTablePage,

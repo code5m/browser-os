@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue';
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import {useDatabaseStore} from '../state/useDatabaseStore';
 import {buildResultView, truncateText} from '../../../utils/dbUi';
 import {decodeDbRows} from '../model/resultProjection.mjs';
-import {nextColumnOrder, sortResultRows, projectResultExport} from '../model/resultGrid.mjs';
+import {nextColumnOrder, sortResultRows, projectResultExport, describeGridValue, moveGridFocus} from '../model/resultGrid.mjs';
 import {exportRows, assertLosslessQueryExport} from '../model/studioSql.mjs';
 import {readDock, resizedOutput, writeDock, markdownResult} from '../model/ideaDock.mjs';
 
@@ -26,7 +26,11 @@ const exportScope=ref<'matched'|'page'|'selected'>('matched');
 const includeHidden=ref(false);
 const selectedRows=ref<Set<number>>(new Set());
 const hiddenColumns=ref<Set<number>>(new Set());
-const valueEditor=ref<{name:string;value:string}|null>(null);
+const valueEditor=ref<{name:string;type:string;text:string;formatted:string|null}|null>(null);
+const prettyValue=ref(false);
+const valueText=ref<HTMLTextAreaElement|null>(null);
+let valueOrigin:HTMLElement|null=null;
+const sourceOpen=ref(false);
 const notice=ref('');
 const outputHost=ref<HTMLElement|null>(null);
 const raw=computed(()=>db.document.raw);
@@ -72,10 +76,11 @@ const textPreview=computed(()=>{
   }catch(error){return '无法生成文本预览：'+String(error);}
 });
 watch(()=>[db.activeDocument,raw.value],()=>{
-  page.value=0;filter.value='';filterColumn.value=-1;sortOrder.value=[];hiddenColumns.value=new Set();selectedRows.value=new Set();exportScope.value='matched';includeHidden.value=false;valueEditor.value=null;notice.value='';
+  page.value=0;filter.value='';filterColumn.value=-1;sortOrder.value=[];hiddenColumns.value=new Set();selectedRows.value=new Set();exportScope.value='matched';includeHidden.value=false;valueEditor.value=null;valueOrigin=null;sourceOpen.value=false;notice.value='';
   if(raw.value){resultOpen.value=true;saveResultDock();}
 });
-watch([filter,filterColumn],()=>{page.value=0;valueEditor.value=null;selectedRows.value=new Set();});
+watch([filter,filterColumn],()=>{page.value=0;valueEditor.value=null;valueOrigin=null;selectedRows.value=new Set();});
+watch([page,pageSize,resultViewMode,transposed],()=>{valueEditor.value=null;valueOrigin=null;});
 watch(pageSize,()=>{page.value=0;});
 function saveResultDock(){
   writeDock({...readDock(),output:resultHeight.value,resultOpen:resultOpen.value,resultMaximized:resultMaximized.value});
@@ -153,7 +158,13 @@ function downloadData(){
     notice.value='已导出所选范围（不会查询更多数据）';
   }catch(error){notice.value='导出失败：'+String(error);}
 }
-function openCell(name:string,value:unknown){valueEditor.value={name,value:value===null||value===undefined?'NULL':String(value)};}
+function openCell(name:string,value:unknown,origin?:Event){
+  valueOrigin=(origin?.currentTarget as HTMLElement|null)||null;
+  valueEditor.value={name,...describeGridValue(value)};prettyValue.value=false;
+  void nextTick(()=>valueText.value?.focus());
+}
+function closeCell(){const target=valueOrigin;valueEditor.value=null;valueOrigin=null;void nextTick(()=>{if(target?.isConnected)target.focus();});}
+function resultCellKey(event:KeyboardEvent,name:string,value:unknown){if(moveGridFocus(event))return;if(event.key==='Enter'){event.preventDefault();event.stopPropagation();openCell(name,value,event);}}
 onMounted(()=>emit('maximize',resultMaximized.value));
 onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
 </script>
@@ -166,11 +177,13 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
       <strong>▤ Output</strong>
       <span class="output-source" :title="sourceLabel">{{sourceLabel}}</span>
       <span v-if="view" class="output-status">{{view.rowLabel}} · {{view.elapsedLabel}}</span>
+      <button v-if="view" type="button" :aria-expanded="sourceOpen" @click="sourceOpen=!sourceOpen">SQL 来源</button>
       <span class="output-spacer"></span>
       <button type="button" :aria-pressed="resultMaximized" :title="resultMaximized?'退出最大化':'最大化 Output'" @click="toggleMaximized">{{resultMaximized?'▣ 还原':'□ 最大化'}}</button>
       <button type="button" :aria-expanded="resultOpen" @click="toggleResults">{{resultOpen?'⌄ 收起':'⌃ 展开'}}</button>
     </header>
     <div v-if="resultOpen" class="ide-output-body">
+      <section v-if="sourceOpen&&view" class="db-result-source" aria-label="本次结果的 SQL 来源"><strong>本次会话 · 实际执行语句</strong><pre v-if="db.resultSqlSource">{{db.resultSqlSource}}</pre><p v-else>此结果没有可验证的语句来源，不猜测或使用当前编辑器草稿。</p><small>只读查看，不自动执行、复制或持久化 SQL。</small></section>
       <nav class="db-result-toolbar" aria-label="数据结果操作">
         <label>Data Extractors
           <select v-model="exportFormat" class="db-result-extractors" aria-label="数据导出器">
@@ -203,15 +216,15 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
         <div v-if="resultViewMode==='table'" class="db-result-scroller">
           <table v-if="!transposed" class="db-result-table">
             <thead><tr><th class="db-row-number"># / 选择</th><th v-for="column in visibleColumns" :key="column.index"><button type="button" @click="sort(column.index,$event.shiftKey)">{{column.name}}{{sortLabel(column.index)}}</button></th></tr></thead>
-            <tbody><tr v-for="(row,index) in displayed" :key="index"><th class="db-row-number"><input type="checkbox" :checked="rowSelected(row)" :aria-label="'选择第 '+(page*pageSize+index+1)+' 行'" @change="toggleRow(row)"/> {{page*pageSize+index+1}}</th><td v-for="column in visibleColumns" :key="column.index" :title="String(row[column.index]??'')" @dblclick="openCell(column.name,row[column.index])">{{displayCell(row[column.index])}}</td></tr></tbody>
+            <tbody><tr v-for="(row,index) in displayed" :key="index"><th class="db-row-number"><input type="checkbox" :checked="rowSelected(row)" :aria-label="'选择第 '+(page*pageSize+index+1)+' 行'" @change="toggleRow(row)"/> {{page*pageSize+index+1}}</th><td v-for="column in visibleColumns" :key="column.index" data-db-cell tabindex="0" :title="String(row[column.index]??'')" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
           </table>
           <table v-else class="db-result-table db-transposed">
             <thead><tr><th>字段 / 行</th><th v-for="(row,index) in displayed" :key="index">{{page*pageSize+index+1}}</th></tr></thead>
-            <tbody><tr v-for="column in visibleColumns" :key="column.index"><th>{{column.name}}</th><td v-for="(row,index) in displayed" :key="index" @dblclick="openCell(column.name,row[column.index])">{{displayCell(row[column.index])}}</td></tr></tbody>
+            <tbody><tr v-for="column in visibleColumns" :key="column.index"><th>{{column.name}}</th><td v-for="(row,index) in displayed" :key="index" data-db-cell tabindex="0" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
           </table>
         </div>
         <div v-else-if="resultViewMode==='tree'" class="db-result-tree">
-          <details v-for="(row,index) in displayed" :key="index"><summary>▦ Row {{page*pageSize+index+1}}</summary><dl><div v-for="column in visibleColumns" :key="column.index"><dt>{{column.name}}</dt><dd @dblclick="openCell(column.name,row[column.index])">{{displayCell(row[column.index])}}</dd></div></dl></details>
+          <details v-for="(row,index) in displayed" :key="index"><summary>▦ Row {{page*pageSize+index+1}}</summary><dl><div v-for="column in visibleColumns" :key="column.index"><dt>{{column.name}}</dt><dd tabindex="0" @keydown.enter.prevent="openCell(column.name,row[column.index],$event)" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</dd></div></dl></details>
         </div>
         <pre v-else class="db-result-text">{{textPreview}}</pre>
         <footer class="db-result-footer">
@@ -229,10 +242,11 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
         <span>当前事务：{{db.document.transaction||'idle'}}</span>
         <span>会话：{{db.document.sessionId?'独立会话':'按需连接'}}</span>
       </details>
-      <aside v-if="valueEditor" class="db-value-overlay" role="dialog" aria-modal="true" aria-label="只读单元格值">
-        <div><strong>Value Editor · {{valueEditor.name}}</strong><button @click="valueEditor=null" aria-label="关闭值查看器">×</button></div>
-        <textarea :value="valueEditor.value" rows="6" readonly spellcheck="false" aria-label="只读单元格内容"/>
-        <p>仅查看当前读取值。编辑或写入须使用受控表编辑器。</p>
+      <aside v-if="valueEditor" class="db-value-panel" aria-label="只读单元格值" @keydown.esc.stop.prevent="closeCell">
+        <div><strong>Value Editor · {{valueEditor.name}} · 返回值类型 {{valueEditor.type}}</strong><button @click="closeCell" aria-label="关闭值查看器">×</button></div>
+        <label v-if="valueEditor.formatted!==null"><input v-model="prettyValue" type="checkbox"/>JSON 格式化（仅显示）</label>
+        <textarea ref="valueText" :value="prettyValue&&valueEditor.formatted!==null?valueEditor.formatted:valueEditor.text" rows="4" readonly spellcheck="false" aria-label="只读单元格内容"/>
+        <p>仅查看当前读取值，不修改草稿；数据库字段类型未返回时不推断 SQL 类型。</p>
       </aside>
     </div>
   </section>
@@ -295,4 +309,9 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
 .db-value-overlay textarea{display:block;width:100%;box-sizing:border-box;resize:vertical;padding:9px;color:#d9e4f4;background:#111823;border:1px solid #3b4d65;font:12px ui-monospace,monospace}
 .db-value-overlay p{margin:7px 0 0;color:#a7bacf;font-size:10px}
 @media(max-width:850px){.db-result-toolbar .db-output-filter{flex-basis:100%;max-width:none}.db-result-toolbar label{font-size:10px}}
+.db-result-source,.db-value-panel{flex:none;max-height:45%;overflow:auto;padding:7px 10px;border-top:1px solid #44566e;background:#1c293a;color:#d6e5f5;font-size:12px}
+.db-result-source pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0}
+.db-value-panel>div{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.db-value-panel textarea{display:block;box-sizing:border-box;width:100%;resize:vertical;color:inherit;background:#101923;border:1px solid #44566e;font-family:monospace}
+.db-result-table td:focus-visible,.db-result-tree dd:focus-visible{outline:2px solid #72acff;outline-offset:-2px}
 </style>

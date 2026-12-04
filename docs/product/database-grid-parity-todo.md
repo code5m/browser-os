@@ -60,6 +60,20 @@
 
 实现文件：`resultGrid.mjs`、`DatabaseOutput.vue`、`TableDataEditor.vue`，回归补充 `tests/check-database-idea-dock.mjs`。保留父项开放，仅认领上述剩余范围。未执行任何写库、安装或 CI 操作。
 
+
+## 增量实施记录：DBUX-03 / 07 / 09 / 11（2026-12-04）
+
+基线 `6f97f972b948d78187078944de48223a0977a898`，执行人 ChatGPT；同提交源码证据，编译、测试、桌面及安装验证 NOT_RUN。已提交范围禁止重复实施。
+
+| 编号 | 新增交付 | 剩余范围 |
+| --- | --- | --- |
+| DBUX-03 | 查询与表数据网格方向键移动、Enter 编辑或只读查看、Esc 退出并尽量恢复原格焦点 | 真实键盘/焦点、只读、转置和 SQL 编辑器互不抢焦点的验收 |
+| DBUX-07 | 查询结果独立流式布局值面板、表数据只读详情，JSON 格式化不改原值 | 记录级详情、表数据各视图、窄窗及实际类型验证 |
+| DBUX-09 | 会话内以原始结果对象身份绑定实际 SQL；批量仅完整对应时关联，编辑草稿不改旧来源，不自动保存/复制/运行 | 批量同名字段、断开及关闭历史设置后的独立验收 |
+| DBUX-11 | 当前连接对象树方向键、分组展开收起、Enter 打开数据、Space 查看结构；切换连接清筛选 | 完整 WAI-ARIA tree 焦点模型、两个同名对象和筛选清除的 GUI 验收 |
+
+实现：resultGrid.mjs、DatabaseOutput.vue、TableDataEditor.vue、useDatabaseStore.ts、DatabasePanel.vue，补充纯逻辑回归；不新增 Tauri 命令或扩大连接权限。父项保持开放；仅派发剩余范围或审核验收。
+
 ## 谁提出、谁完成
 
 时间统一为北京时间。历史条目的添加时间取该条目首次进入此文档的提交时间；「提出／整理人」标记本清单的提议整理者，不等同 Git 提交账号。后续按同一条目编号更新：代码已提交但未验收时，记录实际处理人和提交，不勾完成；验收通过后，再填写实际完成人、完成时间及验收证据。 优先级沿用清单定义：P0 先处理，P1 下一批，P2 后续。难度按改动和验收范围估为低／中／高；重要性按用户任务、数据准确性或合规影响估为低／中／高，是初评，不是排期承诺。
@@ -68,13 +82,13 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | DBUX-01 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
 | DBUX-02 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 部分源码候选已提交；已提交范围禁止重复实施，见增量记录 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
-| DBUX-03 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 高 | 待完成 | — | — | — |
+| DBUX-03 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 高 | 源码候选已提交；已提交范围禁止重复实施，剩余范围见增量记录 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-04 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 高 | 部分源码候选已提交；已提交范围禁止重复实施，见增量记录 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-05 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 部分源码候选已提交；已提交范围禁止重复实施，见增量记录 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-06 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 高 | 中 | 待完成 | — | — | — |
-| DBUX-07 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 待完成 | — | — | — |
+| DBUX-07 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 源码候选已提交；已提交范围禁止重复实施，剩余范围见增量记录 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-08 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 高 | 中 | 部分源码候选已提交；已提交范围禁止重复实施，见增量记录 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
-| DBUX-09 | dot | [2026-12-03 13:12:13](https://github.com/code5m/browser-os/commit/7663509e5b27b386111694b3a74b4bf08c57badf) | P1 | 中 | 中 | 待完成 | — | — | — |
+| DBUX-09 | dot | [2026-12-03 13:12:13](https://github.com/code5m/browser-os/commit/7663509e5b27b386111694b3a74b4bf08c57badf) | P1 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-10 | dot | [2026-12-03 13:39:29](https://github.com/code5m/browser-os/commit/ea8591b9daae42725a80319b336361dc0a9b6b90) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
-| DBUX-11 | dot | [2026-12-03 14:11:02](https://github.com/code5m/browser-os/commit/46c914326a39be124dc7703c1f2c6d4ea5fea36b) | P1 | 中 | 中 | 待完成 | — | — | — |
+| DBUX-11 | dot | [2026-12-03 14:11:02](https://github.com/code5m/browser-os/commit/46c914326a39be124dc7703c1f2c6d4ea5fea36b) | P1 | 中 | 中 | 源码候选已提交；已提交范围禁止重复实施，剩余范围见增量记录 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-01 / 05 子项：查询失败时保留旧的生效条件与数据 | dot | [2026-12-04 10:30（本次核对）](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e) | P1 | 中 | 高 | 代码已提交；仅独立审核/验收（禁止重复实施） | — | — | [dot 提交 1c23dc4](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e)；不关闭父项 |

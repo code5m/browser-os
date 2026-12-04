@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {nextColumnOrder,sortResultRows,projectResultExport,revertDraftCell} from '../src/capabilities/database/model/resultGrid.mjs';
+import {nextColumnOrder,sortResultRows,projectResultExport,revertDraftCell,describeGridValue,gridNeighbour,resultSourceStatements} from '../src/capabilities/database/model/resultGrid.mjs';
 import {readFileSync} from 'node:fs';
 import {KEY, normalizeDock, readDock, writeDock, resizedWidth, resizedOutput, markdownResult} from '../src/capabilities/database/model/ideaDock.mjs';
 import {exportRows, assertLosslessQueryExport} from '../src/capabilities/database/model/studioSql.mjs';
@@ -109,3 +109,14 @@ assert.deepEqual(nextColumnOrder(order,0,true),[{column:0,descending:true},{colu
 assert.deepEqual(projectResultExport(['id','hidden','note'],[[1,'secret',null],[2,'other','']], [0,2]),{columns:['id','note'],rows:[[1,null],[2,'']]});
 assert.throws(()=>projectResultExport(['a'],[[1]],[0,0]),/DB_EXPORT_COLUMN_SCOPE_INVALID/);
 const edits={edits:{r:{a:'x',b:'y'}}};assert.equal(revertDraftCell(edits,'r','a'),true);assert.deepEqual(edits.edits,{r:{b:'y'}});assert.equal(revertDraftCell(edits,'r','b'),true);assert.deepEqual(edits.edits,{});
+
+assert.deepEqual(gridNeighbour(1,1,'ArrowUp',[3,3]),[0,1]);
+assert.equal(gridNeighbour(0,0,'ArrowLeft',[3]),null);
+assert.equal(gridNeighbour(1,2,'ArrowUp',[1,3]),null);
+assert.equal(describeGridValue(null).text,'NULL');
+assert.equal(describeGridValue('').text,'');
+assert.equal(describeGridValue('{"a":1}').formatted,'{\n  "a": 1\n}');
+assert.equal(describeGridValue('not json').formatted,null);
+assert.deepEqual(resultSourceStatements(['SELECT 1','SELECT 2'],2),['SELECT 1','SELECT 2']);
+assert.deepEqual(resultSourceStatements(['SELECT 1','SELECT 2'],1),[]);
+assert.match(output,/db\.resultSqlSource/);assert.match(panel,/objectTreeKey/);

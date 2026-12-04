@@ -29,7 +29,7 @@
 | GITUX-11 | 未接通的 .idea 元数据、Git 索引偏好禁用并说明，不影响现有暂存 | 验证 Log 位置及未发生 .idea 写入/后台索引；原生能力另行决策 | 仅审核/验收 |
 | DBUX-01 / 05 子项 | 查询失败保留原生效条件与旧结果（[1c23dc4](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e)） | 独立审核、回归及 GUI 验收 | 仅审核/验收 |
 
-除已冻结范围和下方增量记录外，其余主项尚无本轮新增源码交付证据：DBUX-03/06/07/09/11；GITUX-02/04/05/07/08/09/10。保留原编号和待决策状态，已有基础能力不得重复建设。
+除已冻结范围和下方增量记录外，其余主项尚无本轮新增源码交付证据：DBUX-06；GITUX-02/04/05/07/08/09/10。保留原编号和待决策状态，已有基础能力不得重复建设。
 
 认领前读取最新固定分支 HEAD、本表、专项 TODO 和实现提交；禁止仅凭未勾选框重复派发。已提交范围只有在独立审核/验收发现真实缺陷，且登记复现、证据、影响、决定及限定修复范围后才可重新开放。部分交付父项只允许认领表列剩余范围，不重写已有实现。状态与专项责任表同步；主项最终结案仍须由维护者依据独立验收记录更新。
 
@@ -44,15 +44,15 @@
 | GITUX-03 | [冲突页面只显示当前操作可用的动作](git-ui-parity-todo.md) | P1 | 高 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本次源码候选） | 待指定 | 待指定 |
 | DBUX-01 | [查询范围提示](database-grid-parity-todo.md) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本次源码候选） | 待指定 | 待指定 |
 | DBUX-02 | [按列筛选；多列排序待补齐](database-grid-parity-todo.md) | P1 | 高 | 中 | 部分源码候选已提交；已提交范围禁止重复实施，见增量记录 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
-| DBUX-03 | [键盘网格焦点](database-grid-parity-todo.md) | P1 | 高 | 高 | 待决策 | — | 待指定 | 待指定 |
+| DBUX-03 | [键盘网格焦点](database-grid-parity-todo.md) | P1 | 高 | 高 | 源码候选已提交；已提交范围禁止重复实施，剩余范围见增量记录 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | DBUX-04 | [草稿／事务状态及单格撤销](database-grid-parity-todo.md) | P1 | 高 | 高 | 部分源码候选已提交；已提交范围禁止重复实施，见增量记录 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | DBUX-05 | [复制与导出范围；选区待补齐](database-grid-parity-todo.md) | P1 | 中 | 高 | 部分源码候选已提交；已提交范围禁止重复实施，见增量记录 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | DBUX-06 | [列管理](database-grid-parity-todo.md) | P2 | 高 | 中 | 待决策 | — | 待指定 | 待指定 |
-| DBUX-07 | [独立值／记录面板](database-grid-parity-todo.md) | P2 | 中 | 中 | 待决策 | — | 待指定 | 待指定 |
+| DBUX-07 | [独立值／记录面板](database-grid-parity-todo.md) | P2 | 中 | 中 | 源码候选已提交；已提交范围禁止重复实施，剩余范围见增量记录 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | DBUX-08 | [分页及滚动](database-grid-parity-todo.md) | P2 | 高 | 中 | 部分源码候选已提交；已提交范围禁止重复实施，见增量记录 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
-| DBUX-09 | [SQL 来源](database-grid-parity-todo.md) | P1 | 中 | 中 | 待决策 | — | 待指定 | 待指定 |
+| DBUX-09 | [SQL 来源](database-grid-parity-todo.md) | P1 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | DBUX-10 | [新行单格恢复 DEFAULT；桌面及数据库结果待验收](database-grid-parity-todo.md) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本次源码候选） | 待指定 | 待指定 |
-| DBUX-11 | [对象树键盘导航](database-grid-parity-todo.md) | P1 | 中 | 中 | 待决策 | — | 待指定 | 待指定 |
+| DBUX-11 | [对象树键盘导航](database-grid-parity-todo.md) | P1 | 中 | 中 | 源码候选已提交；已提交范围禁止重复实施，剩余范围见增量记录 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | GITUX-02 | [交互式 Rebase](git-ui-parity-todo.md) | P1 | 高 | 中 | 待决策 | — | 待指定 | 待指定 |
 | GITUX-04 | [哈希定位](git-ui-parity-todo.md) | P1 | 中 | 高 | 待决策 | — | 待指定 | 待指定 |
 | GITUX-05 | [跨页历史筛选](git-ui-parity-todo.md) | P1 | 中 | 高 | 待决策 | — | 待指定 | 待指定 |
@@ -86,6 +86,20 @@
 | DBUX-08 | 查询结果页容量 25/50/100；表数据批内 50/100，明确已读取与本批显示数量 | 性能实测、分页/虚拟渲染评估和草稿/焦点验收 |
 
 实现文件：`resultGrid.mjs`、`DatabaseOutput.vue`、`TableDataEditor.vue`，回归补充 `tests/check-database-idea-dock.mjs`。保留父项开放，仅认领上述剩余范围。未执行任何写库、安装或 CI 操作。
+
+
+## 增量实施记录：DBUX-03 / 07 / 09 / 11（2026-12-04）
+
+基线 `6f97f972b948d78187078944de48223a0977a898`，执行人 ChatGPT；同提交源码证据，编译、测试、桌面及安装验证 NOT_RUN。已提交范围禁止重复实施。
+
+| 编号 | 新增交付 | 剩余范围 |
+| --- | --- | --- |
+| DBUX-03 | 查询与表数据网格方向键移动、Enter 编辑或只读查看、Esc 退出并尽量恢复原格焦点 | 真实键盘/焦点、只读、转置和 SQL 编辑器互不抢焦点的验收 |
+| DBUX-07 | 查询结果独立流式布局值面板、表数据只读详情，JSON 格式化不改原值 | 记录级详情、表数据各视图、窄窗及实际类型验证 |
+| DBUX-09 | 会话内以原始结果对象身份绑定实际 SQL；批量仅完整对应时关联，编辑草稿不改旧来源，不自动保存/复制/运行 | 批量同名字段、断开及关闭历史设置后的独立验收 |
+| DBUX-11 | 当前连接对象树方向键、分组展开收起、Enter 打开数据、Space 查看结构；切换连接清筛选 | 完整 WAI-ARIA tree 焦点模型、两个同名对象和筛选清除的 GUI 验收 |
+
+实现：resultGrid.mjs、DatabaseOutput.vue、TableDataEditor.vue、useDatabaseStore.ts、DatabasePanel.vue，补充纯逻辑回归；不新增 Tauri 命令或扩大连接权限。父项保持开放；仅派发剩余范围或审核验收。
 
 ## 统筹与分派
 
