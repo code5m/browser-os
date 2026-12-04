@@ -50,6 +50,183 @@ const EDITS = [
     "after": "SOFTWARE.\n"
   }
 ];
+// Local compiler syntax only. The upstream source and safety backport stay
+// pinned; no arbitrary file, patch or source modification is accepted.
+const COMPILER_SYNTAX_EDITS = [
+  {
+    "path": "src/value_array.rs",
+    "before": "*mut &mut (dyn FnMut(&Value, &Value) -> Ordering)",
+    "after": "*mut &mut dyn FnMut(&Value, &Value) -> Ordering"
+  },
+  {
+    "path": "src/value_array.rs",
+    "before": "let func_obj: &mut (dyn FnMut(&Value, &Value) -> Ordering) =",
+    "after": "let func_obj: &mut dyn FnMut(&Value, &Value) -> Ordering ="
+  },
+  {
+    "path": "src/value_array.rs",
+    "before": "*const &mut (dyn FnMut(&Value, &Value) -> Ordering) as ffi::gpointer",
+    "after": "*const &mut dyn FnMut(&Value, &Value) -> Ordering as ffi::gpointer"
+  },
+  {
+    "path": "src/object.rs",
+    "before": "fn interface<T: IsInterface>(&self) -> Option<InterfaceRef<T>>;",
+    "after": "fn interface<T: IsInterface>(&self) -> Option<InterfaceRef<'_, T>>;"
+  },
+  {
+    "path": "src/object.rs",
+    "before": "fn interface<U: IsInterface>(&self) -> Option<InterfaceRef<U>> {",
+    "after": "fn interface<U: IsInterface>(&self) -> Option<InterfaceRef<'_, U>> {"
+  },
+  {
+    "path": "src/object.rs",
+    "before": "pub fn parent(&self) -> Option<ClassRef<T>> {",
+    "after": "pub fn parent(&self) -> Option<ClassRef<'_, T>> {"
+  },
+  {
+    "path": "src/object.rs",
+    "before": "pub fn from_class<U: IsClass>(klass: &Class<U>) -> Option<InterfaceRef<T>> {",
+    "after": "pub fn from_class<U: IsClass>(klass: &Class<U>) -> Option<InterfaceRef<'_, T>> {"
+  },
+  {
+    "path": "src/object.rs",
+    "before": "pub fn parent(&self) -> Option<InterfaceRef<T>> {",
+    "after": "pub fn parent(&self) -> Option<InterfaceRef<'_, T>> {"
+  },
+  {
+    "path": "src/collections/list.rs",
+    "before": "pub fn iter(&self) -> Iter<T> {",
+    "after": "pub fn iter(&self) -> Iter<'_, T> {"
+  },
+  {
+    "path": "src/collections/list.rs",
+    "before": "pub fn iter_mut(&mut self) -> IterMut<T> {",
+    "after": "pub fn iter_mut(&mut self) -> IterMut<'_, T> {"
+  },
+  {
+    "path": "src/collections/slist.rs",
+    "before": "pub fn iter(&self) -> Iter<T> {",
+    "after": "pub fn iter(&self) -> Iter<'_, T> {"
+  },
+  {
+    "path": "src/collections/slist.rs",
+    "before": "pub fn iter_mut(&mut self) -> IterMut<T> {",
+    "after": "pub fn iter_mut(&mut self) -> IterMut<'_, T> {"
+  },
+  {
+    "path": "src/enums.rs",
+    "before": "pub fn builder(&self) -> FlagsBuilder {",
+    "after": "pub fn builder(&self) -> FlagsBuilder<'_> {"
+  },
+  {
+    "path": "src/enums.rs",
+    "before": "pub fn builder_with_value(&self, value: Value) -> Option<FlagsBuilder> {",
+    "after": "pub fn builder_with_value(&self, value: Value) -> Option<FlagsBuilder<'_>> {"
+  },
+  {
+    "path": "src/enums.rs",
+    "before": "fn new(flags_class: &FlagsClass) -> FlagsBuilder {",
+    "after": "fn new(flags_class: &FlagsClass) -> FlagsBuilder<'_> {"
+  },
+  {
+    "path": "src/enums.rs",
+    "before": "fn with_value(flags_class: &FlagsClass, value: Value) -> FlagsBuilder {",
+    "after": "fn with_value(flags_class: &FlagsClass, value: Value) -> FlagsBuilder<'_> {"
+  },
+  {
+    "path": "src/main_context.rs",
+    "before": "pub fn acquire(&self) -> Result<MainContextAcquireGuard, crate::BoolError> {",
+    "after": "pub fn acquire(&self) -> Result<MainContextAcquireGuard<'_>, crate::BoolError> {"
+  },
+  {
+    "path": "src/main_context.rs",
+    "before": "fn new(ctx: &MainContext) -> ThreadDefaultContext {",
+    "after": "fn new(ctx: &MainContext) -> ThreadDefaultContext<'_> {"
+  },
+  {
+    "path": "src/value.rs",
+    "before": "pub fn get<'a, T>(&'a self) -> Result<T, <<T as FromValue>::Checker as ValueTypeChecker>::Error>",
+    "after": "pub fn get<'a, T>(&'a self) -> Result<T, <<T as FromValue<'a>>::Checker as ValueTypeChecker>::Error>"
+  },
+  {
+    "path": "src/value.rs",
+    "before": "pub fn get_owned<T>(&self) -> Result<T, <<T as FromValue>::Checker as ValueTypeChecker>::Error>",
+    "after": "pub fn get_owned<T>(&self) -> Result<T, <<T as FromValue<'_>>::Checker as ValueTypeChecker>::Error>"
+  },
+  {
+    "path": "src/translate.rs",
+    "before": "fn to_glib_none_mut(&'a mut self) -> StashMut<P, Self>;",
+    "after": "fn to_glib_none_mut(&'a mut self) -> StashMut<'a, P, Self>;"
+  },
+  {
+    "path": "src/variant.rs",
+    "before": "pub fn array_iter_str(&self) -> Result<VariantStrIter, VariantTypeMismatchError> {",
+    "after": "pub fn array_iter_str(&self) -> Result<VariantStrIter<'_>, VariantTypeMismatchError> {"
+  },
+  {
+    "path": "src/variant_type.rs",
+    "before": "pub fn tuple_types(&self) -> VariantTyIterator {",
+    "after": "pub fn tuple_types(&self) -> VariantTyIterator<'_> {"
+  },
+  {
+    "path": "src/param_spec.rs",
+    "before": ") -> ParamSpecEnumBuilder<T> {\n        ParamSpecEnumBuilder::new(name, default_value)",
+    "after": ") -> ParamSpecEnumBuilder<'_, T> {\n        ParamSpecEnumBuilder::new(name, default_value)"
+  },
+  {
+    "path": "src/param_spec.rs",
+    "before": ") -> ParamSpecEnumBuilder<T> {\n        ParamSpecEnumBuilder::new(name, T::default())",
+    "after": ") -> ParamSpecEnumBuilder<'_, T> {\n        ParamSpecEnumBuilder::new(name, T::default())"
+  },
+  {
+    "path": "src/param_spec.rs",
+    "before": ") -> ParamSpecFlagsBuilder<T> {",
+    "after": ") -> ParamSpecFlagsBuilder<'_, T> {"
+  },
+  {
+    "path": "src/param_spec.rs",
+    "before": "pub fn builder(name: &str) -> ParamSpecStringBuilder {",
+    "after": "pub fn builder(name: &str) -> ParamSpecStringBuilder<'_> {"
+  },
+  {
+    "path": "src/param_spec.rs",
+    "before": "pub fn builder<T: StaticType>(name: &str) -> ParamSpecBoxedBuilder<T> {",
+    "after": "pub fn builder<T: StaticType>(name: &str) -> ParamSpecBoxedBuilder<'_, T> {"
+  },
+  {
+    "path": "src/param_spec.rs",
+    "before": "pub fn builder(name: &str) -> ParamSpecValueArrayBuilder {",
+    "after": "pub fn builder(name: &str) -> ParamSpecValueArrayBuilder<'_> {"
+  },
+  {
+    "path": "src/param_spec.rs",
+    "before": "pub fn builder<T: StaticType + IsA<Object>>(name: &str) -> ParamSpecObjectBuilder<T> {",
+    "after": "pub fn builder<T: StaticType + IsA<Object>>(name: &str) -> ParamSpecObjectBuilder<'_, T> {"
+  },
+  {
+    "path": "src/subclass/types.rs",
+    "before": "fn instance(&self) -> crate::BorrowedObject<Self::Type>;",
+    "after": "fn instance(&self) -> crate::BorrowedObject<'_, Self::Type>;"
+  },
+  {
+    "path": "src/subclass/types.rs",
+    "before": "fn instance(&self) -> crate::BorrowedObject<Self::Type> {",
+    "after": "fn instance(&self) -> crate::BorrowedObject<'_, Self::Type> {"
+  },
+  {
+    "path": "src/subclass/types.rs",
+    "before": "fn obj(&self) -> crate::BorrowedObject<Self::Type>;",
+    "after": "fn obj(&self) -> crate::BorrowedObject<'_, Self::Type>;"
+  },
+  {
+    "path": "src/subclass/types.rs",
+    "before": "fn obj(&self) -> crate::BorrowedObject<Self::Type> {",
+    "after": "fn obj(&self) -> crate::BorrowedObject<'_, Self::Type> {"
+  }
+];
+// During the incremental publication only, accept the exact original pinned
+// upstream file OR the complete exact syntax patch. Never partial edits.
+const COMPILER_SYNTAX_TRANSITION = true;
 const REQUIRED_TESTS = [
   "glib_variant_str_iter_forward_preserves_utf8_and_empty_values",
   "glib_variant_str_iter_reverse_preserves_utf8_and_empty_values",
@@ -118,6 +295,10 @@ function verifyContents(files) {
     requireValue(content, "MISSING_FILE:" + entry.path);
     let upstream = content;
     const edits = EDITS.filter(edit => edit.path === entry.path);
+    const syntaxEdits = COMPILER_SYNTAX_EDITS.filter(edit => edit.path === entry.path);
+    const exactOriginal = COMPILER_SYNTAX_TRANSITION && !edits.length &&
+      content.length === entry.size && gitBlob(content) === entry.gitBlob;
+    if (!exactOriginal) edits.push(...syntaxEdits);
     if (edits.length) {
       let text = utf8(content, entry.path);
       for (const edit of edits) {
