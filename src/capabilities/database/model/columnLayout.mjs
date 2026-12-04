@@ -4,9 +4,11 @@ const validIndex=(i,count)=>Number.isInteger(i)&&i>=0&&i<count;
 export function normalizeColumnLayout(layout,count) {
   const list=(value)=>Array.isArray(value)?[...new Set(value.filter(i=>validIndex(i,count)))]:[];
   const order=list(layout?.order);
-  for(let i=0;i<count;i++)if(!order.includes(i))order.push(i);
+  const ordered=new Set(order);
+  for(let i=0;i<count;i++)if(!ordered.has(i))order.push(i);
   const hidden=list(layout?.hidden).slice(0,Math.max(0,count-1));
-  const pinned=list(layout?.pinned).filter(i=>!hidden.includes(i)).slice(0,2);
+  const hiddenSet=new Set(hidden);
+  const pinned=list(layout?.pinned).filter(i=>!hiddenSet.has(i)).slice(0,2);
   const widths=Array.from({length:count},(_,i)=>{
     const value=Number(layout?.widths?.[i]);
     return Number.isFinite(value)?Math.max(72,Math.min(480,Math.round(value))):144;
@@ -26,11 +28,12 @@ export function moveLayoutColumn(layout,from,to,count) {
 }
 export function gridColumns(names,layout,gutter=78) {
   const normal=normalizeColumnLayout(layout,names.length);
-  const indices=normal.order.filter(i=>!normal.hidden.includes(i));
-  const ordered=[...indices.filter(i=>normal.pinned.includes(i)),...indices.filter(i=>!normal.pinned.includes(i))];
+  const hidden=new Set(normal.hidden),pinnedIndices=new Set(normal.pinned);
+  const indices=normal.order.filter(i=>!hidden.has(i));
+  const ordered=[...indices.filter(i=>pinnedIndices.has(i)),...indices.filter(i=>!pinnedIndices.has(i))];
   let left=gutter;
   return ordered.map(index=>{
-    const pinned=normal.pinned.includes(index);
+    const pinned=pinnedIndices.has(index);
     const width=normal.widths[index];
     const offset=pinned?left:null;
     if(pinned)left+=width;

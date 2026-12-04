@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { useDatabaseStore } from '../state/useDatabaseStore';
 import { tableChanges, dirtyTable, importTableRows, exportTableData, projectTableRows, tableTextPreview, restoreInsertDefault, insertValueLabel } from '../model/studioTable.mjs';
-import { nextColumnOrder, revertDraftCell, describeGridValue, moveGridFocus, projectResultExport, rovingCells, boundedGridPageSize, draftPage } from '../model/resultGrid.mjs';
+import { nextColumnOrder, revertDraftCell, describeGridValue, moveGridFocus, projectResultExport, rovingCells, boundedGridPageSize, draftPage, nextExpandedRows } from '../model/resultGrid.mjs';
 import ColumnLayoutControls from './ColumnLayoutControls.vue';
 import {readColumnLayout,saveColumnLayout,gridColumns,gridColumnStyle} from '../model/columnLayout.mjs';
 const db = useDatabaseStore();
@@ -23,6 +23,12 @@ const tableLayout=ref(readColumnLayout(null,0));
 const pageSize=ref(50);
 const readOnlyCell=ref<{name:string;type:string;text:string;formatted:string|null}|null>(null);
 const recordKey=ref('');
+const expandedTableRows=ref<Set<string>>(new Set());
+function toggleTableTree(key:string,event:Event){
+  const element=event.currentTarget as HTMLDetailsElement;
+  if(element.isConnected&&displayRows.value.some(row=>row.key===key))
+    expandedTableRows.value=nextExpandedRows(expandedTableRows.value,key,element.open);
+}
 const prettyCell=ref(false);
 const editHost=ref<HTMLElement|null>(null),readOnlyText=ref<HTMLTextAreaElement|null>(null);
 let cellOrigin:HTMLElement|null=null;
@@ -68,7 +74,7 @@ function openProjectedCell(row:any,index:number,event:Event){
   prettyCell.value=false;
   void nextTick(()=>readOnlyText.value?.focus());
 }
-watch([()=>db.activeDocument,()=>table.value?.page,()=>localPage.value.page,pageSize,effectivePageSize,dataViewMode,transposed],()=>{recordKey.value='';readOnlyCell.value=null;cellOrigin=null;});
+watch([()=>db.activeDocument,()=>table.value?.page,()=>localPage.value.page,pageSize,effectivePageSize,dataViewMode,transposed],()=>{recordKey.value='';readOnlyCell.value=null;cellOrigin=null;expandedTableRows.value=new Set();});
 const readText=computed(()=>{
   if(!table.value?.page)return {text:'',truncated:false};
   try {
@@ -285,8 +291,8 @@ watch(()=>[db.document.transaction,db.document.busy],()=>{const current=table.va
       <tbody><tr v-for="{column,index} in layoutColumns" :key="column.name"><th>{{column.name}}</th><td v-for="row in displayRows" :key="row.key" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify([row.key,index])" @keydown="moveGridFocus($event)" @keydown.enter.prevent="openProjectedCell(row,index,$event)" @dblclick="openProjectedCell(row,index,$event)">{{projectedValue(row,index)===null?'NULL':String(projectedValue(row,index)).slice(0,240)}}</td></tr></tbody></table>
     </div>
     <div v-else-if="dataViewMode==='tree'" class="table-tree" aria-label="表数据树形视图，只读">
-      <details v-for="row in displayRows" :key="row.key"><summary>▤ {{row.id}} · {{rowStatus(row.status)}}</summary>
-        <dl><div v-for="{column,index} in layoutColumns" :key="column.name"><dt>{{column.name}}</dt><dd><button type="button" @click="openProjectedCell(row,index,$event)">{{projectedValue(row,index)===null?'NULL':String(projectedValue(row,index)).slice(0,240)}}</button></dd></div></dl>
+      <details v-for="row in displayRows" :key="row.key" :open="expandedTableRows.has(row.key)" @toggle="toggleTableTree(row.key,$event)"><summary>▤ {{row.id}} · {{rowStatus(row.status)}}</summary>
+        <dl v-if="expandedTableRows.has(row.key)"><div v-for="{column,index} in layoutColumns" :key="column.name"><dt>{{column.name}}</dt><dd><button type="button" @click="openProjectedCell(row,index,$event)">{{projectedValue(row,index)===null?'NULL':String(projectedValue(row,index)).slice(0,240)}}</button></dd></div></dl>
       </details>
     </div>
     <div v-else><p v-if="readText.truncated" class="warning" role="status">预览已截断，不是完整 JSON。导出仅包含当前批次原始数据，不含未提交草稿；含二进制字段时无法导出。</p><pre class="table-text" aria-label="表数据 JSON 文本预览，只读">{{readText.text}}</pre></div>

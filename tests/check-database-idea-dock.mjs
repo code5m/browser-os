@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {normalizeColumnLayout,moveLayoutColumn,gridColumns,readColumnLayout,saveColumnLayout} from '../src/capabilities/database/model/columnLayout.mjs';
-import {nextColumnOrder,sortResultRows,projectResultExport,revertDraftCell,describeGridValue,gridNeighbour,resultSourceStatements,boundedGridPageSize,draftPage} from '../src/capabilities/database/model/resultGrid.mjs';
+import {nextColumnOrder,sortResultRows,projectResultExport,revertDraftCell,describeGridValue,gridNeighbour,resultSourceStatements,boundedGridPageSize,draftPage,gridCellDestination,nextExpandedRows} from '../src/capabilities/database/model/resultGrid.mjs';
 import {readFileSync} from 'node:fs';
 import {objectNodeKey,visibleObjectNodes,nextObjectNode} from '../src/capabilities/database/model/objectTreeNavigation.mjs';
 import {KEY, normalizeDock, readDock, writeDock, resizedWidth, resizedOutput, markdownResult} from '../src/capabilities/database/model/ideaDock.mjs';
@@ -152,3 +152,17 @@ assert.deepEqual(local.flatMap(page=>page.inserts),insertedRows);
 assert.ok(local.every(page=>page.raw.length+page.inserts.length<=wideSize));
 assert.equal(draftPage(originalRows,insertedRows,999,32).page,6);
 assert.equal(draftPage([],[],0,32).count,1);
+
+// Wide-grid navigation reads only source/destination cells, not all page cells.
+let reads=0;const fakeCell=(id,data=true)=>({id,hasAttribute:name=>name==='data-db-cell'&&data});
+const fakeRows=Array.from({length:50},(_,r)=>{
+  const cells=[fakeCell('action',false),...Array.from({length:128},(_,c)=>fakeCell(r+':'+c))];
+  return {sectionRowIndex:r,get cells(){reads++;return cells;}};
+});
+const origin=fakeRows[25].cells[64];reads=0;
+assert.equal(gridCellDestination({rows:fakeRows},fakeRows[25],origin,'ArrowDown').id,'26:63');assert.equal(reads,2);
+reads=0;assert.equal(gridCellDestination({rows:fakeRows},fakeRows[25],origin,'Home',true).id,'0:0');assert.equal(reads,2);
+reads=0;assert.equal(gridCellDestination({rows:fakeRows},fakeRows[25],origin,'ArrowLeft').id,'25:62');assert.equal(reads,1);
+const emptyExpanded=new Set();const expanded=nextExpandedRows(emptyExpanded,'a',true);assert.equal(emptyExpanded.size,0);assert.ok(expanded.has('a'));assert.equal(nextExpandedRows(expanded,'a',true),expanded);assert.equal(nextExpandedRows(expanded,'a',false).size,0);
+const hugeLayout=normalizeColumnLayout({order:[4095,4095,0],hidden:[1,2,3],pinned:[4095]},4096);
+assert.equal(hugeLayout.order.length,4096);assert.equal(new Set(hugeLayout.order).size,4096);assert.equal(gridColumns(Array.from({length:4096},(_,i)=>String(i)),hugeLayout)[0].index,4095);

@@ -3,7 +3,7 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import {useDatabaseStore} from '../state/useDatabaseStore';
 import {buildResultView, truncateText} from '../../../utils/dbUi';
 import {decodeDbRows} from '../model/resultProjection.mjs';
-import {nextColumnOrder, sortResultRows, projectResultExport, describeGridValue, moveGridFocus, rovingCells, boundedGridPageSize} from '../model/resultGrid.mjs';
+import {nextColumnOrder, sortResultRows, projectResultExport, describeGridValue, moveGridFocus, rovingCells, boundedGridPageSize, nextExpandedRows} from '../model/resultGrid.mjs';
 import {exportRows, assertLosslessQueryExport} from '../model/studioSql.mjs';
 import {readDock, resizedOutput, writeDock, markdownResult} from '../model/ideaDock.mjs';
 import ColumnLayoutControls from './ColumnLayoutControls.vue';
@@ -28,6 +28,13 @@ const pageSize=ref(50);
 const exportScope=ref<'matched'|'page'|'selected'>('matched');
 const includeHidden=ref(false);
 const selectedRows=ref<Set<number>>(new Set());
+const expandedResultRows=ref<Set<number>>(new Set());
+function toggleResultTree(row:unknown[],event:Event){
+  const element=event.currentTarget as HTMLDetailsElement;
+  const index=rowIndices.value.get(row as any);
+  if(index!==undefined&&element.isConnected&&displayed.value.includes(row as any))
+    expandedResultRows.value=nextExpandedRows(expandedResultRows.value,index,element.open);
+}
 const columnLayout=ref(readColumnLayout(null,0));
 const hiddenColumns=computed(()=>new Set<number>(columnLayout.value.hidden));
 const valueEditor=ref<{name:string;type:string;text:string;formatted:string|null}|null>(null);
@@ -85,11 +92,11 @@ const textPreview=computed(()=>{
   }catch(error){return '无法生成文本预览：'+String(error);}
 });
 watch(()=>[db.activeDocument,raw.value],()=>{
-  page.value=0;filter.value='';filterColumn.value=-1;sortOrder.value=[];columnLayout.value=readColumnLayout(layoutScope.value,view.value?.columns.length||0);selectedRows.value=new Set();exportScope.value='matched';includeHidden.value=false;valueEditor.value=null;valueOrigin=null;sourceOpen.value=false;notice.value='';recordIndex.value=null;
+  page.value=0;filter.value='';filterColumn.value=-1;sortOrder.value=[];columnLayout.value=readColumnLayout(layoutScope.value,view.value?.columns.length||0);selectedRows.value=new Set();expandedResultRows.value=new Set();exportScope.value='matched';includeHidden.value=false;valueEditor.value=null;valueOrigin=null;sourceOpen.value=false;notice.value='';recordIndex.value=null;
   if(raw.value){resultOpen.value=true;saveResultDock();}
 },{immediate:true});
 watch([filter,filterColumn],()=>{page.value=0;valueEditor.value=null;valueOrigin=null;selectedRows.value=new Set();recordIndex.value=null;});
-watch([page,pageSize,resultViewMode,transposed],()=>{valueEditor.value=null;valueOrigin=null;recordIndex.value=null;});
+watch([page,pageSize,effectivePageSize,resultViewMode,transposed,filter,filterColumn],()=>{valueEditor.value=null;valueOrigin=null;recordIndex.value=null;expandedResultRows.value=new Set();});
 watch([pageSize,effectivePageSize],()=>{page.value=0;});
 function saveResultDock(){
   writeDock({...readDock(),output:resultHeight.value,resultOpen:resultOpen.value,resultMaximized:resultMaximized.value});
@@ -224,7 +231,7 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
         <div v-if="resultViewMode==='table'" v-roving-cells class="db-result-scroller">
           <table v-if="!transposed" class="db-result-table db-layout-grid">
             <thead><tr><th class="db-row-number"># / 选择</th><th v-for="column in visibleColumns" :key="column.index" :data-column-index="column.index" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column,true)"><button type="button" @click="sort(column.index,$event.shiftKey)">{{column.name}}{{sortLabel(column.index)}}</button></th></tr></thead>
-            <tbody><tr v-for="(row,index) in displayed" :key="index"><th class="db-row-number"><input type="checkbox" :checked="rowSelected(row)" :aria-label="'选择第 '+(page*effectivePageSize+index+1)+' 行'" @change="toggleRow(row)"/> <button type="button" :aria-label="'查看记录 '+(page*effectivePageSize+index+1)" @click="showRecord(row)">{{page*effectivePageSize+index+1}}</button></th><td v-for="column in visibleColumns" :key="column.index" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify([rowIndices.get(row),column.index])" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column)" :title="String(row[column.index]??'')" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
+            <tbody><tr v-for="(row,index) in displayed" :key="rowIndices.get(row)"><th class="db-row-number"><input type="checkbox" :checked="rowSelected(row)" :aria-label="'选择第 '+(page*effectivePageSize+index+1)+' 行'" @change="toggleRow(row)"/> <button type="button" :aria-label="'查看记录 '+(page*effectivePageSize+index+1)" @click="showRecord(row)">{{page*effectivePageSize+index+1}}</button></th><td v-for="column in visibleColumns" :key="column.index" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify([rowIndices.get(row),column.index])" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column)" :title="String(row[column.index]??'')" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
           </table>
           <table v-else class="db-result-table db-transposed">
             <thead><tr><th>字段 / 行</th><th v-for="(row,index) in displayed" :key="index"><button type="button" @click="showRecord(row)" :aria-label="'查看记录 '+(page*effectivePageSize+index+1)">{{page*effectivePageSize+index+1}}</button></th></tr></thead>
@@ -232,7 +239,7 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
           </table>
         </div>
         <div v-else-if="resultViewMode==='tree'" class="db-result-tree">
-          <details v-for="(row,index) in displayed" :key="index"><summary>▦ Row {{page*effectivePageSize+index+1}}</summary><dl><div v-for="column in visibleColumns" :key="column.index"><dt>{{column.name}}</dt><dd tabindex="0" @keydown.enter.prevent="openCell(column.name,row[column.index],$event)" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</dd></div></dl></details>
+          <details v-for="(row,index) in displayed" :key="rowIndices.get(row)" :open="expandedResultRows.has(rowIndices.get(row)??-1)" @toggle="toggleResultTree(row,$event)"><summary>▦ Row {{page*effectivePageSize+index+1}}</summary><dl v-if="expandedResultRows.has(rowIndices.get(row)??-1)"><div v-for="column in visibleColumns" :key="column.index"><dt>{{column.name}}</dt><dd tabindex="0" @keydown.enter.prevent="openCell(column.name,row[column.index],$event)" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</dd></div></dl></details>
         </div>
         <pre v-else class="db-result-text">{{textPreview}}</pre>
         <footer class="db-result-footer">

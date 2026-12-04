@@ -50,19 +50,37 @@ export function gridNeighbour(row, column, key, widths, ctrl = false) {
   if (!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(key) || nextRow<0 || nextRow>=widths.length || nextColumn<0 || nextColumn>=widths[nextRow]) return null;
   return [nextRow,nextColumn];
 }
+// Read at most the current and destination row. The former implementation
+// enumerated every rendered cell for every arrow key, including wide pages.
+export function gridCellDestination(body,row,cell,key,ctrl=false) {
+  const rows=body.rows;
+  const source=Array.from(row.cells).filter(item=>item.hasAttribute('data-db-cell'));
+  const column=source.indexOf(cell);
+  const index=row.sectionRowIndex;
+  if(column<0||index<0||rows[index]!==row)return null;
+  if(key==='ArrowLeft')return source[column-1]||null;
+  if(key==='ArrowRight')return source[column+1]||null;
+  if(!ctrl&&key==='Home')return source[0]||null;
+  if(!ctrl&&key==='End')return source[source.length-1]||null;
+  const direction=key==='Home'||key==='ArrowDown'?1:-1;
+  const first=ctrl?(key==='Home'?0:rows.length-1):index+direction;
+  for(let at=first;at>=0&&at<rows.length;at+=direction){
+    const candidates=Array.from(rows[at].cells).filter(item=>item.hasAttribute('data-db-cell'));
+    if(!candidates.length)continue;
+    if(ctrl)return candidates[key==='Home'?0:candidates.length-1]||null;
+    return candidates[column]||null;
+  }
+  return null;
+}
 export function moveGridFocus(event) {
   if (event.target!==event.currentTarget || event.altKey || event.metaKey || event.shiftKey ||
       !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(event.key) ||
       (event.ctrlKey&&!['Home','End'].includes(event.key))) return false;
   const cell=event.currentTarget;
   const row=cell.closest('tr'), body=row?.closest('tbody');
-  if (!row||!body) return false;
-  const gridRows=Array.from(body.rows).map(item=>Array.from(item.cells).filter(c=>c.hasAttribute('data-db-cell'))).filter(cells=>cells.length);
-  const r=gridRows.findIndex(cells=>cells.includes(cell)), c=gridRows[r]?.indexOf(cell)??-1;
-  if (r<0||c<0) return false;
+  if (!row||!body||!cell.hasAttribute('data-db-cell')) return false;
   event.preventDefault();event.stopPropagation();
-  const next=gridNeighbour(r,c,event.key,gridRows.map(cells=>cells.length),event.ctrlKey);
-  if(next) gridRows[next[0]][next[1]].focus();
+  gridCellDestination(body,row,cell,event.key,event.ctrlKey)?.focus();
   return true;
 }
 // One Tab stop among data cells; row actions, selection and header controls
@@ -80,7 +98,14 @@ function syncRovingCells(root,state,preferred){
 export const rovingCells={
   mounted(root){
     const state={active:null,key:'',listener:null};
-    state.listener=event=>{const cell=event.target.closest?.('[data-db-cell]');if(cell&&root.contains(cell))syncRovingCells(root,state,cell);};
+    state.listener=event=>{
+      const cell=event.target.closest?.('[data-db-cell]');
+      if(!cell||!root.contains(cell))return;
+      // The directive's mount/update already establishes a single Tab stop.
+      // Focus changes only need to demote the old cell and promote the new one.
+      if(state.active&&state.active!==cell)state.active.tabIndex=-1;
+      cell.tabIndex=0;state.active=cell;state.key=cell.dataset.cellKey||'';
+    };
     gridBindings.set(root,state);root.addEventListener('focusin',state.listener);
     syncRovingCells(root,state);
   },
@@ -128,4 +153,10 @@ export function draftPage(rawRows,inserts,requestedPage,pageSize) {
   return {page,count,start,end,total,
     raw:rawRows.slice(Math.min(start,rawRows.length),Math.min(end,rawRows.length)),
     inserts:inserts.slice(Math.max(0,start-rawRows.length),Math.max(0,end-rawRows.length))};
+}
+
+/** Maintain lazy record-tree expansion without mutating the source row. */
+export function nextExpandedRows(current,key,expanded){
+  if(current.has(key)===expanded)return current;
+  const next=new Set(current);if(expanded)next.add(key);else next.delete(key);return next;
 }
