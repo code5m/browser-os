@@ -159,3 +159,14 @@ PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白
 | TASKUX-10 | [x] 高级 Cron/补跑/重试/超时折叠，错误范围校验与受限 Cron 文案，b2256a2、6e202cb | 真实调度、参数边界、失败补偿和夏令时 |
 
 新增任务逻辑回归候选：[cd29235](https://github.com/code5m/browser-os/commit/cd29235958911f036fad763284d51e82aefb3c73)（时间短句、拒绝非法输入、手工运行单飞、删除失败及历史迟到），NOT_RUN。全部源码均未运行编译、自动化、GUI、安装及 CI。OS12、历史模块 11、Agent 真实执行等旧清单验收维持未关闭；不得把本次前端范围标为完整竞品等价。
+
+
+### TASKUX-06/07/09 · 原生结果链路补齐（后续源码交付）
+
+- [x] TASKUX-06：编辑任务保留原生 scheduler 持久水位 `last_fired_at`，同计划编辑不覆盖原有 next_run_at，修改触发方式或显式重新启用时计算展示时间：[6577999](https://github.com/code5m/browser-os/commit/657799931a1d8bb83b31c4ae3c0671cd5e4988b0)。不宣称已修复重新启用/更换触发器后的所有错过时刻、旧重试归属与 DST 语义，须进一步实机验证。
+- [x] TASKUX-07：按既有 A6 §6，原生 `task_list` 在原锁与原来源检查下附带最近最多 500 条 `task-runs.json` 原生回执。失败返回独立 history_error；失败原因采用明确白名单，其他内容统一脱敏。前端接受旧数组及新复合响应，按 task_id 分组，以原生持久回执替换同 Run 即时快照，读取失败不冒充空历史。证据：6577999、[50eaba1](https://github.com/code5m/browser-os/commit/50eaba14622db3e8af63d4719fa42f568d7d12b5)、[ae20eaf](https://github.com/code5m/browser-os/commit/ae20eaf61c6e2babf4b6727032469d60cb5de0e2)、[0d562ae](https://github.com/code5m/browser-os/commit/0d562ae088880088ba7e49b01fb47ec6b8d14f0e)、[6b843a8](https://github.com/code5m/browser-os/commit/6b843a8ce57c302af55b274514c015bf9f1ba310)。
+- [x] TASKUX-09（应用内结果子项）：精确任务历史、开始/结束时间、退出码、持久/即时状态区别、按 run_id 关联的受限输出预览及最近终态结果提示。任务页面显示时每 60 秒有条件查询原生回执，不触发任务；[8f5fac2](https://github.com/code5m/browser-os/commit/8f5fac273093a65e4638b0a66fd188380d2c1646)、[67bcf42](https://github.com/code5m/browser-os/commit/67bcf4295df9dda40f2ed22262ffe3796e2da756)。
+- [ ] TASKUX-09（剩余）：操作系统通知、应用关闭后通知、跨设备通知和交付确认未实现；不能把应用内结果提示冒充通知送达。TASKUX-08 Agent 定时执行及 DLUX-06 可信下载路径操作仍未交付。独立任务取消入口和旧运行未知状态恢复仍需明确安全契约。
+- [ ] 所有回归及正式验收 NOT_RUN：Rust 合成水位/历史上限/脱敏测试已加入；前端持久回执去重、旧数组兼容及读失败测试：[f9aab46](https://github.com/code5m/browser-os/commit/f9aab46cf8c3c67b96af119505b2215cb34b443d)。既有未知命令变异测试锚点适配返回类型：[5acc7a1](https://github.com/code5m/browser-os/commit/5acc7a1555c9408deed362c174c45b0fa063aa73)，未取消门禁或放宽判定。仍使用原五条 task 命令、同一 scheduler、原 ACL 和权限；未运行 CI、编译、安装或真实任务。
+
+上表早期 TASKUX-07「无精确持久历史」和 TASKUX-09「仅目标历史」描述为历史，以上述后续源码证据为准。
