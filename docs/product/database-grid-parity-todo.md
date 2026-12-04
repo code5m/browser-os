@@ -192,3 +192,8 @@
 
 - [ ] **DBUX-05 补验收 · P1 · 功能 / 交互 · 重要性高 · 难度中：选区与复制/下载的拒绝范围一致。** [IDEA 导出](https://www.jetbrains.com/help/idea/export-data.html)按结果、选中数据或提取器组织导出，[DBX Data Grid](https://dbxio.com/en/docs/data-grid)区分已选数据和分页范围；不推断两者对二进制值的行为。BrowserOS [查询结果导出](https://github.com/code5m/browser-os/blob/bc85638ca9cddec8f92b0ecd5c3eefa715c13106/src/capabilities/database/ui/DatabaseOutput.vue#L153-L175)已共用选区/分页/隐藏列投影，但 [二进制占位保护](https://github.com/code5m/browser-os/blob/bc85638ca9cddec8f92b0ecd5c3eefa715c13106/src/capabilities/database/model/studioSql.mjs#L112-L115)在投影前扫描所有已读原始行。因此即使选择的行列不包含占位值，也会阻止复制和下载；这是源码可见的范围差异，不把保护当成缺陷移除。
   - **验收与待定：** 准备已读取的两行以及可隐藏列，模拟仅未选择行、仅隐藏列、以及选中单元格各自含一个原始占位值。选中值确为占位时，必须拒绝且解释原因；仅范围外有占位时，只有能用原始行标识和列索引证明投影安全，才考虑允许该子集，否则仍拒绝并说明检查覆盖整个已读取结果。复制和下载各验一次，二进制不冒充原内容，不隐式重跑，不放宽字节上限，不改 CSV/TSV 的 NULL 歧义保护。源码核对，实机 NOT_RUN；执行和复核待定。
+
+## 2026-12-05 03:40 北京 · 同名列的排序与筛选一致性（dot）
+
+- [ ] **DBUX-02 补验收 · P1 · 交互 / 无障碍 · 重要性中 · 难度低：JOIN 结果中的两个同名列要能独立识别及移除排序。** 参考 [IDEA 数据网格](https://www.jetbrains.com/help/idea/data-editor-and-viewer.html)和 [DBX Data Grid](https://dbxio.com/en/docs/data-grid)的列级工具与排序上下文，不推断其处理重复列名的具体表现。BrowserOS [匹配与排序](https://github.com/code5m/browser-os/blob/bc42fba0fc437b2f41e32c3e47e15df25ac4e7e7/src/capabilities/database/ui/DatabaseOutput.vue#L73-L77)以列索引寻址；[工具栏](https://github.com/code5m/browser-os/blob/bc42fba0fc437b2f41e32c3e47e15df25ac4e7e7/src/capabilities/database/ui/DatabaseOutput.vue#L221-L228)的筛选已用原始列序号区分同名项，但排序标签只显示排序优先级和列名，其移除按钮的可访问名称只包含列名。排序优先级并不是原始列位置，两个 `id` 的移除名称相同。
+  - **验收：** 准备两个原始标题均为 `id`、值明显不同的合成列。分别排序、Shift 追加、重排列、隐藏一列，工具栏仍能说明排序优先级及实际列，键盘焦点和读屏名称能识别要移除哪条；移除只影响指定索引，不改另一条排序或当前筛选。无可靠表来源时优先用稳定原始列序号，不从 SQL 猜别名。不重写列值、导出规则或查询，不新增实库读取；源码核对，NOT_RUN，执行与独立复核待定。
