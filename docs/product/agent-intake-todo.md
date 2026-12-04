@@ -295,3 +295,14 @@
 - [ ] 所有回归及正式验收 NOT_RUN：Rust 合成水位/历史上限/脱敏测试已加入；前端持久回执去重、旧数组兼容及读失败测试：[f9aab46](https://github.com/code5m/browser-os/commit/f9aab46cf8c3c67b96af119505b2215cb34b443d)。既有未知命令变异测试锚点适配返回类型：[5acc7a1](https://github.com/code5m/browser-os/commit/5acc7a1555c9408deed362c174c45b0fa063aa73)，未取消门禁或放宽判定。仍使用原五条 task 命令、同一 scheduler、原 ACL 和权限；未运行 CI、编译、安装或真实任务。
 
 上表早期 TASKUX-07「无精确持久历史」和 TASKUX-09「仅目标历史」描述为历史，以上述后续源码证据为准。
+
+### 2026-12-04 · 数据库 / Git 已定位缺陷源码交付
+
+- [x] DBUX-13 源码子项：区分文本预览截断、原生行/字段截断及失败/取消/超时，导出不承诺恢复未返回值，提示手工缩小只读查询；不发起自动查询。[c08054c](https://github.com/code5m/browser-os/commit/c08054c84fbe19781ac2d705fd70d440a7e785c6)。
+- [x] DBUX-14 源码子项：根据实际结果 SQL 来源与 MySQL 连接类型显示 EXPLAIN SELECT 优化器估算标识，不把普通 SQL 或 ANALYZE 标成估算计划；同上提交。
+- [ ] DBUX-13/14 独立回归、真实数据库与安装版 GUI：NOT_RUN。
+- [x] GITUX-16 源码子项：输入/编辑区不消费 Log 快捷键；提交方向键仅作用于聚焦的提交行，菜单键仅在当前菜单内生效，Ctrl+D 限定聚焦 Diff 容器；[5adfc5c](https://github.com/code5m/browser-os/commit/5adfc5cc4395e22ed1aeb8ed6f78563289444d12)。
+- [x] GITUX-14 源码子项：切换合并提交父节点时，保留同一文件路径；该路径无变更则提示并留空，不自动跳往另一个文件；同上提交。
+- [ ] GITUX-14/16 完整键盘往返、真实 merge 仓库和安装版 GUI 验收：NOT_RUN；未将原任务全部勾完。
+
+仅上述提交覆盖范围禁止重复实施；保留未完成条目。未运行编译、测试、CI 或安装。
