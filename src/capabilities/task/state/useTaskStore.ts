@@ -35,12 +35,19 @@ import { useSnippetStore } from "../../script/public";
 
 export const useTaskStore = defineStore("tasks", () => {
   const tasks = ref<TaskDef[]>([]);
-  const runs = ref<TaskRunRecord[]>([]);
+  const persistedRuns = ref<TaskRunRecord[]>([]);
+  const manualRuns = ref<TaskRunRecord[]>([]);
+  const taskHistoryAvailable = ref(false);
+  const taskHistoryError = ref<string | null>(null);
+  const runs = computed(() => {
+    const recorded = new Set(persistedRuns.value.map(r => r.run_id));
+    return sortRuns([...persistedRuns.value, ...manualRuns.value.filter(r => !recorded.has(r.run_id))]).slice(0,550);
+  });
   const targets = ref<TaskTargetOption[]>([]);
   /// 选中任务（用于「执行历史」抽屉）；为空表示未选中。
   const selectedTaskId = ref<string | null>(null);
   /// 选中目标的执行历史：读 `script_runs_list`（按 target_id 过滤），含手工触发。
-  /// 后端未提供读取 task-runs 的命令（A6 §6），故历史以 script-runs 为准、并明确标注。
+  /// 这是补充的目标历史；精确任务历史由 task_list 的原生回执提供。
   const targetRuns = ref<ScriptRunRecord[]>([]);
   const historyLoading = ref(false);
   const historyError = ref<string | null>(null);
@@ -56,7 +63,9 @@ export const useTaskStore = defineStore("tasks", () => {
 
   const sortedRuns = computed(() => sortRuns(runs.value));
   const enabledCount = computed(() => tasks.value.filter((t) => t.enabled).length);
-  const runsFor = (taskId: string) => runsByTask(runs.value)[taskId] ?? [];
+  const groupedRuns = computed(() => runsByTask(runs.value));
+  const runsFor = (taskId: string) => groupedRuns.value[taskId] ?? [];
+  const isPersistedRun = (runId: string) => persistedRuns.value.some(r => r.run_id === runId);
   const issueFor = (field: string) => issues.value.find((i) => i.field === field)?.message ?? null;
 
   /// 后端未就绪时统一拦截：**一条 invoke 都不发**，避免对不存在的命令反复报错。
@@ -95,30 +104,56 @@ export const useTaskStore = defineStore("tasks", () => {
     ];
   }
 
-  /// A6 §6：`task_list` 返回任务列表，历史可附带返回。
-  /// 两种形态都接受（纯数组 / { tasks, runs }），A7 定型后只需改本函数一处。
+  /// A6 §6：支持旧客户端数组与新客户端附带的原生历史。
   function applyTaskList(payload: unknown): void {
     if (Array.isArray(payload)) {
       tasks.value = payload as TaskDef[];
+      persistedRuns.value = [];
+      taskHistoryAvailable.value = false;
+      taskHistoryError.value = "当前原生版本未返回精确任务历史。";
       return;
     }
-    const composite = payload as { tasks?: TaskDef[]; runs?: TaskRunRecord[] } | null;
-    tasks.value = composite?.tasks ?? [];
-    if (Array.isArray(composite?.runs)) runs.value = composite?.runs ?? [];
+    const composite = payload as { tasks?: TaskDef[]; runs?: TaskRunRecord[] | null; history_error?: string | null } | null;
+    if (!Array.isArray(composite?.tasks)) throw new Error("任务列表回执格式不正确");
+    tasks.value = composite.tasks;
+    if (Array.isArray(composite.runs) && !composite.history_error) {
+      persistedRuns.value = composite.runs.slice(-500);
+      const recorded = new Set(persistedRuns.value.map(row => row.run_id));
+      manualRuns.value = manualRuns.value.filter(row => !recorded.has(row.run_id));
+      taskHistoryAvailable.value = true;
+      taskHistoryError.value = null;
+    } else {
+      persistedRuns.value = [];
+      taskHistoryAvailable.value = false;
+      taskHistoryError.value = "原生任务历史不可用，不能将缺失记录视为没有执行。";
+    }
+  }
+
+  async function refreshList(includeTargets: boolean): Promise<void> {
+    applyTaskList(await bridge.taskList());
+    if (selectedTaskId.value && !tasks.value.some(task => task.id === selectedTaskId.value)) {
+      ++historyEpoch; selectedTaskId.value = null; targetRuns.value = [];
+      historyLoading.value = false; historyError.value = null;
+    }
+    if (includeTargets) await loadTargets();
   }
 
   async function loadAll(): Promise<void> {
-    if (!guard()) return;
+    if (!guard() || loading.value) return;
     loading.value = true;
     error.value = null;
-    try {
-      applyTaskList(await bridge.taskList());
-      await loadTargets();
-    } catch (e) {
-      fail(e);
-    } finally {
-      loading.value = false;
-    }
+    try { await refreshList(true); }
+    catch (e) { fail(e); taskHistoryAvailable.value = false; taskHistoryError.value = "任务刷新失败，已显示的记录可能过期。"; }
+    finally { loading.value = false; }
+  }
+
+  // Read-only, single-flight. The panel owns when to request a fresh receipt.
+  async function refreshReceipts(): Promise<void> {
+    if (!guard() || loading.value || editorOpen.value) return;
+    loading.value = true;
+    try { await refreshList(false); }
+    catch { taskHistoryAvailable.value = false; taskHistoryError.value = "任务记录刷新失败，已显示的记录可能过期。"; }
+    finally { loading.value = false; }
   }
 
   function openCreate(): void {
@@ -150,13 +185,15 @@ export const useTaskStore = defineStore("tasks", () => {
   async function saveDraft(): Promise<boolean> {
     if (!guard()) return false;
     if (!validate()) return false;
+    if (loading.value) return false;
     loading.value = true;
     error.value = null;
     try {
       if (draft.value.id) {
         // 编辑：保留服务端侧的 created_at / last_fired_at / next_run_at（序列化载荷不含），
         // 仅在既有 TaskDef 上覆盖本次变更字段，避免回写时把它们清零。
-        const existing = tasks.value.find((t) => t.id === draft.value.id) ?? ({} as TaskDef);
+        const existing = tasks.value.find((t) => t.id === draft.value.id);
+        if (!existing) { error.value = "任务已不存在，请刷新后重新编辑。"; return false; }
         await bridge.taskUpdate({
           ...existing,
           ...serializeTaskDraft(draft.value),
@@ -167,7 +204,7 @@ export const useTaskStore = defineStore("tasks", () => {
         await bridge.taskAdd(serializeTaskAddArgs(draft.value));
       }
       editorOpen.value = false;
-      await loadAll();
+      try { await refreshList(true); } catch { error.value = "操作已返回，但刷新失败，请手动刷新核对。"; taskHistoryAvailable.value = false; taskHistoryError.value = "任务记录可能过期。"; }
       return true;
     } catch (e) {
       fail(e);
@@ -183,7 +220,7 @@ export const useTaskStore = defineStore("tasks", () => {
     error.value = null;
     try {
       await bridge.taskUpdate({ ...def, enabled });
-      await loadAll();
+      try { await refreshList(true); } catch { error.value = "操作已返回，但刷新失败，请手动刷新核对。"; taskHistoryAvailable.value = false; taskHistoryError.value = "任务记录可能过期。"; }
     } catch (e) {
       fail(e);
     } finally {
@@ -218,7 +255,7 @@ export const useTaskStore = defineStore("tasks", () => {
       const snap = await bridge.taskRunNow(id);
       // 把本次会话的手工触发快照并入 runs，供面板即时展示（持久历史仍由后端落盘）。
       if (snap) {
-        runs.value = [runRecordFromSnapshot(id, snap), ...runs.value].slice(0, 50);
+        manualRuns.value = [runRecordFromSnapshot(id, snap), ...manualRuns.value.filter(r => r.run_id !== snap.run_id)].slice(0, 50);
       }
       return snap;
     } catch (e) {
@@ -228,7 +265,7 @@ export const useTaskStore = defineStore("tasks", () => {
   }
 
   // 选中任务并加载其目标执行历史（读既有 script_runs_list，按 target_id 过滤）。
-  // 后端未提供 task-runs 读取命令（A6 §6），历史以 script-runs.json 为准、面板明确标注。
+  // 目标执行记录与 task_id 绑定的原生历史分开呈现。
   async function loadTargetRuns(id: string): Promise<void> {
     const def = tasks.value.find((t) => t.id === id);
     if (selectedTaskId.value !== id) return;
@@ -266,6 +303,9 @@ export const useTaskStore = defineStore("tasks", () => {
   return {
     tasks,
     runs,
+    taskHistoryAvailable,
+    taskHistoryError,
+    isPersistedRun,
     targets,
     selectedTaskId,
     targetRuns,
@@ -282,6 +322,7 @@ export const useTaskStore = defineStore("tasks", () => {
     runsFor,
     issueFor,
     loadAll,
+    refreshReceipts,
     loadTargets,
     openCreate,
     openEdit,
