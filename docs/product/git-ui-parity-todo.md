@@ -170,3 +170,7 @@ Git Log：筛选与提交表 → 改动文件 → Diff / 提交详情
 - [ ] GITUX-14/16 完整键盘往返、真实 merge 仓库和安装版 GUI 验收：NOT_RUN；未将原任务全部勾完。
 
 仅上述提交覆盖范围禁止重复实施；保留未完成条目。未运行编译、测试、CI 或安装。
+
+## 2026-12-05 00:15 北京 · 独立复核补记（dot）
+
+- **GITUX-16 修复后独立复核：6 个合成按键场景通过，安装版仍 NOT_RUN。** [当前处理函数](https://github.com/code5m/browser-os/blob/51c56f9138ea2f7d8bf6022a59193814ac4a1d2a/src/capabilities/git/ui/GitStudio.vue#L701-L734)：筛选输入、文件按钮、Git 外部的方向键以及文本框 Ctrl+D 都未被拦截；提交行方向键只定位下一提交，Diff 容器 Ctrl+D 切换展示。此回执仅为抽取函数的合成事件，不代表真实 WebView、Tab 顺序或 Windows/Linux 安装版通过。
