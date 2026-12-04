@@ -1513,7 +1513,10 @@ fn rebase_recovery_pin(root:&Path)->Result<String,String>{
     for relative in files{
         digest.update(relative.as_bytes());
         let path=directory.join(relative);
-        match read_worktree_file(&directory,&path,1024*1024)?{
+        // Match the worktree snapshot's per-file bound for apply patches.
+        // Other recovery metadata remains limited to one MiB.
+        let limit=if *relative=="rebase-apply/patch"{8*1024*1024}else{1024*1024};
+        match read_worktree_file(&directory,&path,limit)?{
             Some(bytes)=>{digest.update([1u8]);digest.update((bytes.len() as u64).to_be_bytes());digest.update(bytes);}
             None=>digest.update([0u8])
         }
@@ -2838,9 +2841,9 @@ mod tests {
             action: continuation.into(),
             ..Default::default()
         };
-        validate(&root, &input).unwrap();
+        let pin = validate(&root, &input).unwrap();
         assert_eq!(
-            execute(&root, &input, None, &AtomicBool::new(false)).unwrap()["success"],
+            execute(&root, &input, pin.as_deref(), &AtomicBool::new(false)).unwrap()["success"],
             true
         );
         assert_eq!(git(&root, &["show", "HEAD:b.txt"]).unwrap(), "incoming b\n");

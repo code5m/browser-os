@@ -11,9 +11,9 @@
 | PERF-03 | P0 | Grid 定位 latest-only 合并/单飞/限频 | `useGridHost.ts` latest-only 单飞合并已提交；跨会话 resize/zoom、错误重试与 p95 IPC 实测待验收 | [ ] |
 | PERF-04 | P1 | Grid 渐进启动与复用/生命周期 | 增量 resize、健康 child 复用、URL 不变不导航、休眠恢复失败回滚、关闭 Grid WebView 和独立进程组回收已提交；真机生命周期/子进程清理待验收 | [ ] |
 | PERF-05 | P1 | LSP 持久安全 Session | 已实现按工作区隔离的 bwrap LSP Session 复用（上限 2、空闲 TTL 300s、后台回收、didChange、失败驱逐）；安全隔离/诊断一致性/恢复与 Rust 测试待验收 | [ ] |
-| PERF-06 | P1 | Monaco editor 实例复用/增量 worker | 普通 Monaco Editor 已跨文件 setModel 复用；TS/JS worker 仍 eagerModelSync，需实现增量模型同步并完成 UI 回归 | [ ] |
+| PERF-06 | P1 | Monaco editor 实例复用/增量 worker | 普通 Monaco Editor 跨文件 setModel 复用；TS/JS 已关闭 eagerModelSync，增量模型同步及 owner 代次回收已有候选；真实 UI、诊断和 worker 回收验收 NOT_RUN | [ ] |
 | PERF-07 | P1 | 文件树大目录虚拟化/分批/刷新 | `list_dir`/`read_file` 已移 worker，读取上限 8MiB；Agent tree_page 的 snapshot/offset 和前端「加载更多」已实现，1万文件虚拟滚动与并发刷新/GUI 验收尚缺 | [ ] |
-| PERF-08 | P1 | Agent 按 session 锁/Provider 有界并发与流式 token | Agent 只读 tree/tree_page/read/search/sessions_list 已脱离长锁；AI Provider 改为每 provider 有界并发(2)、SSE 流式与取消，且增加取消后清理进程单测；按 session 写冲突域、审批/取消端到端仍未验收 | [ ] |
+| PERF-08 | P1 | Agent 按 session 锁/Provider 有界并发与流式 token | Agent 只读 tree/tree_page/read/search/sessions_list 已脱离长锁；现行 Rig 使用有界 unary transport，不推断 SSE；界面 Run 代次过滤、取消回执与预览预算已有候选；逐 Provider 能力、写冲突域及审批/取消端到端仍未验收 | [ ] |
 | PERF-09 | P2 | 自适应内存压力休眠 | 默认关闭；已增加内存压力 10m/2m/30s 阈值、保护媒体/焦点/未保存表单与文件选择、WebView/隐藏 Grid 进程释放及 URL+滚动位置恢复；未验收数据安全、加载和关闭竞态 | [ ] |
 | PERF-10 | P2 | 基线/性能 CI/安装版 5、30 分钟实测 | 已新增 scheduled/手动 installed-client 持续采样 workflow、5/30 分钟脚本、采样精度和硬件 provenance；只有自测证据，未拿到安装版真实前后对比指标 | [ ] |
 

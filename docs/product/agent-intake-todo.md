@@ -50,17 +50,17 @@
 | DBUX-05 | [复制与导出范围；选区待补齐](database-grid-parity-todo.md) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施，详见增量记录） | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | DBUX-06 | [列管理](database-grid-parity-todo.md) | P2 | 高 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施，详见增量记录） | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | DBUX-07 | [独立值／记录面板](database-grid-parity-todo.md) | P2 | 中 | 中 | 源码候选已提交；禁止重复实施，待独立审核/验收 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
-| DBUX-08 | [分页及滚动](database-grid-parity-todo.md) | P2 | 高 | 中 | 部分源码候选已提交；宽表预算已实现，虚拟化/性能待核验 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
+| DBUX-08 | [分页及滚动](database-grid-parity-todo.md) | P2 | 高 | 中 | 源码候选已提交；宽表预算、局部键盘导航、折叠树惰性渲染已实现；二维虚拟化评估与性能待验收 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | DBUX-09 | [SQL 来源](database-grid-parity-todo.md) | P1 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | DBUX-10 | [新行单格恢复 DEFAULT；桌面及数据库结果待验收](database-grid-parity-todo.md) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本次源码候选） | 待指定 | 待指定 |
 | DBUX-11 | [对象树键盘导航](database-grid-parity-todo.md) | P1 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
-| GITUX-02 | [交互式 Rebase](git-ui-parity-todo.md) | P1 | 高 | 中 | 部分源码候选；Linux 实际交互式执行已接通，Windows/macOS 仍演练，待验收 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
+| GITUX-02 | [交互式 Rebase](git-ui-parity-todo.md) | P1 | 高 | 中 | 部分源码候选；Linux 执行、计划写入观察及恢复票据已接通；Windows/macOS 仍演练，真实验收未运行 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | GITUX-04 | [哈希定位](git-ui-parity-todo.md) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | GITUX-05 | [跨页历史筛选](git-ui-parity-todo.md) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | GITUX-06 | [Stash 整仓范围](git-ui-parity-todo.md) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本次源码候选） | 待指定 | 待指定 |
 | GITUX-07 | [提交检查](git-ui-parity-todo.md) | P2 | 中 | 中 | 源码候选已提交；逐 Hook 观察回执已接通，待独立验收（禁止重复实施） | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | GITUX-08 | [窄窗／键盘布局](git-ui-parity-todo.md) | P2 | 中 | 中 | 源码候选已提交；禁止重复实施，待独立审核/验收 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
-| GITUX-09 | [Push 提交明细](git-ui-parity-todo.md) | P1 | 中 | 高 | 源码候选已提交；本地与实时远端预览已接通，待独立验收 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
+| GITUX-09 | [Push 提交明细](git-ui-parity-todo.md) | P1 | 中 | 高 | 源码候选已提交；本地预览只读，实际推送强制实时核实完整清单；待独立验收 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | GITUX-10 | [跨页比较端点](git-ui-parity-todo.md) | P2 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | GITUX-11 | [未接通偏好禁用](git-ui-parity-todo.md) | P2 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本次源码候选） | 待指定 | 待指定 |
 
