@@ -17,6 +17,7 @@ use tokio::{
 };
 use url::Url;
 
+#[cfg(test)]
 const BFC_ORIGIN: &str = "http://127.0.0.1:4198";
 const BFC_BROWSEROS_SESSION_PATH: &str = "/api/browseros/session";
 const BFC_IDENTITY_PATH: &str = "/api/identity";
