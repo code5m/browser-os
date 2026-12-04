@@ -650,6 +650,7 @@ impl TaskRegistry {
 
     /// This is a trusted-host function, NEVER a model/tool RPC.
     /// Approval is scoped to exact (task, call) and consumes the pending operation.
+    #[cfg(test)]
     pub(crate) fn resolve_approval(
         &self,
         id: Uuid,
