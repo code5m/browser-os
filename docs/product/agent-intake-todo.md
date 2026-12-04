@@ -6,6 +6,7 @@
 
 - [数据库界面 TODO](database-grid-parity-todo.md)：DBUX-01～11，保留原提出人、时间、优先级、难度和重要性。
 - [Git 界面 TODO](git-ui-parity-todo.md)：GITUX-01～11，同上。
+- [智能体交互竞品 TODO](agent-interaction-todo.md)：AGUX 系列，单独管理提案、认领与验收；不与执行链路验收重复立项。
 - [固定分支 TODO 对账与剩余验收](fixed-branch-todo-reconciliation-20261204.md)：UI、性能、跨平台、Agent、历史需求的冻结边界与剩余工作。
 
 - [数据库与 Git 界面 TODO 图解](browseros-ui-visual-guide-20261204.md)：辅助理解既有 22 项任务，不替代专项清单、审批或验收。
