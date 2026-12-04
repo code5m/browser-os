@@ -348,7 +348,7 @@ fn exact_history_hash(root: &Path, prefix: &str) -> Result<String, String> {
         [sha] => *sha,
         _ => return Err("GIT_STUDIO_HASH_AMBIGUOUS".into()),
     };
-    if ![40,64].contains(&sha.len()) || !sha.starts_with(&prefix) ||
+    if ![40,64].contains(&sha.len()) || !sha.starts_with(prefix.as_str()) ||
         !sha.bytes().all(|b| b.is_ascii_hexdigit()) || git(root,&["cat-file","-t",sha])?.trim() != "commit" {
         return Err("GIT_STUDIO_HASH_NOT_COMMIT".into());
     }
@@ -485,6 +485,93 @@ fn origin(root: &Path) -> Result<String, String> {
     }
     Ok(raw.into())
 }
+// Commit lists are bounded and derived only from the authorized local repository.
+fn bounded_commit_list(root: &Path, range: &str, reverse: bool) -> Result<(Vec<Value>, bool), String> {
+    let mut args = vec!["log", "--no-show-signature", "--topo-order", "--max-count=101", "--format=%H%x09%s"];
+    if reverse { args.push("--reverse"); }
+    args.extend([range, "--"]);
+    let output = git(root, &args)?;
+    let mut rows = Vec::new();
+    for line in output.lines() {
+        let (sha, title) = line.split_once('\t').ok_or("GIT_STUDIO_COMMIT_LIST_INVALID")?;
+        if ![40, 64].contains(&sha.len()) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("GIT_STUDIO_COMMIT_LIST_INVALID".into());
+        }
+        rows.push(json!({"oid":sha,"summary":title}));
+    }
+    let truncated = rows.len() > 100;
+    if truncated { rows.clear(); }
+    Ok((rows, truncated))
+}
+
+// The existing push action is unchanged. This is a local tracking snapshot,
+// not a network probe or a promise that the remote still has the same ref.
+fn push_preview_plan(root: &Path) -> Result<Value, String> {
+    let fetch_url = origin(root)?;
+    let push_urls = git(root, &["remote", "get-url", "--push", "--all", "origin"])?;
+    let head_ref = git(root, &["symbolic-ref", "--quiet", "HEAD"])?;
+    let head_ref = head_ref.trim();
+    let branch = head_ref.strip_prefix("refs/heads/").ok_or("GIT_STUDIO_DETACHED_HEAD")?;
+    let head = oid(root, "HEAD")?;
+    let expected_upstream = format!("refs/remotes/origin/{branch}");
+    let upstream_ref = git(root, &["rev-parse", "--symbolic-full-name", "@{upstream}"]).ok().map(|s|s.trim().to_owned());
+    // Include endpoint identity in the ticket comparison without returning URL text.
+    let endpoint_pin = format!("{:x}", Sha256::digest(format!("{fetch_url}\n{push_urls}").as_bytes()));
+    let mut plan = json!({"state":"unknown","source_oid":head,"source_ref":head_ref,
+        "remote":"origin","upstream_ref":upstream_ref,"remote_verified":false,
+        "endpoint_pin":endpoint_pin,"commits":[]});
+    if push_urls.lines().count() != 1 || push_urls.trim() != fetch_url {
+        plan["reason"] = json!("推送地址与抓取地址不一致或有多个推送地址，不能用本地跟踪引用推断。");
+        return Ok(plan);
+    }
+    if upstream_ref.as_deref() != Some(expected_upstream.as_str()) {
+        plan["reason"] = json!("没有同名 origin 上游，无法确定待发提交。");
+        return Ok(plan);
+    }
+    let upstream = match oid(root, &expected_upstream) {
+        Ok(sha) => sha,
+        Err(_) => {
+            plan["reason"] = json!("本地上游引用尚未取得。");
+            return Ok(plan);
+        }
+    };
+    let range = format!("{upstream}..{head}");
+    plan["upstream_oid"] = json!(upstream);
+    match bounded_commit_list(root, &range, false) {
+        Ok((rows, false)) => {
+            plan["state"] = json!("known");
+            plan["commits"] = json!(rows);
+        }
+        Ok((_, true)) => {
+            plan["state"] = json!("limited");
+            plan["reason"] = json!("待发提交超过 100 笔，无法提供完整预览。");
+        }
+        Err(_) => { plan["reason"] = json!("本地历史清单读取失败。"); }
+    }
+    Ok(plan)
+}
+
+// A plan has no execution capability. Preserve the existing normal rebase
+// backend and published-branch safety rule; never invoke a sequence editor here.
+fn rebase_read_plan(root: &Path, target: &str) -> Result<Value, String> {
+    is_clean(root)?;
+    let source_ref = git(root, &["symbolic-ref", "--quiet", "HEAD"])?;
+    let head = oid(root, "HEAD")?;
+    let upstream = oid(root, target)?;
+    if !git(root, &["branch", "-r", "--contains", "HEAD"])?.trim().is_empty() {
+        return Err("GIT_STUDIO_PUBLISHED_REBASE_DENIED".into());
+    }
+    git(root, &["merge-base", &upstream, &head])?;
+    let range = format!("{upstream}..{head}");
+    if !git(root, &["rev-list", "--max-count=1", "--min-parents=2", &range])?.trim().is_empty() {
+        return Err("GIT_STUDIO_REBASE_PLAN_MERGES_UNSUPPORTED".into());
+    }
+    let (rows, truncated) = bounded_commit_list(root, &range, true)?;
+    if truncated { return Err("GIT_STUDIO_REBASE_PLAN_LIMIT".into()); }
+    Ok(json!({"source_ref":source_ref.trim(),"source_oid":head,"target":target,
+        "target_oid":upstream,"commits":rows,"execution_supported":false}))
+}
+
 fn slug(root: &Path) -> Result<String, String> {
     let remote = origin(root)?;
     let tail = remote
@@ -621,6 +708,7 @@ fn read(root: &Path, input: &StudioInput) -> Result<Value, String> {
         check_file(root, p, true)?;
     }
     match input.action.as_str() {
+        "rebase_plan" => rebase_read_plan(root, input.target.as_deref().unwrap_or("")),
         "status" => {
             let repo = git2::Repository::open(root).map_err(|_| "GIT_STUDIO_REPOSITORY_MISSING")?;
             let head = match repo.head() {
@@ -1210,6 +1298,7 @@ fn validate(root: &Path, input: &StudioInput) -> Result<Option<String>, String> 
                 if repo.head_detached().unwrap_or(true) {
                     return Err("GIT_STUDIO_DETACHED_HEAD".into());
                 }
+                return Ok(Some(push_preview_plan(root)?.to_string()));
             }
             Ok(None)
         }
@@ -1714,7 +1803,8 @@ pub async fn git_studio_preview(
     tauri::async_runtime::spawn_blocking(move||{
         let root=resolve(&app,&source)?;let runtime=app.state::<GitStudioRuntime>();if runtime.active.lock().map_err(|_|"GIT_STUDIO_LOCK_FAILED")?.contains_key(&root){return Err("GIT_STUDIO_REPOSITORY_BUSY".into());}
         let remote_pin=validate(&root,&input)?;let fingerprint=snapshot(&root)?;let id=uuid::Uuid::new_v4().to_string();let mut tickets=runtime.tickets.lock().map_err(|_|"GIT_STUDIO_LOCK_FAILED")?;tickets.retain(|_,t|t.expires>Instant::now());if tickets.len()>=32{return Err("GIT_STUDIO_PREVIEW_LIMIT".into());}
-        let reply=json!({"job_id":id,"root":root,"action":input.action,"paths":input.paths,"target":input.target,"message":input.message,"expires_in_seconds":300,"requires_confirmation":true,"scope":if input.action=="stash_save"{"whole_worktree_including_untracked"}else{"explicit_operation"},"start_oid":if input.action=="branch_create"{remote_pin.as_deref()}else{None}});
+        let push_plan=if input.action=="push" {serde_json::from_str::<Value>(remote_pin.as_deref().ok_or("GIT_STUDIO_PIN_MISSING")?).map_err(|_|"GIT_STUDIO_PUSH_PLAN_INVALID")?}else{Value::Null};
+        let reply=json!({"push_plan":push_plan,"job_id":id,"root":root,"action":input.action,"paths":input.paths,"target":input.target,"message":input.message,"expires_in_seconds":300,"requires_confirmation":true,"scope":if input.action=="stash_save"{"whole_worktree_including_untracked"}else{"explicit_operation"},"start_oid":if input.action=="branch_create"{remote_pin.as_deref()}else{None}});
         tickets.insert(id,Ticket{source,input,fingerprint,root,expires:Instant::now()+Duration::from_secs(300),remote_pin});Ok(reply)
     }).await.map_err(|_|"GIT_STUDIO_WORKER_FAILED".to_string())?
 }
@@ -1928,6 +2018,45 @@ mod tests {
         git(&path, &["commit", "-m", "initial"]).unwrap();
         path
     }
+    #[test]
+    fn push_preview_uses_local_upstream_and_changes_when_ref_moves() {
+        let root = fixture();
+        let initial = oid(&root, "HEAD").unwrap();
+        git(&root, &["branch", "-M", "main"]).unwrap();
+        git(&root, &["remote", "add", "origin", "https://example.invalid/fixture.git"]).unwrap();
+        assert_eq!(push_preview_plan(&root).unwrap()["state"], "unknown");
+        git(&root, &["update-ref", "refs/remotes/origin/main", &initial]).unwrap();
+        git(&root, &["config", "branch.main.remote", "origin"]).unwrap();
+        git(&root, &["config", "branch.main.merge", "refs/heads/main"]).unwrap();
+        let empty = push_preview_plan(&root).unwrap();
+        assert_eq!(empty["state"], "known");
+        assert_eq!(empty["commits"].as_array().unwrap().len(), 0);
+        fs::write(root.join("a.txt"), "new\n").unwrap();
+        git(&root, &["add", "--", "a.txt"]).unwrap();
+        git(&root, &["commit", "-m", "outgoing"]).unwrap();
+        let head = oid(&root, "HEAD").unwrap();
+        let pending = push_preview_plan(&root).unwrap();
+        assert_eq!(pending["commits"][0]["oid"], head);
+        git(&root, &["update-ref", "refs/remotes/origin/main", &head]).unwrap();
+        assert_ne!(pending, push_preview_plan(&root).unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rebase_plan_is_read_only() {
+        let root = fixture();
+        let initial = oid(&root, "HEAD").unwrap();
+        fs::write(root.join("a.txt"), "new\n").unwrap();
+        git(&root, &["add", "--", "a.txt"]).unwrap();
+        git(&root, &["commit", "-m", "next"]).unwrap();
+        let before = snapshot(&root).unwrap();
+        let plan = rebase_read_plan(&root, &initial).unwrap();
+        assert_eq!(plan["commits"].as_array().unwrap().len(), 1);
+        assert_eq!(plan["execution_supported"], false);
+        assert_eq!(snapshot(&root).unwrap(), before);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn branch_creation_pins_selected_commit_without_switching_head() {
         let root = fixture();

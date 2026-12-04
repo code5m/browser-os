@@ -66,13 +66,27 @@
 | 条目 | 提出／整理人 | 添加时间（北京时间） | 优先级 | 难度 | 重要性 | 状态 | 完成人 | 完成时间（北京时间） | 处理人及证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | GITUX-01 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P0 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
-| GITUX-02 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 待完成 | — | — | — |
+| GITUX-02 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 部分源码候选；只读计划已提交，实际执行仍阻塞 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | GITUX-03 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
 | GITUX-04 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | GITUX-05 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | GITUX-06 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
-| GITUX-07 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 待完成 | — | — | — |
-| GITUX-08 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 部分源码候选已提交；剩余范围见增量记录，禁止重复实施 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
-| GITUX-09 | dot | [2026-12-03 13:12:13](https://github.com/code5m/browser-os/commit/7663509e5b27b386111694b3a74b4bf08c57badf) | P1 | 中 | 高 | 待完成 | — | — | — |
+| GITUX-07 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 部分源码候选；提交检查与回执已提交，独立 hook 状态待补 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
+| GITUX-08 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 源码候选已提交；禁止重复实施，待独立审核/验收 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
+| GITUX-09 | dot | [2026-12-03 13:12:13](https://github.com/code5m/browser-os/commit/7663509e5b27b386111694b3a74b4bf08c57badf) | P1 | 中 | 高 | 源码候选已提交；禁止重复实施，待独立审核/验收 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | GITUX-10 | dot | [2026-12-03 13:39:29](https://github.com/code5m/browser-os/commit/ea8591b9daae42725a80319b336361dc0a9b6b90) | P2 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | GITUX-11 | dot | [2026-12-03 14:11:02](https://github.com/code5m/browser-os/commit/46c914326a39be124dc7703c1f2c6d4ea5fea36b) | P2 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
+
+## 增量实施记录：GITUX-02 / 07 / 08 / 09（2026-12-04）
+
+基线 `6d059d0ddcd713f0eab7daee5621b5fcc2b007b9`，ChatGPT 提交源码候选；编译、自动化、真实 GUI、安装版均 NOT_RUN。继续冻结已交付范围。
+
+| 编号 | 新增交付（禁止重复实施） | 仅允许的剩余工作 |
+| --- | --- | --- |
+| GITUX-02 | 当前授权仓库的干净工作树、未被本地远程跟踪引用包含的 HEAD；真实源/目标提交及最多 100 笔线性提交的只读计划；内存演练排序、pick/reword/squash/drop | **真实交互式 Rebase 执行未接通**。原生现有 apply 后端、sequence editor、Windows/Linux 冲突恢复及安全审查必须先解决，禁止把演练标为执行成功；不自动推送 |
+| GITUX-07 | 提交说明、已暂存选区、仅未暂存选区、冲突检查；原生提交实际回执，失败/未知/已创建但暂存修复区分 | 独立 hook 状态（通过/失败/跳过/未配置）和失败保留选区 GUI 核验；不得新增未经批准的脚本执行 |
+| GITUX-08 | 紧凑布局入口复用已持久化的窗格折叠；不修改原生窗口层级 | 窄窗、主题、焦点和键盘实际验收 |
+| GITUX-09 | 本地同名 origin 上游与 HEAD 的逐条 SHA/标题；未知、空、上限状态；上游/端点变化触发票据拒绝 | 远端实时状态没有核验，不将本地引用冒充实时服务器；测试预览两笔/空/未知/上游变化与原有执行回执。保持原推送命令，不增加自动推送/强推 |
+
+同时限制 JSON 美化最大深度和输出大小，并修正精确哈希前缀比较。新增 Rust 合成仓库回归候选但未执行。只读变基计划不创建 ticket，不修改工作树，也不改变普通变基命令。
+

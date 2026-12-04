@@ -25,6 +25,9 @@ const info = ref<any>(null), error = ref(''), errorCode = ref(''), notice = ref(
 const remoteOperation = ref<{action:string;phase:'idle'|'checking'|'executing'|'success'|'error'|'cancelled';message:string}>({action:'',phase:'idle',message:''});
 const loading = ref(false), writeBusy = ref(false), preview = ref<any>(null), acknowledged = ref(false);
 const pushAfterCommit = ref(false);
+const commitReceipt=ref<{state:string;message:string}|null>(null);
+const rebasePlan=ref<any>(null);
+const planRows=ref<{oid:string;summary:string;action:string;description:string}[]>([]);
 const selected = ref<string[]>([]), activeFile = ref(''), staged = ref(false);
 function defaultPane() { return props.mode === 'history' ? 'log' : 'changes'; }
 const pane = ref(defaultPane());
@@ -125,6 +128,10 @@ function toggleGitDisclosure(key:'toolbar'|'files'|'inspector') {
   controls[key].value=!controls[key].value;
   writeGitDisclosure(key,controls[key].value);
 }
+function compactGitLayout(){
+  gitFilesOpen.value=false;gitInspectorOpen.value=false;
+  writeGitDisclosure('files',false);writeGitDisclosure('inspector',false);
+}
 const settingsOpen = ref(false);
 const logPlacement = ref<'editor'|'toolwindow'>('editor');
 const writeIdeaMetadata = ref(true);
@@ -190,6 +197,28 @@ const groups = computed(() => [
 const selectedEntries = computed(() => (info.value?.files || []).filter((entry:any) => selected.value.includes(entry.path)));
 const selectedUnstaged = computed(() => selectedEntries.value.filter((entry:any) => entry.unstaged && !entry.staged));
 const selectedStaged = computed(() => selectedEntries.value.filter((entry:any) => entry.staged && !entry.conflicted));
+const commitChecks=computed(()=>[
+  {label:'提交说明非空',ok:!!message.value.trim()},
+  {label:'至少选择一个已暂存文件',ok:selectedStaged.value.length>0},
+  {label:'选区不包含仅未暂存文件',ok:selectedUnstaged.value.length===0},
+  {label:'仓库已读取且没有未解决冲突',ok:!!info.value&&!(info.value.files||[]).some((f:any)=>f.conflicted)},
+]);
+async function loadRebasePlan(){
+  if(blocked.value||preview.value||!branchTarget.value.trim())return;
+  const target=branchTarget.value.trim(),gen=generation;
+  rebasePlan.value=null;planRows.value=[];error.value='';
+  try{
+    const result=await read({action:'rebase_plan',target});
+    if(!result||gen!==generation||branchTarget.value.trim()!==target)return;
+    rebasePlan.value=result;
+    planRows.value=(result.commits||[]).map((row:any)=>({...row,action:'pick',description:row.summary}));
+  }catch(e){if(gen===generation)error.value=friendly(e);}
+}
+function movePlanRow(index:number,delta:number){
+  const next=index+delta;if(next<0||next>=planRows.value.length)return;
+  const rows=[...planRows.value];[rows[index],rows[next]]=[rows[next],rows[index]];planRows.value=rows;
+}
+watch([branchTarget,()=>info.value?.head],()=>{rebasePlan.value=null;planRows.value=[];});
 const rebasedChanges = computed(() => (info.value?.files || []).filter((entry:any) => entry.index !== '?'));
 const rebasedUnversioned = computed(() => (info.value?.files || []).filter((entry:any) => entry.index === '?'));
 const rebasedWorktreePath = ref('');
@@ -568,14 +597,17 @@ async function confirm(){
   if(!job||writeBusy.value||!acknowledged.value||!source.value||sourceIdentity(source.value)!==previewSource)return;
   if(job.action==='branch_create'&&!job.start_oid){error.value='分支起点尚未确认，请重新生成预览。';return;}
   const shouldPushAfterCommit = pushAfterCommit.value && ['commit','amend'].includes(job.action);
+  const isCommit=['commit','amend'].includes(job.action);
+  if(isCommit)commitReceipt.value={state:'执行中',message:'由原有 Git 提交流程执行；不额外运行脚本。'};
   writeBusy.value=true;error.value='';preview.value=null;
   if (['fetch','update','push'].includes(job.action)) remoteOperation.value={action:job.action,phase:'executing',message:`正在执行${labels[job.action]}…`};
   try{
     const result=await bridge.gitStudioConfirm(job.job_id,true);
     notice.value=result.success?'操作完成；已重新读取真实仓库状态。':'操作未完成，请查看仓库状态；不要重复执行写入。';
     if (['fetch','update','push'].includes(job.action)) remoteOperation.value={action:job.action,phase:result.success?'success':'error',message:result.success?'远程操作完成并已刷新分支状态。':friendly(result.message)};
+    if(isCommit)commitReceipt.value={state:result.success?'通过':result.commit_created?'已创建，暂存区需修复':'失败',message:result.success?'Git 提交操作成功；不代表每个 hook 均已执行。':friendly(result.message)};
     if(!result.success)error.value=friendly(result.message);
-  }catch(e){error.value=friendly(e);}finally{writeBusy.value=false;acknowledged.value=false;pushAfterCommit.value=false;if(disposed)unregister();else{await refresh();if(activeFile.value)await openFile(activeFile.value);if(shouldPushAfterCommit&&!error.value&&!disposed)await prepare('push');}}
+  }catch(e){if(isCommit)commitReceipt.value={state:'未核实',message:'执行回执未取得，请刷新仓库核对。'};error.value=friendly(e);}finally{writeBusy.value=false;acknowledged.value=false;pushAfterCommit.value=false;if(disposed)unregister();else{await refresh();if(activeFile.value)await openFile(activeFile.value);if(shouldPushAfterCommit&&!error.value&&!disposed)await prepare('push');}}
 }
 function prepareCommitAndPush(action:'commit'|'amend'='commit'){
   pushAfterCommit.value=true;
@@ -620,6 +652,7 @@ function handleCommitMenuPointer(event: PointerEvent) {
 // Invalidate synchronously so an action in the same event cannot reuse old state.
 function resetSourceContext() {
   generation++; detailGeneration++; logGeneration++;
+  commitReceipt.value=null;rebasePlan.value=null;planRows.value=[];
   clearComparisonPins();search.value='';author.value='';dateFilter.value='';exactHashResult.value=false;
   void cancelPreview(); previewSource='';
   pane.value=defaultPane();
@@ -664,6 +697,7 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
     <button type="button" :aria-expanded="gitToolbarOpen" :aria-controls="pane==='log'&&rebasedLayout?'git-rebased-appbar':'git-workspace-tools'" @click="toggleGitDisclosure('toolbar')">{{gitToolbarOpen?'▾ 收起工具栏':'▸ 展开工具栏'}}</button>
     <button v-if="pane==='changes'||pane==='stash'||pane==='github'||(pane==='log'&&rebasedLayout)" type="button" :aria-expanded="gitFilesOpen" aria-controls="git-file-pane" @click="toggleGitDisclosure('files')">{{gitFilesOpen?'◧ 收起文件区':'◫ 展开文件区'}}</button>
     <button v-if="pane==='log'" type="button" :aria-expanded="gitInspectorOpen" aria-controls="git-commit-inspector" @click="toggleGitDisclosure('inspector')">{{gitInspectorOpen?'◧ 收起详情':'◫ 展开详情'}}</button>
+    <button v-if="pane==='log'" type="button" @click="compactGitLayout">紧凑布局</button>
     <span class="git-disclosure-hint">视图设置保存在本机</span>
   </div>
   <section v-if="settingsOpen" class="git-settings" aria-label="Git 设置">
@@ -687,7 +721,30 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
     <template v-else><button v-for="[id,label] in panes" :key="id" :aria-pressed="pane===id" :disabled="writeBusy||!info" @click="selectPane(id)">{{label}}</button><span class="grow"/><label class="update-strategy">Update 策略<select v-model="updateStrategy" aria-label="Update 策略" :disabled="!info"><option value="Fast-forward only">Fast-forward only</option><option value="Merge">Merge</option><option value="Rebase">Rebase</option></select></label><button v-for="op in ['fetch','update','push']" :key="op" :disabled="blocked||!info||preview" @click="prepare(op)">{{labels[op]}}</button></template>
   </nav>
   <p v-if="error" role="alert" class="error">{{error}}</p><p v-if="notice" role="status">{{notice}}</p><p v-if="remoteOperation.phase!=='idle'" class="remote-result" :data-phase="remoteOperation.phase" role="status" aria-live="polite">{{labels[remoteOperation.action]||remoteOperation.action}} · {{remoteOperation.message}}</p><p v-if="loading" role="status">正在读取或生成预览…</p><p v-if="writeBusy" role="status">正在执行已确认的操作；此时不能切换仓库或停用 Git。</p>
-  <section v-if="preview" class="preview" aria-label="Git 写入预览"><strong>确认{{labels[preview.action]||preview.action}}</strong><p>{{preview.root}} · {{preview.target||''}} · {{preview.scope==='whole_worktree_including_untracked'?'整个仓库，包含未跟踪文件':'仅明确指定的操作范围'}}</p><p v-if="preview.action==='branch_create'" class="hint">分支起点：{{preview.start_oid||'未确认'}}（不自动切换或推送）</p><p v-if="preview.action==='update'" class="hint">Update 策略：{{updateStrategy}}；确认后才会执行对应整合方式。</p><p v-if="preview.action==='push'&&outgoingCount===0" class="hint">没有待推送提交；确认后仍会执行一次远端状态校验。</p><p v-else-if="preview.action==='push'">当前分支有 {{outgoingCount}} 个待推送提交。</p><p v-if="preview.action==='update'&&incomingCount===0" class="hint">没有待更新提交；确认后仍会执行 {{updateStrategy}} 校验。</p><p>有效期 {{preview.expires_in_seconds}} 秒；HEAD、暂存区或工作区变化后拒绝执行。</p><pre v-if="preview.scope!=='whole_worktree_including_untracked'&&preview.paths?.length">{{preview.paths.join('\n')}}</pre><p v-if="preview.message">{{preview.message}}</p><label><input v-model="acknowledged" type="checkbox"/>我已检查目标、范围和改动，确认执行。</label><button :disabled="writeBusy||!acknowledged||(preview.action==='branch_create'&&!preview.start_oid)" @click="confirm">确认执行</button><button :disabled="writeBusy" @click="cancelPreview">取消预览</button></section>
+  <details v-if="pane==='changes'&&info" class="git-extra-panel" aria-label="提交检查">
+    <summary>提交检查与上次结果</summary>
+    <ul><li v-for="check in commitChecks" :key="check.label">{{check.ok?'通过':'待处理'}} · {{check.label}}</li></ul>
+    <p>Git hooks：未独立核实；不会额外执行脚本或跳过现有门禁。</p>
+    <p v-if="commitReceipt">上次提交：{{commitReceipt.state}} · {{commitReceipt.message}}</p><p v-else>尚未执行提交。</p>
+  </details>
+  <details v-if="pane==='log'&&info" class="git-extra-panel" aria-label="交互式变基计划">
+    <summary>交互式 Rebase 计划（只读演练）</summary>
+    <label>上游 <input v-model="branchTarget" placeholder="分支或提交哈希"/></label>
+    <button type="button" :disabled="blocked||!!preview||!branchTarget.trim()" @click="loadRebasePlan">读取计划</button>
+    <template v-if="rebasePlan">
+      <p>仓库 {{info.root}} · {{rebasePlan.source_ref}} · {{rebasePlan.source_oid}} → {{rebasePlan.target_oid}}</p>
+      <p>仅编辑内存中的计划，不执行变基，不保存或推送。真实交互式执行尚未接通。</p>
+      <div v-for="(row,i) in planRows" :key="row.oid" class="rebase-plan-row">
+        <code>{{row.oid.slice(0,12)}}</code><span>{{row.summary}}</span>
+        <select v-model="row.action" aria-label="计划操作"><option>pick</option><option>reword</option><option>squash</option><option>drop</option></select>
+        <input v-if="row.action==='reword'" v-model="row.description" maxlength="8000" aria-label="计划提交说明"/>
+        <button type="button" :disabled="i===0" @click="movePlanRow(i,-1)" aria-label="上移">↑</button>
+        <button type="button" :disabled="i===planRows.length-1" @click="movePlanRow(i,1)" aria-label="下移">↓</button>
+      </div>
+      <p v-if="!planRows.length">没有需要变基的本地提交。</p>
+    </template>
+  </details>
+  <section v-if="preview" class="preview" aria-label="Git 写入预览"><strong>确认{{labels[preview.action]||preview.action}}</strong><p>{{preview.root}} · {{preview.target||''}} · {{preview.scope==='whole_worktree_including_untracked'?'整个仓库，包含未跟踪文件':'仅明确指定的操作范围'}}</p><p v-if="preview.action==='branch_create'" class="hint">分支起点：{{preview.start_oid||'未确认'}}（不自动切换或推送）</p><p v-if="preview.action==='update'" class="hint">Update 策略：{{updateStrategy}}；确认后才会执行对应整合方式。</p><div v-if="preview.action==='push'"><p>目标 origin · 源 {{preview.push_plan?.source_ref||'未核实'}} · {{preview.push_plan?.source_oid||'未核实'}}</p><p>本地跟踪引用 {{preview.push_plan?.upstream_ref||'未核实'}} · {{preview.push_plan?.upstream_oid||'未核实'}}</p><p v-if="preview.push_plan?.state==='known'">本地待发提交 {{preview.push_plan.commits.length}} 笔（0 笔表示相对本地上游为空）。</p><ol v-if="preview.push_plan?.state==='known'"><li v-for="row in preview.push_plan.commits" :key="row.oid"><code>{{row.oid.slice(0,12)}}</code> {{row.summary}}</li></ol><p v-else>{{preview.push_plan?.reason||'待发提交尚未核实。'}}</p><p class="hint">这里只比较本地引用，没有读取实时远端；确认时重新核对票据，Git 最终结果以实际回执为准。</p></div><p v-if="preview.action==='update'&&incomingCount===0" class="hint">没有待更新提交；确认后仍会执行 {{updateStrategy}} 校验。</p><p>有效期 {{preview.expires_in_seconds}} 秒；HEAD、暂存区或工作区变化后拒绝执行。</p><pre v-if="preview.scope!=='whole_worktree_including_untracked'&&preview.paths?.length">{{preview.paths.join('\n')}}</pre><p v-if="preview.message">{{preview.message}}</p><label><input v-model="acknowledged" type="checkbox"/>我已检查目标、范围和改动，确认执行。</label><button :disabled="writeBusy||!acknowledged||(preview.action==='branch_create'&&!preview.start_oid)" @click="confirm">确认执行</button><button :disabled="writeBusy" @click="cancelPreview">取消预览</button></section>
   <div v-if="info" class="workspace" :class="{ 'history-layout': pane === 'log' }" :style="pane==='log' ? historyLayoutStyle : undefined">
     <template v-if="pane==='changes'">
       <aside id="git-file-pane" class="files"><div class="toolbar"><strong>文件</strong><button :disabled="blocked" @click="selected=[]">清空选择</button></div><p class="hint">同一文件可同时有已暂存和未暂存改动。</p><section v-for="group in groups" :key="group.id"><h4>{{group.name}}（{{group.files.length}}）</h4><label v-for="entry in group.files" :key="entry.path" class="file-row" :class="{active:activeFile===entry.path}"><input type="checkbox" :checked="selected.includes(entry.path)" :disabled="writeBusy" @change="toggle(entry.path)"/><button :title="entry.path" :disabled="blocked" @click="openFile(entry.path,group.id==='index')">{{entry.path}}</button><small>{{entry.index}}{{entry.worktree}}</small></label></section><p v-if="!groups.length">工作区干净。</p></aside>
@@ -919,6 +976,11 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
 :global([data-theme="dark"]) .git-studio a{color:var(--git-accent)}
 
 /* Compact collapsible layout controls: all switches remain reachable after collapse. */
+.git-extra-panel{padding:6px 10px;border-bottom:1px solid var(--git-border,#dce4ed);max-height:220px;overflow:auto}
+.git-extra-panel summary{cursor:pointer;font-weight:600}
+.git-extra-panel p{overflow-wrap:anywhere;margin:5px 0}
+.rebase-plan-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:4px 0}
+.rebase-plan-row span{flex:1;min-width:100px;overflow-wrap:anywhere}
 .git-disclosure-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:34px;padding:5px 10px;border-bottom:1px solid var(--git-border,#dce4ed);background:var(--git-surface-muted,#f7f9fc)}
 .git-disclosure-bar>span:first-child{color:var(--git-muted,#687889);font-size:11px;font-weight:700}
 .git-disclosure-bar button{background:transparent;border:1px solid var(--git-border,#cbd5e1);color:inherit;font-size:11px;padding:4px 8px}

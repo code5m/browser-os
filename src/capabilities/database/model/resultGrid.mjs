@@ -69,13 +69,15 @@ export function prettyJsonLexemes(text) {
   let output='',depth=0,quoted=false,escaped=false;
   const indent=()=> '\n'+'  '.repeat(depth);
   for(let i=0;i<text.length;i++){
+    if(output.length>262144||depth>64)throw new Error('DB_JSON_PRETTY_LIMIT');
     const c=text[i];
     if(quoted){output+=c;if(escaped)escaped=false;else if(c==='\\')escaped=true;else if(c==='"')quoted=false;continue;}
     if(/\s/.test(c))continue;
     if(c==='"'){quoted=true;output+=c;continue;}
-    if(c==='{'||c==='['){output+=c;depth++;const next=text.slice(i+1).match(/\S/)?.[0];if(next!=='}'&&next!==']')output+=indent();}
+    if(c==='{'||c==='['){output+=c;depth++;let j=i+1;while(j<text.length&&/\s/.test(text[j]))j++;const next=text[j];if(next!=='}'&&next!==']')output+=indent();}
     else if(c==='}'||c===']'){depth=Math.max(0,depth-1);if(!output.endsWith('{')&&!output.endsWith('['))output+=indent();output+=c;}
     else if(c===',')output+=c+indent();else if(c===':')output+=': ';else output+=c;
   }
+  if(output.length>262144)throw new Error('DB_JSON_PRETTY_LIMIT');
   return output;
 }
