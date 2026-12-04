@@ -17,8 +17,10 @@ Do not restore the historical package allowlist to greenwash future advisories. 
 
 The host keeps the GTK3-compatible GLib 0.18.5 API and uses the checked-in
 single-crate source at `src-tauri/vendor/glib`. Its source manifest names the
-immutable upstream Git commit and every upstream blob. Only the upstream
-VariantStrIter soundness fix is backported; four sibling Cargo paths are
+immutable upstream Git commit and every upstream blob. The upstream
+VariantStrIter soundness fix remains the only security backport. Separately,
+34 compiler-syntax edits are recorded and exactly reversed by the source
+verifier, with all original upstream identities retained. Four sibling Cargo paths are
 normalized for standalone registry resolution, the license symlinks are
 materialized, and the license's extra final blank line is removed for the
 existing whitespace gate. The package version is not falsified. The import
