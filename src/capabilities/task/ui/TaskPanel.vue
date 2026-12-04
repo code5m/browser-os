@@ -102,7 +102,8 @@ const recentResult = computed(() => tasks.sortedRuns.find(r => tasks.isPersisted
 function taskRunReason(code: string | null) {
   if (!code) return "";
   if (["reentrant","target_busy","global_limit"].includes(code)) return skipReasonLabel(code);
-  return /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : "任务执行异常";
+  const known = ["TASK_TARGET_NOT_FOUND","TASK_SECRET_PARAM_FORBIDDEN","TASK_PARAM_INVALID","TASK_ALREADY_RUNNING","TASK_PERSIST_FAILED","SCRIPT_ALREADY_RUNNING","SCRIPT_DISABLED","SNIPPET_DISABLED","SCRIPT_NOT_FOUND","SNIPPET_NOT_FOUND","SCRIPT_TIMEOUT","SCRIPT_CANCELLED","TIMEOUT","CANCELLED"];
+  return known.includes(code) ? code : "任务执行异常";
 }
 function matchedOutput(runId: string) {
   return selectedTargetRuns.value.find(row => row.run_id === runId);
