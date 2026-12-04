@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {normalizeColumnLayout,moveLayoutColumn,gridColumns,readColumnLayout,saveColumnLayout} from '../src/capabilities/database/model/columnLayout.mjs';
-import {nextColumnOrder,sortResultRows,projectResultExport,revertDraftCell,describeGridValue,gridNeighbour,resultSourceStatements,boundedGridPageSize} from '../src/capabilities/database/model/resultGrid.mjs';
+import {nextColumnOrder,sortResultRows,projectResultExport,revertDraftCell,describeGridValue,gridNeighbour,resultSourceStatements,boundedGridPageSize,draftPage} from '../src/capabilities/database/model/resultGrid.mjs';
 import {readFileSync} from 'node:fs';
 import {objectNodeKey,visibleObjectNodes,nextObjectNode} from '../src/capabilities/database/model/objectTreeNavigation.mjs';
 import {KEY, normalizeDock, readDock, writeDock, resizedWidth, resizedOutput, markdownResult} from '../src/capabilities/database/model/ideaDock.mjs';
@@ -142,3 +142,13 @@ assert.equal(boundedGridPageSize(50,5),50);
 assert.match(panel,/role="tree" aria-label="当前连接的表和视图"/);
 assert.match(output,/v-roving-cells/);
 assert.match(output,/effectivePageSize/);
+
+const originalRows=Array.from({length:100},(_,i)=>({row_id:String(i)}));
+const insertedRows=Array.from({length:100},(_,i)=>({id:'draft-'+i}));
+const wideSize=boundedGridPageSize(100,128);assert.equal(wideSize,32);
+const local=Array.from({length:Math.ceil(200/wideSize)},(_,i)=>draftPage(originalRows,insertedRows,i,wideSize));
+assert.deepEqual(local.flatMap(page=>page.raw),originalRows);
+assert.deepEqual(local.flatMap(page=>page.inserts),insertedRows);
+assert.ok(local.every(page=>page.raw.length+page.inserts.length<=wideSize));
+assert.equal(draftPage(originalRows,insertedRows,999,32).page,6);
+assert.equal(draftPage([],[],0,32).count,1);

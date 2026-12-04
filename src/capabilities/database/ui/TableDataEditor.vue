@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { useDatabaseStore } from '../state/useDatabaseStore';
 import { tableChanges, dirtyTable, importTableRows, exportTableData, projectTableRows, tableTextPreview, restoreInsertDefault, insertValueLabel } from '../model/studioTable.mjs';
-import { nextColumnOrder, revertDraftCell, describeGridValue, moveGridFocus, projectResultExport, rovingCells } from '../model/resultGrid.mjs';
+import { nextColumnOrder, revertDraftCell, describeGridValue, moveGridFocus, projectResultExport, rovingCells, boundedGridPageSize, draftPage } from '../model/resultGrid.mjs';
 import ColumnLayoutControls from './ColumnLayoutControls.vue';
 import {readColumnLayout,saveColumnLayout,gridColumns,gridColumnStyle} from '../model/columnLayout.mjs';
 const db = useDatabaseStore();
@@ -37,9 +37,20 @@ watch(()=>table.value?.page,()=>{selectedRawRows.value=new Set();readOnlyCell.va
 function applyTableLayout(next:any){if(!table.value?.cell)tableLayout.value=saveColumnLayout(layoutScope.value,next,columnNames.value.length);}
 async function locateTableColumn(index:number){if(table.value?.cell)return;dataViewMode.value='table';transposed.value=false;await nextTick();const header=gridHost.value?.querySelector<HTMLElement>('th[data-column-index="'+index+'"]');header?.scrollIntoView({block:'nearest',inline:'nearest'});(header?.querySelector<HTMLElement>('button:not(:disabled)')||header)?.focus();}
 function toggleRawRow(row:any){const id=String(row.row_id),next=new Set(selectedRawRows.value);if(next.has(id))next.delete(id);else next.add(id);selectedRawRows.value=next;}
-const shownRows = computed(() => table.value?.page?.rows.slice((table.value.displayPage || 0) * pageSize.value, ((table.value.displayPage || 0) + 1) * pageSize.value) || []);
-const shownInserts=computed(()=>table.value && !(table.value.displayPage || 0) ? table.value.inserts : []);
-const displayRows=computed(()=>table.value?projectTableRows(table.value,shownRows.value,!(table.value.displayPage || 0)):[]);
+const effectivePageSize=computed(()=>boundedGridPageSize(pageSize.value,layoutColumns.value.length||1));
+const localPage=computed(()=>draftPage(table.value?.page?.rows||[],table.value?.inserts||[],table.value?.displayPage||0,effectivePageSize.value));
+const shownRows=computed(()=>localPage.value.raw);
+const shownInserts=computed(()=>localPage.value.inserts);
+const displayRows=computed(()=>table.value?projectTableRows({...table.value,inserts:shownInserts.value},shownRows.value,true):[]);
+function changeLocalPage(next:number){
+  if(!table.value||table.value.cell)return;
+  table.value.displayPage=Math.max(0,Math.min(localPage.value.count-1,next));
+}
+function revealLastDraft(){
+  if(table.value?.cell)return;
+  changeLocalPage(localPage.value.count-1);
+}
+watch(()=>localPage.value.count,()=>{if(table.value&&!table.value.cell&&table.value.displayPage>=localPage.value.count)table.value.displayPage=localPage.value.count-1;});
 const recordRow=computed(()=>displayRows.value.find(row=>row.key===recordKey.value)||null);
 function projectedValue(row:any,index:number){
   if(row.status==='inserted'){
@@ -57,12 +68,12 @@ function openProjectedCell(row:any,index:number,event:Event){
   prettyCell.value=false;
   void nextTick(()=>readOnlyText.value?.focus());
 }
-watch([()=>db.activeDocument,()=>table.value?.page,()=>table.value?.displayPage,pageSize,dataViewMode,transposed],()=>{recordKey.value='';readOnlyCell.value=null;cellOrigin=null;});
+watch([()=>db.activeDocument,()=>table.value?.page,()=>localPage.value.page,pageSize,effectivePageSize,dataViewMode,transposed],()=>{recordKey.value='';readOnlyCell.value=null;cellOrigin=null;});
 const readText=computed(()=>{
   if(!table.value?.page)return {text:'',truncated:false};
   try {
-    return tableTextPreview(dataColumns.value.map(column=>column.name),
-      displayRows.value.map(row=>({row_id:row.id,status:row.status,values:row.values})));
+    return tableTextPreview(layoutColumns.value.map(item=>item.column.name),
+      displayRows.value.map(row=>({row_id:row.id,status:row.status,values:layoutColumns.value.map(item=>projectedValue(row,item.index))})));
   } catch { return {text:'当前批次不能安全地转成文本预览',truncated:false}; }
 });
 function rowStatus(status:string) {
@@ -142,9 +153,9 @@ function restoreDefault() {
   }
 }
 function addRow() {
-  if (!canEdit.value || changes.value.length>=100) return;
+  if (!canEdit.value || table.value?.cell || changes.value.length>=100) return;
   table.value.inserts.push({id:crypto.randomUUID(),values:{}});
-  table.value.displayPage=0;
+  revealLastDraft();
   table.value.notice='新行未填写的字段使用数据库默认值；空字符串与 NULL 分别处理。';
 }
 function removeRow(row:any) {
@@ -215,18 +226,18 @@ function revertCell(){
   if(!cell||cell.insert||!canEdit.value)return;
   if(revertDraftCell(current,cell.id,cell.column)){current.cell=null;current.notice='仅撤销此单元格草稿，其他草稿保留；未写入数据库。';}
 }
-watch(pageSize,()=>{if(table.value)table.value.displayPage=0;});
+watch([pageSize,effectivePageSize],()=>{if(table.value&&!table.value.cell)table.value.displayPage=0;});
 async function imported(event:Event) {
   const input=event.target as HTMLInputElement,file=input.files?.[0];input.value='';
   const current=table.value,docId=db.activeDocument;
-  if(!file||!canEdit.value||!current)return;
+  if(!file||!canEdit.value||!current||current.cell)return;
   try {
     if(file.size>5*1024*1024)throw new Error('文件超过 5 MiB');
     const format=file.name.toLowerCase().endsWith('.json')?'json':file.name.toLowerCase().endsWith('.tsv')?'tsv':'csv';
     const rows=importTableRows(await file.text(),format,current.page.table.columns);
-    if(db.activeDocument!==docId||table.value!==current)throw new Error('页签已变化，请在原页重新选择文件');
+    if(db.activeDocument!==docId||table.value!==current||!canEdit.value||current.cell)throw new Error('页签或编辑状态已变化，请在原页重新选择文件');
     if(rows.length+changes.value.length>100)throw new Error('每批最多 100 项改动，请减少导入行数');
-    current.inserts.push(...rows);current.displayPage=0;current.notice=`已载入 ${rows.length} 行导入草稿。没有执行 SQL，请预览并核对。`;
+    current.inserts.push(...rows);revealLastDraft();current.notice=`已载入 ${rows.length} 行导入草稿。没有执行 SQL，请预览并核对。`;
   }catch(e){current.notice='导入未执行：'+String(e);}
 }
 function exportData() {
@@ -249,11 +260,11 @@ watch(()=>[db.document.transaction,db.document.busy],()=>{const current=table.va
 </script>
 <template>
 <section v-if="table" class="table-data-editor" aria-label="表数据编辑器">
-  <header class="tools"><strong>{{table.name}} · 表数据</strong><span>改动 {{changes.length}} 项 · {{table.awaitingCommit?'已应用，等待事务结束':table.ticket?'等待确认 DML':changes.length?'未应用草稿':'无未应用草稿'}} · 事务 {{db.document.transaction}} · {{table.lastTransaction==='committed'?'上次提交已确认':table.lastTransaction==='rolled_back'?'上次回滚已确认':table.lastTransaction==='unknown'?'上次结果未知，需核对':''}}</span><button :disabled="blocked||dirtyTable(table)" @click="load()">重新读取</button><button :disabled="!canEdit||changes.length>=100" @click="addRow">新增行</button><button :disabled="blocked||!dirtyTable(table)" @click="revert">撤销本页草稿</button><button :disabled="!canEdit||!changes.length||table.cell" @click="preview">预览参数化 DML…</button></header>
+  <header class="tools"><strong>{{table.name}} · 表数据</strong><span>改动 {{changes.length}} 项 · {{table.awaitingCommit?'已应用，等待事务结束':table.ticket?'等待确认 DML':changes.length?'未应用草稿':'无未应用草稿'}} · 事务 {{db.document.transaction}} · {{table.lastTransaction==='committed'?'上次提交已确认':table.lastTransaction==='rolled_back'?'上次回滚已确认':table.lastTransaction==='unknown'?'上次结果未知，需核对':''}}</span><button :disabled="blocked||dirtyTable(table)" @click="load()">重新读取</button><button :disabled="!canEdit||!!table.cell||changes.length>=100" @click="addRow">新增行</button><button :disabled="blocked||!dirtyTable(table)" @click="revert">撤销本页草稿</button><button :disabled="!canEdit||!changes.length||table.cell" @click="preview">预览参数化 DML…</button></header>
   <p v-if="!table.page">{{db.busy?'正在读取表结构与数据…':'尚未读取数据；请检查数据源及下方错误。'}}</p>
   <template v-else>
     <p class="hint">所有筛选与排序均重新请求数据库；主键自动追加为稳定排序条件。每批最多 100 行，未读取的数据不会冒充已导出。</p>
-    <p v-if="table.displayPage && table.inserts.length" class="hint">{{table.inserts.length}} 条新增草稿显示在本批第一页。</p>
+    <p v-if="table.inserts.length" class="hint">本批有 {{table.inserts.length}} 条新增草稿，按原始行之后的页展示。<button type="button" :disabled="!!table.cell" @click="changeLocalPage(Math.floor(table.page.rows.length/effectivePageSize))">跳转首条新增草稿</button></p>
     <p v-if="!table.page.stable_order" class="warning">此对象没有可验证的主键，翻页顺序可能随并发修改变化；只能查看，不能编辑。</p>
     <p v-if="!table.page.editable" class="warning">当前只读：写入要求明确的非生产权限、主键、事务表以及可安全比较的文本数据。视图、二进制列或非事务表不会被强行编辑。</p>
     <div class="tools"><strong>数据库端筛选／排序</strong><select v-model="filterColumn" :disabled="blocked||dirtyTable(table)" aria-label="筛选字段"><option v-for="column in table.page.table.columns" :key="column.name" :value="column.name">{{column.name}}</option></select><select v-model="filterOperator" :disabled="blocked||dirtyTable(table)" aria-label="筛选条件"><option value="eq">等于</option><option value="ne">不等于</option><option value="contains">包含</option><option value="gt">大于</option><option value="ge">大于等于</option><option value="lt">小于</option><option value="le">小于等于</option><option value="is_null">是 NULL</option><option value="not_null">不是 NULL</option></select><input v-if="!['is_null','not_null'].includes(filterOperator)" v-model="filterValue" :disabled="blocked||dirtyTable(table)" placeholder="参数值，不拼接到 SQL" aria-label="筛选值"/><button :disabled="blocked||dirtyTable(table)||table.filters.length>=16" @click="addFilter">应用筛选</button><span v-for="(filter,index) in table.filters" :key="index">{{filter.column}} {{filter.operator}} {{filter.value}}<button :disabled="blocked||dirtyTable(table)" :aria-label="'移除筛选 '+filter.column" @click="removeFilter(index)">×</button></span></div>
@@ -287,8 +298,8 @@ watch(()=>[db.document.transaction,db.document.busy],()=>{const current=table.va
     <section v-if="readOnlyCell" class="cell-editor" aria-label="只读值详情" @keydown.esc.stop.prevent="closeReadOnly"><strong>{{readOnlyCell.name}} · {{readOnlyCell.type}} · 只读</strong><label v-if="readOnlyCell.formatted!==null"><input v-model="prettyCell" type="checkbox"/>JSON 格式化（仅显示）</label><textarea ref="readOnlyText" :value="prettyCell&&readOnlyCell.formatted!==null?readOnlyCell.formatted:readOnlyCell.text" readonly rows="4" aria-label="只读单元格内容"/><button @click="closeReadOnly">关闭详情</button></section>
     <section v-if="table.cell" ref="editHost" class="cell-editor" @keydown.esc.stop.prevent="table.cell=null"><strong>编辑 {{table.cell.column}} · 只修改草稿</strong><label><input v-model="table.cellNull" type="checkbox"/>设为 NULL（不同于空字符串）</label><textarea v-model="table.cellText" :disabled="table.cellNull" rows="4" aria-label="单元格值"/><button :disabled="!canEdit" @click="saveCell">保存到草稿（文本或 NULL）</button><button v-if="table.cell.insert" :disabled="!canEdit" @click="restoreDefault">恢复数据库默认值 DEFAULT</button><button v-if="!table.cell.insert&&table.edits[table.cell.id]&&Object.prototype.hasOwnProperty.call(table.edits[table.cell.id],table.cell.column)" :disabled="!canEdit" @click="revertCell">仅撤销此格草稿</button><button @click="table.cell=null">不修改</button></section>
     <section v-if="table.ticket" class="confirmation" aria-label="DML 执行预览"><strong>请核对数据源、SQL 和绑定参数</strong><p>每行会重新锁定并比对原值。任一冲突导致整批回滚；应用成功后仍需单独提交事务。</p><div v-for="(statement,index) in table.ticket.statements" :key="index"><code>{{statement.sql}}</code><details><summary>{{statement.parameters.length}} 个绑定参数</summary><pre>{{JSON.stringify(statement.parameters,null,2)}}</pre></details></div><label><input v-model="acknowledged" type="checkbox"/>我已核对 {{config?.name}} / {{table.name}} 的 {{table.ticket.statements.length}} 项操作</label><button :disabled="!acknowledged||db.busy" @click="apply">应用到事务（不自动提交）</button><button :disabled="db.busy" @click="cancelPreview">取消预览</button></section>
-    <footer class="tools"><button :disabled="blocked||dirtyTable(table)||table.offset===0" @click="load(table.offset-100)">上一批</button><span>服务端第 {{table.offset/100+1}} 批 · {{table.page.rows.length}} 行</span><button :disabled="blocked||dirtyTable(table)||!table.page.has_more||table.offset>=50000" @click="load(table.offset+100)">下一批</button><label>每页 <select v-model.number="pageSize" :disabled="!!table.cell" aria-label="表数据每页行数"><option :value="50">50</option><option :value="100">100</option></select></label><button :disabled="!(table.displayPage||0)||!!table.cell" @click="table.displayPage=0">本批第一页</button><button :disabled="table.page.rows.length<=pageSize||!!table.cell" @click="table.displayPage=1">本批下一页</button><span>本批显示 {{shownRows.length}} / {{table.page.rows.length}} 行；总量未知时不显示总页数</span></footer>
-    <div class="tools"><input ref="fileInput" type="file" accept=".csv,.tsv,.json" class="file-input" @change="imported"/><button :disabled="!canEdit" @click="fileInput?.click()">导入为新增草稿…</button><select v-model="exportFormat" aria-label="表数据导出格式"><option value="csv">CSV</option><option value="tsv">TSV</option><option value="json">JSON</option><option value="sql">SQL INSERT</option><option value="markdown">Markdown</option></select><label>导出范围 <select v-model="exportScope" aria-label="表数据导出范围"><option value="batch">已读取批次</option><option value="page">当前显示页</option><option value="selected">勾选原始行</option></select></label><label><input v-model="includeHidden" type="checkbox"/>包含隐藏列（显式选择）</label><button :disabled="!selectedRawRows.size" @click="selectedRawRows=new Set()">清除选区</button><button :disabled="db.busy||(exportScope==='selected'&&!exportRowsInScope.length)||!tableExportIndices.length" @click="exportData">导出所选范围</button><small>导出范围：{{exportRowsInScope.length}} 行 × {{tableExportIndices.length}} 列（{{includeHidden?'含隐藏列':'仅可见列'}}，原字段顺序，原始数据，不包含草稿；不是全表）。JSON 保留 NULL；SQL INSERT 要求全部字段。</small><small>导入最多 100 行；CSV 空字段保持空字符串，JSON null 保持 NULL。</small></div>
+    <footer class="tools"><button :disabled="blocked||dirtyTable(table)||table.offset===0" @click="load(table.offset-100)">上一批</button><span>服务端第 {{table.offset/100+1}} 批 · {{table.page.rows.length}} 行</span><button :disabled="blocked||dirtyTable(table)||!table.page.has_more||table.offset>=50000" @click="load(table.offset+100)">下一批</button><label>每页 <select v-model.number="pageSize" :disabled="!!table.cell" aria-label="表数据每页行数"><option :value="50">50</option><option :value="100">100</option></select></label><button :disabled="localPage.page===0||!!table.cell" @click="changeLocalPage(localPage.page-1)">本批上一页</button><span>批内页 {{localPage.page+1}} / {{localPage.count}} · 原始 {{shownRows.length}} 行 + 草稿 {{shownInserts.length}} 行</span><button :disabled="localPage.page>=localPage.count-1||!!table.cell" @click="changeLocalPage(localPage.page+1)">本批下一页</button><span v-if="effectivePageSize<pageSize">宽表保护：实际每页 {{effectivePageSize}} 行</span><span>只计当前已读批次和新增草稿，不推断全表总量。</span></footer>
+    <div class="tools"><input ref="fileInput" type="file" accept=".csv,.tsv,.json" class="file-input" @change="imported"/><button :disabled="!canEdit||!!table.cell" @click="fileInput?.click()">导入为新增草稿…</button><select v-model="exportFormat" aria-label="表数据导出格式"><option value="csv">CSV</option><option value="tsv">TSV</option><option value="json">JSON</option><option value="sql">SQL INSERT</option><option value="markdown">Markdown</option></select><label>导出范围 <select v-model="exportScope" aria-label="表数据导出范围"><option value="batch">已读取批次</option><option value="page">当前显示页</option><option value="selected">勾选原始行</option></select></label><label><input v-model="includeHidden" type="checkbox"/>包含隐藏列（显式选择）</label><button :disabled="!selectedRawRows.size" @click="selectedRawRows=new Set()">清除选区</button><button :disabled="db.busy||(exportScope==='selected'&&!exportRowsInScope.length)||!tableExportIndices.length" @click="exportData">导出所选范围</button><small>导出范围：{{exportRowsInScope.length}} 行 × {{tableExportIndices.length}} 列（{{includeHidden?'含隐藏列':'仅可见列'}}，原字段顺序，原始数据，不包含草稿；不是全表）。JSON 保留 NULL；SQL INSERT 要求全部字段。</small><small>导入最多 100 行；CSV 空字段保持空字符串，JSON null 保持 NULL。</small></div>
   </template>
   <p v-if="table.notice" role="status">{{table.notice}}</p>
 </section>

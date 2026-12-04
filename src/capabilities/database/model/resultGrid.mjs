@@ -115,3 +115,17 @@ export function prettyJsonLexemes(text) {
   if(output.length>262144)throw new Error('DB_JSON_PRETTY_LIMIT');
   return output;
 }
+
+// Page the combined presentation, not the underlying native read/transaction.
+// Original rows always precede new drafts. All originals remain exportable,
+// and every inserted draft remains reachable without rendering all at once.
+export function draftPage(rawRows,inserts,requestedPage,pageSize) {
+  const size=Math.max(1,Math.floor(Number(pageSize)||1));
+  const total=rawRows.length+inserts.length;
+  const count=Math.max(1,Math.ceil(total/size));
+  const page=Math.max(0,Math.min(count-1,Math.floor(Number(requestedPage)||0)));
+  const start=page*size,end=Math.min(total,start+size);
+  return {page,count,start,end,total,
+    raw:rawRows.slice(Math.min(start,rawRows.length),Math.min(end,rawRows.length)),
+    inserts:inserts.slice(Math.max(0,start-rawRows.length),Math.max(0,end-rawRows.length))};
+}
