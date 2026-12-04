@@ -46,8 +46,10 @@ fn prune_run_requests(slots: &mut HashMap<uuid::Uuid, RunRequestSlot>) {
 }
 pub(crate) struct RunRequestGuard {
     id: uuid::Uuid,
+    #[cfg(test)]
     signal: Arc<AtomicBool>,
 }
+#[cfg(test)]
 impl RunRequestGuard {
     pub(crate) fn cancelled(&self) -> bool {
         self.signal.load(Ordering::SeqCst)
@@ -71,6 +73,7 @@ pub(crate) fn register_run_request(value: &str) -> Result<RunRequestGuard, Strin
         slot.registered = true;
         return Ok(RunRequestGuard {
             id,
+            #[cfg(test)]
             signal: slot.signal.clone(),
         });
     }
@@ -86,7 +89,11 @@ pub(crate) fn register_run_request(value: &str) -> Result<RunRequestGuard, Strin
             created: std::time::Instant::now(),
         },
     );
-    Ok(RunRequestGuard { id, signal })
+    Ok(RunRequestGuard {
+        id,
+        #[cfg(test)]
+        signal,
+    })
 }
 pub(crate) fn cancel_run_request(value: &str) -> Result<bool, String> {
     let id = run_id(value)?;
@@ -928,6 +935,7 @@ fn search(root: &Path, query: &str) -> Result<Value, String> {
     }
     Ok(json!({"matches":hits,"truncated":truncated}))
 }
+#[cfg(test)]
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -3121,7 +3129,7 @@ pub(crate) fn execute_with_admission_adapter(
     )
 }
 
-pub(crate) fn execute_with_effect_adapter(
+pub(super) fn execute_with_effect_adapter(
     root: &Path,
     storage: &Path,
     request: Value,
@@ -3148,7 +3156,7 @@ pub(crate) fn execute_with_effect_adapter(
     )
 }
 
-pub(crate) fn execute_with_routed_effect_adapter(
+pub(super) fn execute_with_routed_effect_adapter(
     root: &Path,
     storage: &Path,
     request: Value,
