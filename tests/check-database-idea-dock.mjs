@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {nextColumnOrder,sortResultRows,projectResultExport,revertDraftCell} from '../src/capabilities/database/model/resultGrid.mjs';
 import {readFileSync} from 'node:fs';
 import {KEY, normalizeDock, readDock, writeDock, resizedWidth, resizedOutput, markdownResult} from '../src/capabilities/database/model/ideaDock.mjs';
 import {exportRows, assertLosslessQueryExport} from '../src/capabilities/database/model/studioSql.mjs';
@@ -77,7 +78,8 @@ assert.doesNotMatch(workspace,/!raw|selectResult\(index\)/,'workspace must not r
 assert.match(workspace,/db\.document\.raw/,'clear-result state must use the active document');
 assert.match(output,/rawRows=computed/,'result export must start from raw typed rows');
 assert.ok(output.includes('decodeDbRows(raw.value?.rows ?? [])'),'raw IPC rows must be decoded without display truncation');
-assert.match(output,/exportRows\(v\.columns,rows\.value/,'export must use raw filtered rows');
+assert.match(output,/projectResultExport\(v\.columns,exportSourceRows\.value,exportIndices\.value\)/,'export must use explicit raw result scope and column projection');
+assert.match(output,/exportRows\(scope\.columns,scope\.rows/,'export must use the projected raw scope');
 assert.match(panel,/v-model="objectFilter"/,'object search must be present in the active source tree');
 assert.doesNotMatch(panel,/class="schema-row"/,'legacy duplicate schema tree must be removed');
 assert.match(panel,/database-object-details/,'selected object details remain available');
@@ -99,3 +101,11 @@ assert.match(panel,/db-dialog-sources/);
 assert.match(panel,/source-children/);
 assert.match(readFileSync('src/capabilities/database/ui/TableDataEditor.vue','utf8'),/table-transposed/);
 console.log('DATABASE_IDEA_DOCK=PASS persisted drag bounds, source tree, result modes, safe export and Vue contracts');
+
+const order=nextColumnOrder(nextColumnOrder([],0),1,true);
+assert.deepEqual(order,[{column:0,descending:false},{column:1,descending:false}]);
+assert.deepEqual(sortResultRows([[2,3],[1,8],[1,2]],order,(a,b)=>a-b),[[1,2],[1,8],[2,3]]);
+assert.deepEqual(nextColumnOrder(order,0,true),[{column:0,descending:true},{column:1,descending:false}]);
+assert.deepEqual(projectResultExport(['id','hidden','note'],[[1,'secret',null],[2,'other','']], [0,2]),{columns:['id','note'],rows:[[1,null],[2,'']]});
+assert.throws(()=>projectResultExport(['a'],[[1]],[0,0]),/DB_EXPORT_COLUMN_SCOPE_INVALID/);
+const edits={edits:{r:{a:'x',b:'y'}}};assert.equal(revertDraftCell(edits,'r','a'),true);assert.deepEqual(edits.edits,{r:{b:'y'}});assert.equal(revertDraftCell(edits,'r','b'),true);assert.deepEqual(edits.edits,{});

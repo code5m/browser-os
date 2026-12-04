@@ -3,6 +3,7 @@ import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import {useDatabaseStore} from '../state/useDatabaseStore';
 import {buildResultView, truncateText} from '../../../utils/dbUi';
 import {decodeDbRows} from '../model/resultProjection.mjs';
+import {nextColumnOrder, sortResultRows, projectResultExport} from '../model/resultGrid.mjs';
 import {exportRows, assertLosslessQueryExport} from '../model/studioSql.mjs';
 import {readDock, resizedOutput, writeDock, markdownResult} from '../model/ideaDock.mjs';
 
@@ -19,8 +20,11 @@ const exportFormat=ref('csv');
 const filter=ref('');
 const filterColumn=ref(-1);
 const page=ref(0);
-const sortColumn=ref(-1);
-const ascending=ref(true);
+const sortOrder=ref<{column:number;descending:boolean}[]>([]);
+const pageSize=ref(50);
+const exportScope=ref<'matched'|'page'|'selected'>('matched');
+const includeHidden=ref(false);
+const selectedRows=ref<Set<number>>(new Set());
 const hiddenColumns=ref<Set<number>>(new Set());
 const valueEditor=ref<{name:string;value:string}|null>(null);
 const notice=ref('');
@@ -52,11 +56,15 @@ const rows=computed(()=>{
   const needle=filter.value.toLocaleLowerCase();
   const matches=(cell:unknown)=>String(cell??'NULL').toLocaleLowerCase().includes(needle);
   const filtered=rawRows.value.filter(row=>filterColumn.value<0?row.some(matches):matches(row[filterColumn.value]));
-  if(sortColumn.value<0)return filtered;
-  return [...filtered].sort((a,b)=>compareCells(a[sortColumn.value],b[sortColumn.value])*(ascending.value?1:-1));
+  return sortResultRows(filtered,sortOrder.value,compareCells) as typeof filtered;
 });
-const displayed=computed(()=>rows.value.slice(page.value*50,(page.value+1)*50));
+const displayed=computed(()=>rows.value.slice(page.value*pageSize.value,(page.value+1)*pageSize.value));
+const rowIndices=computed(()=>new Map(rawRows.value.map((row,index)=>[row,index])));
+function rowSelected(row:unknown[]){const index=rowIndices.value.get(row as any);return index!==undefined&&selectedRows.value.has(index);}
+function toggleRow(row:unknown[]){const index=rowIndices.value.get(row as any);if(index===undefined)return;const next=new Set(selectedRows.value);if(next.has(index))next.delete(index);else next.add(index);selectedRows.value=next;}
+const exportSourceRows=computed(()=>exportScope.value==='page'?displayed.value:exportScope.value==='selected'?rows.value.filter(row=>rowSelected(row)):rows.value);
 const visibleColumns=computed(()=>view.value?.columns.map((name,index)=>({name,index})).filter(x=>!hiddenColumns.value.has(x.index))||[]);
+const exportIndices=computed(()=>includeHidden.value?view.value?.columns.map((_,index)=>index)||[]:visibleColumns.value.map(column=>column.index));
 const textPreview=computed(()=>{
   try{
     const text=exportText();
@@ -64,10 +72,11 @@ const textPreview=computed(()=>{
   }catch(error){return '无法生成文本预览：'+String(error);}
 });
 watch(()=>[db.activeDocument,raw.value],()=>{
-  page.value=0;filter.value='';filterColumn.value=-1;sortColumn.value=-1;hiddenColumns.value=new Set();valueEditor.value=null;
+  page.value=0;filter.value='';filterColumn.value=-1;sortOrder.value=[];hiddenColumns.value=new Set();selectedRows.value=new Set();exportScope.value='matched';includeHidden.value=false;valueEditor.value=null;notice.value='';
   if(raw.value){resultOpen.value=true;saveResultDock();}
 });
-watch([filter,filterColumn],()=>{page.value=0;valueEditor.value=null;});
+watch([filter,filterColumn],()=>{page.value=0;valueEditor.value=null;selectedRows.value=new Set();});
+watch(pageSize,()=>{page.value=0;});
 function saveResultDock(){
   writeDock({...readDock(),output:resultHeight.value,resultOpen:resultOpen.value,resultMaximized:resultMaximized.value});
 }
@@ -108,7 +117,9 @@ function onOutputKeyDown(event:KeyboardEvent){
   resultHeight.value=resizedOutput(resultHeight.value,event.key==='ArrowUp'?-16:16,outputHost.value?.parentElement?.clientHeight||700);
   saveResultDock();
 }
-function sort(index:number){ascending.value=index===sortColumn.value?!ascending.value:true;sortColumn.value=index;page.value=0;}
+function sort(index:number,append=false){sortOrder.value=nextColumnOrder(sortOrder.value,index,append);page.value=0;}
+function removeSort(index:number){sortOrder.value=sortOrder.value.filter(item=>item.column!==index);page.value=0;}
+function sortLabel(index:number){const position=sortOrder.value.findIndex(item=>item.column===index);return position<0?'':(sortOrder.value[position].descending?' ↓':' ↑')+(position+1);}
 function toggleColumn(index:number){
   const next=new Set(hiddenColumns.value);
   if(next.has(index))next.delete(index);
@@ -119,11 +130,14 @@ function exportText(){
   const v=view.value;
   if(!v)return '';
   assertLosslessQueryExport(raw.value?.rows ?? []);
-  if(exportFormat.value==='markdown')return markdownResult(v.columns,rows.value);
-  return exportRows(v.columns,rows.value,exportFormat.value);
+  const scope=projectResultExport(v.columns,exportSourceRows.value,exportIndices.value);
+  if(exportScope.value==='selected'&&!scope.rows.length)throw new Error('请先勾选要导出的行');
+  if(exportFormat.value==='markdown')return markdownResult(scope.columns,scope.rows);
+  if(exportFormat.value!=='json'&&scope.rows.some(row=>row.some(value=>value===null||value===undefined)))throw new Error('CSV/TSV 无法无歧义区分 NULL 与空字符串，请选择 JSON');
+  return exportRows(scope.columns,scope.rows,exportFormat.value);
 }
 async function copyData(){
-  try{await navigator.clipboard.writeText(exportText());notice.value='已复制当前读取并筛选的结果';}
+  try{await navigator.clipboard.writeText(exportText());notice.value='已复制所选范围（仅已读取数据）';}
   catch(error){notice.value='复制失败：'+String(error);}
 }
 function downloadData(){
@@ -136,7 +150,7 @@ function downloadData(){
     link.href=url;link.download='browseros-result-'+new Date().toISOString().slice(0,10)+'.'+ext;
     link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
-    notice.value='已导出当前已读取、筛选的结果（不会查询更多数据）';
+    notice.value='已导出所选范围（不会查询更多数据）';
   }catch(error){notice.value='导出失败：'+String(error);}
 }
 function openCell(name:string,value:unknown){valueEditor.value={name,value:value===null||value===undefined?'NULL':String(value)};}
@@ -164,9 +178,11 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
             <option value="markdown">Markdown</option>
           </select>
         </label>
-        <span v-if="view" class="output-status">复制／导出：{{rows.length}} 行 × {{view.columns.length}} 列（含 {{hiddenColumns.size}} 隐藏列；仅已读取筛选结果）</span>
-        <button type="button" :disabled="!view" @click="copyData">复制</button>
-        <button type="button" :disabled="!view" @click="downloadData">导出</button>
+        <label v-if="view">导出范围 <select v-model="exportScope" aria-label="导出行范围"><option value="matched">已加载匹配结果</option><option value="page">当前页</option><option value="selected">勾选行</option></select></label>
+        <label v-if="view"><input v-model="includeHidden" type="checkbox"/>包含隐藏列（显式选择）</label>
+        <span v-if="view" class="output-status">复制／导出：{{exportSourceRows.length}} 行 × {{exportIndices.length}} 列；{{includeHidden?'含隐藏列':'仅可见列'}}；不是全库。JSON 保留 NULL；Markdown 为展示格式。</span>
+        <button type="button" :disabled="!view||!exportIndices.length||(exportScope==='selected'&&!exportSourceRows.length)" @click="copyData">复制</button>
+        <button type="button" :disabled="!view||!exportIndices.length||(exportScope==='selected'&&!exportSourceRows.length)" @click="downloadData">导出</button>
         <span class="output-divider"></span>
         <button v-for="mode in (['table','tree','text'] as const)" :key="mode" type="button" :aria-pressed="resultViewMode===mode" @click="resultViewMode=mode">{{mode==='table'?'Table':mode==='tree'?'Tree':'Text'}}</button>
         <button type="button" :disabled="resultViewMode!=='table'||!view" :aria-pressed="transposed" title="交换字段和记录的方向" @click="transposed=!transposed">⇄ 转置</button>
@@ -176,6 +192,8 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
         <span v-if="view" class="output-status">本地筛选／排序：仅已读取 {{rawRows.length}} 行</span>
         <select v-if="view" v-model.number="filterColumn" aria-label="本地筛选字段"><option :value="-1">所有列</option><option v-for="(column,index) in view.columns" :key="index" :value="index">{{column}}（第 {{index+1}} 列）</option></select>
         <input v-model="filter" type="search" class="db-output-filter" aria-label="本地筛选已读取结果" placeholder="仅筛选已读取行…" />
+        <span v-if="view" class="output-status">普通点击单列排序；Shift+点击追加，最多 8 列</span>
+        <button v-for="(item,index) in sortOrder" :key="item.column" type="button" @click="removeSort(item.column)" :aria-label="'移除排序 '+view?.columns[item.column]">{{index+1}} {{view?.columns[item.column]}} {{item.descending?'DESC':'ASC'}} ×</button>
       </nav>
       <p v-if="view&&filter&&rows.length===0" class="output-note" role="status">当前已读取 {{rawRows.length}} 行无匹配；这不代表整个数据库无匹配。</p>
       <p v-if="notice" class="output-note" role="status">{{notice}}</p>
@@ -184,23 +202,25 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
         <p v-for="warning in view.warnings" :key="warning" class="output-warning">{{warning}}</p>
         <div v-if="resultViewMode==='table'" class="db-result-scroller">
           <table v-if="!transposed" class="db-result-table">
-            <thead><tr><th class="db-row-number">#</th><th v-for="column in visibleColumns" :key="column.index"><button type="button" @click="sort(column.index)">{{column.name}}{{sortColumn===column.index?(ascending?' ↑':' ↓'):''}}</button></th></tr></thead>
-            <tbody><tr v-for="(row,index) in displayed" :key="index"><th class="db-row-number">{{page*50+index+1}}</th><td v-for="column in visibleColumns" :key="column.index" :title="String(row[column.index]??'')" @dblclick="openCell(column.name,row[column.index])">{{displayCell(row[column.index])}}</td></tr></tbody>
+            <thead><tr><th class="db-row-number"># / 选择</th><th v-for="column in visibleColumns" :key="column.index"><button type="button" @click="sort(column.index,$event.shiftKey)">{{column.name}}{{sortLabel(column.index)}}</button></th></tr></thead>
+            <tbody><tr v-for="(row,index) in displayed" :key="index"><th class="db-row-number"><input type="checkbox" :checked="rowSelected(row)" :aria-label="'选择第 '+(page*pageSize+index+1)+' 行'" @change="toggleRow(row)"/> {{page*pageSize+index+1}}</th><td v-for="column in visibleColumns" :key="column.index" :title="String(row[column.index]??'')" @dblclick="openCell(column.name,row[column.index])">{{displayCell(row[column.index])}}</td></tr></tbody>
           </table>
           <table v-else class="db-result-table db-transposed">
-            <thead><tr><th>字段 / 行</th><th v-for="(row,index) in displayed" :key="index">{{page*50+index+1}}</th></tr></thead>
+            <thead><tr><th>字段 / 行</th><th v-for="(row,index) in displayed" :key="index">{{page*pageSize+index+1}}</th></tr></thead>
             <tbody><tr v-for="column in visibleColumns" :key="column.index"><th>{{column.name}}</th><td v-for="(row,index) in displayed" :key="index" @dblclick="openCell(column.name,row[column.index])">{{displayCell(row[column.index])}}</td></tr></tbody>
           </table>
         </div>
         <div v-else-if="resultViewMode==='tree'" class="db-result-tree">
-          <details v-for="(row,index) in displayed" :key="index"><summary>▦ Row {{page*50+index+1}}</summary><dl><div v-for="column in visibleColumns" :key="column.index"><dt>{{column.name}}</dt><dd @dblclick="openCell(column.name,row[column.index])">{{displayCell(row[column.index])}}</dd></div></dl></details>
+          <details v-for="(row,index) in displayed" :key="index"><summary>▦ Row {{page*pageSize+index+1}}</summary><dl><div v-for="column in visibleColumns" :key="column.index"><dt>{{column.name}}</dt><dd @dblclick="openCell(column.name,row[column.index])">{{displayCell(row[column.index])}}</dd></div></dl></details>
         </div>
         <pre v-else class="db-result-text">{{textPreview}}</pre>
         <footer class="db-result-footer">
-          <span>仅本地排序、筛选已读取 {{view.rows.length}} 行；未读取全库。</span>
+          <span>已读取 {{rawRows.length}} 行 · 匹配 {{rows.length}} 行 · 已选 {{selectedRows.size}} 行；仅本地。</span>
+          <label>每页 <select v-model.number="pageSize" aria-label="结果每页行数"><option :value="25">25</option><option :value="50">50</option><option :value="100">100</option></select></label>
+          <button type="button" :disabled="!selectedRows.size" @click="selectedRows=new Set()">清除选区</button>
           <button type="button" :disabled="page===0" @click="page--">上一页</button>
-          <span>{{page+1}} / {{Math.max(1,Math.ceil(rows.length/50))}}</span>
-          <button type="button" :disabled="(page+1)*50>=rows.length" @click="page++">下一页</button>
+          <span>{{page+1}} / {{Math.max(1,Math.ceil(rows.length/pageSize))}}</span>
+          <button type="button" :disabled="(page+1)*pageSize>=rows.length" @click="page++">下一页</button>
         </footer>
       </div>
       <p v-else class="db-no-result">尚无查询结果。执行只读 SQL 后，这里显示真实结果；不会创建演示记录。</p>
