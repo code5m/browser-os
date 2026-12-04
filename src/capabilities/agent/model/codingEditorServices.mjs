@@ -60,23 +60,32 @@ export async function ensureTypeScriptServices(){
   }
   return ready;
 }
-export async function syncOpenScriptModels(models){
-  const scripts=models.filter(model=>!model.isDisposed()&&['typescript','javascript'].includes(model.getLanguageId()));
-  if(!scripts.length)return;
-  const service=await ensureTypeScriptServices(),uris=scripts.map(model=>model.uri);
-  if(!users||scripts.every(model=>model.isDisposed()))return;
-  // Monaco registers its mode asynchronously after the first model is created.
-  // Waiting here prevents switching files from racing that registration.
+export async function syncOpenScriptModels(models,cancelled=()=>false){
+  const epoch=serviceGeneration;
+  const active=()=>users>0&&epoch===serviceGeneration&&!cancelled();
+  const scripts=()=>models.filter(model=>!model.isDisposed()&&['typescript','javascript'].includes(model.getLanguageId()));
+  if(!active()||!scripts().length)return;
+  const service=await ensureTypeScriptServices();
+  if(!active())return;
+  // Registration is asynchronous. Recheck the owner generation and live
+  // model set before retrying, after getter resolution and before syncing.
   async function getRegisteredWorker(getter){
     for(let attempt=0;attempt<100;attempt++){
-      if(!users||scripts.every(model=>model.isDisposed()))return null;
-      try{return await getter();}catch(error){
+      if(!active()||!scripts().length)return null;
+      try{const worker=await getter();return active()?worker:null;}catch(error){
+        if(!active())return null;
         if(!String(error).includes('not registered'))throw error;
         await new Promise(resolve=>setTimeout(resolve,30));
       }
     }
-    throw Error('TypeScript language service did not initialize');
+    if(active())throw Error('TypeScript language service did not initialize');
+    return null;
   }
-  if(scripts.some(model=>model.getLanguageId()==='typescript')){const worker=await getRegisteredWorker(service.getTypeScriptWorker);if(worker)await worker(...uris);}
-  if(scripts.some(model=>model.getLanguageId()==='javascript')){const worker=await getRegisteredWorker(service.getJavaScriptWorker);if(worker)await worker(...uris);}
+  for(const [language,getter] of [['typescript',service.getTypeScriptWorker],['javascript',service.getJavaScriptWorker]]){
+    if(!active()||!scripts().some(model=>model.getLanguageId()===language))continue;
+    const worker=await getRegisteredWorker(getter);
+    if(!worker||!active())continue;
+    const live=scripts();
+    if(live.some(model=>model.getLanguageId()===language))await worker(...live.map(model=>model.uri));
+  }
 }

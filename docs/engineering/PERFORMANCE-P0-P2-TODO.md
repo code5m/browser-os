@@ -104,3 +104,7 @@ PERF-07 当前新增源码候选：工作区递归目录每批 200 个子节点�
 | PERF-09 | [自适应窗口、批量预算、保护及策略代次](https://github.com/code5m/browser-os/blob/878e3a15f5fb0c4d62b0f18b7451acbee5ae41ba/src-tauri/src/bridge/tab_runtime.rs#L850-L920)；[Linux 空白页约束](https://github.com/code5m/browser-os/blob/878e3a15f5fb0c4d62b0f18b7451acbee5ae41ba/src-tauri/src/grid_process.rs#L560-L571)；[Windows 空白页约束](https://github.com/code5m/browser-os/blob/878e3a15f5fb0c4d62b0f18b7451acbee5ae41ba/src-tauri/src/grid_process_windows.rs#L348-L360)。Grid 无完整会话快照时仅回收 about:blank，不能将 URL+矩形视为可恢复任意网页。 | 真机压力、媒体/草稿/焦点保护、禁用竞态、重新加载及内存回落；不得放宽现有保护。 |
 
 本轮补齐源码定位，不宣称上述实际回归通过。性能结果与平台验收仍以当前分支真实记录为准。
+
+## PERF-06 Monaco 生命周期与异步模型同步补充（2026-12-04）
+
+基线 `56776a815a7f10416f92b07a49c893e7242042c1`。静态确认旧编辑器在异步语言服务加载前可能仍绑定待淘汰模型；首次异步 import 完成后未检查已卸载就注册全局 Monaco provider / marker listener；worker 同步先捕获 URI，再等待注册，可能向过期代次提交已关闭模型。此次先解绑再回收，保留编辑器实例复用，owner 外部值回填不触发草稿回写；初始化、模型同步和诊断按当前 owner/挂载代次失效，检查已 dispose；最后释放在清理 finally 执行。新增实际 Monaco 浏览器夹具早卸载、快速 TS/JS 切换、最后 worker 回收断言（NOT_RUN）。不新增语言进程、外部包下载或权限，既有 Monaco 真实客户端/跨平台验证仍未执行，禁止重复实施。

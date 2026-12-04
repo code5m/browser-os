@@ -83,6 +83,29 @@ const base=process.env.CODING_UI_URL||'http://127.0.0.1:1433';
   await page.waitForFunction(()=>window.fixture.workers.size>0);
   await page.evaluate(()=>window.fixture.app.unmount());await page.waitForTimeout(1000);
   assert.equal(await page.evaluate(()=>window.fixture.workers.size),0,'reopened editor workers must also terminate');
+  // Mount/unmount before the asynchronous module imports finish. No late
+  // registration, model creation or orphan workers from the retired owner.
+  await page.evaluate(()=>{
+    window.fixture.app=window.fixture.makeApp();window.fixture.app.mount('#app');
+    window.fixture.app.unmount();
+  });
+  await page.waitForTimeout(1000);
+  assert.equal(await page.evaluate(()=>window.fixture.workers.size),0,'early unmount must not create orphan workers');
+  assert.equal(await page.evaluate(()=>window.fixtureApi.editor.getModels().filter(item=>item.uri.scheme==='browseros-coding').length),0);
+  await page.evaluate(()=>{
+    window.fixture.app=window.fixture.makeApp();window.fixture.app.mount('#app');
+  });
+  await page.locator('.coding-code[data-editor-ready="true"]').waitFor();
+  await page.evaluate(()=>{
+    window.fixture.openPaths.value=['rapid.ts'];window.fixture.path.value='rapid.ts';window.fixture.value.value='const first: number = 1';
+  });
+  await page.evaluate(()=>{
+    window.fixture.openPaths.value=['final.js'];window.fixture.path.value='final.js';window.fixture.value.value='const final = 2';
+  });
+  await page.waitForFunction(()=>window.fixtureApi.editor.getEditors().some(editor=>editor.getModel()?.uri.path==='/final.js')&&document.querySelector('.coding-code')?.getAttribute('data-editor-ready')==='true');
+  await page.waitForFunction(()=>window.fixtureApi.editor.getModels().filter(item=>item.uri.scheme==='browseros-coding').every(item=>item.uri.path==='/final.js'));
+  await page.evaluate(()=>window.fixture.app.unmount());await page.waitForTimeout(1000);
+  assert.equal(await page.evaluate(()=>window.fixture.workers.size),0,'rapid switch and unmount must release workers');
   const compilerOptions=await page.evaluate(async()=>{
     const resources=performance.getEntriesByType('resource').map(item=>item.name);
     const module=await import(resources.find(name=>name.includes('/codingEditorServices.mjs')));

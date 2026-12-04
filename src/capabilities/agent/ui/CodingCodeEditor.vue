@@ -33,6 +33,11 @@ function scheduleDiagnostics(){
   diagnosticTimer=setTimeout(()=>{void languageRequest('diagnostics',target,{lineNumber:1,column:1}).catch(()=>{});},900);
 }
 function detachEditor(){if(editor){editor.setModel(null);editor.dispose();editor=null;}}
+function setModelFromOwner(target:any,value:string){
+  if(!target||target.isDisposed()||target.getValue()===value)return;
+  applying=true;
+  try{target.setValue(value);}finally{applying=false;}
+}
 function pruneClosedModels(){
   if(!props.openPaths)return;
   const open=new Set(props.openPaths);
@@ -49,18 +54,22 @@ function renameSymbol(){if(!ready.value||props.diff||props.readOnly||mountedPath
 defineExpose({renameSymbol});
 async function mountEditor(){
   if(!host.value || !monaco || !initialized || disposed)return;
-  const version=++generation;++lspGeneration;definitionTargets.clear();clearTimeout(diagnosticTimer);ready.value=false;emit('ready',false);
-  if(editor&&mountedPath)viewStates.set(mountedPath,(editor.getModifiedEditor?.()||editor).saveViewState());
+  const version=++generation;++lspGeneration;definitionTargets.clear();clearTimeout(diagnosticTimer);ready.value=false;error.value='';emit('ready',false);
+  const current=()=>!disposed&&version===generation;
+  try{
+  if(editor&&mountedPath&&model&&!model.isDisposed())viewStates.set(mountedPath,(editor.getModifiedEditor?.()||editor).saveViewState());
   const reuseNormalEditor = !!editor && !editorModeDiff && !props.diff;
-  if(!reuseNormalEditor)detachEditor();
+  // Unbind the previous buffer before pruning. A slow language import must
+  // not leave the reusable editor attached to a retired/disposed model.
+  if(reuseNormalEditor)editor.setModel(null);else detachEditor();
   if(originalModel){const previous=originalModel;Promise.allSettled([...pendingDiffs]).then(()=>previous.dispose());originalModel=null;}
   model=null;pruneClosedModels();
   if(['typescript','javascript'].includes(languageForPath(props.path)))await ensureTypeScriptServices();
-  if(disposed||version!==generation)return;
+  if(!current())return;
   model=models.get(props.path);
   if(!model&&retiringModels.has(props.path)){model=retiringModels.get(props.path);retiringModels.delete(props.path);models.set(props.path,model);}
   if(!model){model=monaco.editor.createModel(props.modelValue,languageForPath(props.path),monaco.Uri.from({scheme:'browseros-coding',authority:namespace,path:'/'+props.path}));models.set(props.path,model);}
-  else if(model.getValue()!==props.modelValue)model.setValue(props.modelValue);
+  else setModelFromOwner(model,props.modelValue);
   mountedPath=props.path;
   const options={theme:'vs-dark',automaticLayout:true,editContext:false,fontSize:14,fontFamily:'"Cascadia Code", "Fira Code", monospace',minimap:{enabled:false},scrollBeyondLastLine:false,readOnly:props.readOnly,tabSize:2,wordWrap:'off',padding:{top:12},bracketPairColorization:{enabled:true}};
   if(props.diff){originalModel=monaco.editor.createModel(props.original??'',languageForPath(props.path));editor=monaco.editor.createDiffEditor(host.value,options);editor.setModel({original:originalModel,modified:model});}
@@ -68,7 +77,7 @@ async function mountEditor(){
   else {editor=monaco.editor.create(host.value,{...options,model});}
   editorModeDiff=!!props.diff;
   const observedModel=model,observedPath=mountedPath,observedScope=props.scope;
-  if(!modelSubscriptions.has(observedModel))modelSubscriptions.set(observedModel,observedModel.onDidChangeContent(()=>{if(!applying){const content=observedModel.getValue();emit('edit',{path:observedPath,content,scope:observedScope});if(observedModel===model)emit('update:modelValue',content);}if(observedModel===model)scheduleDiagnostics();}));
+  if(!modelSubscriptions.has(observedModel))modelSubscriptions.set(observedModel,observedModel.onDidChangeContent(()=>{if(!disposed&&!applying&&!observedModel.isDisposed()){const content=observedModel.getValue();emit('edit',{path:observedPath,content,scope:observedScope});if(observedModel===model)emit('update:modelValue',content);}if(observedModel===model)scheduleDiagnostics();}));
   const target=props.diff?editor.getModifiedEditor():editor;
   if(viewStates.has(props.path))target.restoreViewState(viewStates.get(props.path));
   applyLocation();
@@ -77,13 +86,19 @@ async function mountEditor(){
     target.addCommand(monaco.KeyMod.Alt|monaco.KeyMod.Shift|monaco.KeyCode.KeyF,()=>{void target.getAction('editor.action.formatDocument')?.run();});
   }
   if(props.diff){const result=editor.waitForDiff();pendingDiffs.add(result);try{await result;}finally{pendingDiffs.delete(result);}}
-  try{await syncOpenScriptModels([...models.values()]);}catch{if(!disposed&&version===generation)emit('diagnostics',['内置语言服务初始化失败，请重新打开文件。']);}
-  if(!disposed&&version===generation){ready.value=true;emit('ready',true);scheduleDiagnostics();}
+  if(!current())return;
+  try{await syncOpenScriptModels([...models.values()],()=>!current());}catch{if(current())emit('diagnostics',['内置语言服务初始化失败，请重新打开文件。']);}
+  if(current()){ready.value=true;emit('ready',true);scheduleDiagnostics();}
+  }catch(e){
+    if(current()){error.value='编辑器加载失败：'+String(e);ready.value=false;emit('ready',false);}
+  }
 }
 onMounted(async()=>{
   try{
     await ensureEditorWorkers();
+    if(disposed)return;
     monaco=await import('monaco-editor/editor/editor.api.js');
+    if(disposed)return;
     // TypeScript's worker manager loads editor contributions lazily. Their
     // singleton services must exist before the first standalone editor starts.
     await Promise.all([import('monaco-editor/editor/contrib/codelens/browser/codeLensCache.js'),import('monaco-editor/editor/common/services/treeViewsDndService.js'),import('monaco-editor/editor/contrib/documentSymbols/browser/outlineModel.js')]);
@@ -91,7 +106,10 @@ onMounted(async()=>{
     await Promise.all([import('monaco-editor/editor/contrib/find/browser/findController.js'),import('monaco-editor/editor/contrib/folding/browser/folding.js'),import('monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching.js'),import('monaco-editor/editor/contrib/cursorUndo/browser/cursorUndo.js'),import('monaco-editor/editor/contrib/multicursor/browser/multicursor.js')]);
     await Promise.all([import('monaco-editor/editor/contrib/suggest/browser/suggestController.js'),import('monaco-editor/editor/contrib/hover/browser/hoverContribution.js'),import('monaco-editor/editor/contrib/gotoSymbol/browser/goToCommands.js'),import('monaco-editor/editor/contrib/rename/browser/rename.js'),import('monaco-editor/editor/contrib/format/browser/formatActions.js')]);
     await Promise.all([import('monaco-editor/languages/definitions/typescript/register.js'),import('monaco-editor/languages/definitions/javascript/register.js'),import('monaco-editor/languages/definitions/rust/register.js'),import('monaco-editor/languages/definitions/python/register.js'),import('monaco-editor/languages/definitions/sql/register.js'),import('monaco-editor/languages/definitions/markdown/register.js'),import('monaco-editor/languages/definitions/html/register.js'),import('monaco-editor/languages/definitions/css/register.js'),import('monaco-editor/languages/definitions/java/register.js'),import('monaco-editor/languages/definitions/shell/register.js')]);
-    markerSubscription=monaco.editor.onDidChangeMarkers(()=>{if(model)emit('diagnostics',monaco.editor.getModelMarkers({resource:model.uri}).map((m:any)=>`${m.startLineNumber}:${m.startColumn} ${m.message}`));});
+    // Module loads may finish after unmount. Never register global Monaco
+    // providers/marker listeners for an editor whose cleanup already ran.
+    if(disposed)return;
+    markerSubscription=monaco.editor.onDidChangeMarkers(()=>{if(!disposed&&model&&!model.isDisposed())emit('diagnostics',monaco.editor.getModelMarkers({resource:model.uri}).map((m:any)=>`${m.startLineNumber}:${m.startColumn} ${m.message}`));});
     languageProviders.push(monaco.languages.registerCompletionItemProvider('rust',{triggerCharacters:['.',':'],provideCompletionItems:async(target:any,position:any,_context:any,token:any)=>{
       try{const result=await languageRequest('completion',target,position,token);const word=target.getWordUntilPosition(position);return {suggestions:completionItems(result,{startLineNumber:position.lineNumber,endLineNumber:position.lineNumber,startColumn:word.startColumn,endColumn:word.endColumn})};}catch{return {suggestions:[]};}
     }}));
@@ -113,16 +131,16 @@ onMounted(async()=>{
       try{const result=await languageRequest('hover',target,position,token);if(!result)return null;const contents=Array.isArray(result.contents)?result.contents:[result.contents];return {range:editorRange(result.range)||undefined,contents:contents.flatMap((item:any)=>{const text=typeof item==='string'?item:item?.value;return typeof text==='string'?[{value:plainHover(text),isTrusted:false,supportHtml:false}]:[];})};}catch{return null;}
     }}));
     initialized=true;await mountEditor();
-  }catch(e){error.value=`编辑器加载失败：${String(e)}`;}
+  }catch(e){if(!disposed)error.value=`编辑器加载失败：${String(e)}`;}
 });
 watch(()=>[props.path,props.diff],()=>mountEditor());
-watch(()=>props.modelValue,value=>{if(model&&mountedPath===props.path&&model.getValue()!==value){applying=true;model.setValue(value);applying=false;}},{flush:'post'});
+watch(()=>props.modelValue,value=>{if(model&&mountedPath===props.path)setModelFromOwner(model,value);},{flush:'post'});
 watch(()=>props.original,value=>{if(originalModel&&originalModel.getValue()!==(value??''))originalModel.setValue(value??'');});
 watch(()=>props.readOnly,value=>editor?.updateOptions({readOnly:value}));
 watch(()=>props.location,()=>applyLocation());
 watch(()=>props.openPaths,()=>pruneClosedModels());
 watch(()=>props.lspRequest,()=>{++lspGeneration;definitionTargets.clear();(editor?.getModifiedEditor?.()||editor)?.getContribution('editor.contrib.contentHover')?.hideContentHover();for(const cached of models.values())monaco?.editor.setModelMarkers(cached,'coding-lsp',[]);scheduleDiagnostics();});
-onBeforeUnmount(()=>{disposed=true;++generation;++lspGeneration;clearTimeout(diagnosticTimer);for(const provider of languageProviders)provider.dispose();for(const subscription of modelSubscriptions.values())subscription.dispose();modelSubscriptions.clear();markerSubscription?.dispose();detachEditor();const cachedModels=[...models.values(),...retiringModels.values()],original=originalModel;models.clear();retiringModels.clear();Promise.allSettled([...pendingDiffs]).then(()=>{for(const cached of cachedModels)cached.dispose();original?.dispose();releaseServices();});});
+onBeforeUnmount(()=>{disposed=true;++generation;++lspGeneration;clearTimeout(diagnosticTimer);for(const provider of languageProviders)provider.dispose();for(const subscription of modelSubscriptions.values())subscription.dispose();modelSubscriptions.clear();markerSubscription?.dispose();detachEditor();const cachedModels=[...models.values(),...retiringModels.values()],original=originalModel;models.clear();retiringModels.clear();Promise.allSettled([...pendingDiffs]).then(()=>{for(const cached of cachedModels)if(!cached.isDisposed())cached.dispose();if(original&&!original.isDisposed())original.dispose();}).finally(releaseServices);});
 </script>
 <template><div class="coding-code" :data-editor-ready="ready"><div v-if="error" role="alert">{{error}}</div><div ref="host" class="coding-monaco" aria-label="代码编辑器"/></div></template>
 <style scoped>.coding-code,.coding-monaco{height:100%;width:100%;min-height:0;overflow:hidden}.coding-code{position:relative}.coding-code>[role=alert]{padding:16px;color:#ffb4a9}</style>
