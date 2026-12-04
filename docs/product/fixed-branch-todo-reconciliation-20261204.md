@@ -188,3 +188,14 @@ PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白
 | BUILD-09 | 本表与性能 TODO 记录真实提交及未完成验收 | 代码/安装/GUI 分别结案；保持 NOT_RUN/GUI_PENDING |
 
 所有已交付范围为源码候选，不重复实施。Git 历史 JSON 仍属于 core/shared 完整 dist 预算；模块 renderedLength 是 Rollup 字符数而非 minified 字节。未改变权限、锁定 GTK 热路径、工作流、包版本或体积阈值。没有实际构建、测试、安装、CI 或 GUI 证据；不得勾最终完成。
+
+### 2026-12-04 · 数据库 / Git 已定位缺陷源码交付
+
+- [x] DBUX-13 源码子项：区分文本预览截断、原生行/字段截断及失败/取消/超时，导出不承诺恢复未返回值，提示手工缩小只读查询；不发起自动查询。[c08054c](https://github.com/code5m/browser-os/commit/c08054c84fbe19781ac2d705fd70d440a7e785c6)。
+- [x] DBUX-14 源码子项：根据实际结果 SQL 来源与 MySQL 连接类型显示 EXPLAIN SELECT 优化器估算标识，不把普通 SQL 或 ANALYZE 标成估算计划；同上提交。
+- [ ] DBUX-13/14 独立回归、真实数据库与安装版 GUI：NOT_RUN。
+- [x] GITUX-16 源码子项：输入/编辑区不消费 Log 快捷键；提交方向键仅作用于聚焦的提交行，菜单键仅在当前菜单内生效，Ctrl+D 限定聚焦 Diff 容器；[5adfc5c](https://github.com/code5m/browser-os/commit/5adfc5cc4395e22ed1aeb8ed6f78563289444d12)。
+- [x] GITUX-14 源码子项：切换合并提交父节点时，保留同一文件路径；该路径无变更则提示并留空，不自动跳往另一个文件；同上提交。
+- [ ] GITUX-14/16 完整键盘往返、真实 merge 仓库和安装版 GUI 验收：NOT_RUN；未将原任务全部勾完。
+
+仅上述提交覆盖范围禁止重复实施；保留未完成条目。未运行编译、测试、CI 或安装。
