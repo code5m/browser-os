@@ -386,7 +386,7 @@ function toggleBranchWidget() {
   branchWidgetOpen.value = !branchWidgetOpen.value;
   if (branchWidgetOpen.value) pane.value = 'log';
 }
-async function selectCommit(oid:string, compareLocal=false, preserveSelection=false) {
+async function selectCommit(oid:string, compareLocal=false, preserveSelection=false, preferredPath?:string) {
   if (blocked.value) return;
   rebasedWorktreePath.value='';
   if (!preserveSelection) selectedCommitOids.value = [oid];
@@ -398,7 +398,9 @@ async function selectCommit(oid:string, compareLocal=false, preserveSelection=fa
     if(result) {
       commitFiles.value=result.files||[];
       selectedParent.value = result.selected_parent || selectedParent.value;
-      if (commitFiles.value[0]) await selectCommitFile(commitFiles.value[0].path, compareLocal);
+      const nextPath=preferredPath===undefined ? commitFiles.value[0]?.path : commitFiles.value.find(item=>item.path===preferredPath)?.path;
+      if (nextPath) await selectCommitFile(nextPath, compareLocal);
+      else if (preferredPath) notice.value='所选文件相对当前父提交没有变更，请明确选择其他文件。';
     }
   } catch(e) { if(gen===detailGeneration) error.value=friendly(e); }
 }
@@ -463,8 +465,8 @@ async function selectCommitParent(parent:string) {
   if (!logSelection.value || blocked.value || !parent) return;
   selectedParent.value = parent;
   const selectedPath = commitFilePath.value;
-  await selectCommit(logSelection.value, false, true);
-  if (selectedPath && commitFiles.value.some(item => item.path === selectedPath)) await selectCommitFile(selectedPath);
+  notice.value='';
+  await selectCommit(logSelection.value, false, true, selectedPath || undefined);
 }
 function resizeHistoryByKey(kind:'inspector'|'bottom'|'left'|'right',event:KeyboardEvent){
   const vertical=kind==='bottom';
@@ -697,28 +699,38 @@ function prAction(action:string){void prepare(action,{pr:pr.value,message:prText
 function selectRepo(id:string){if(writeBusy.value)return;localPath.value='';void git.selectRepo(id||null);}
 function openLocal(){if(writeBusy.value||!enteredPath.value.trim())return;localPath.value=enteredPath.value.trim();}
 function handleGitKeydown(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing) return;
+  const target=event.target as HTMLElement|null;
+  if (!target?.closest?.('.git-studio')) return;
   if (event.key === 'Escape' && (commitActionMenu.value || branchActionMenu.value || branchWidgetOpen.value)) { closeCommitActionMenu(); closeBranchActionMenu(); branchWidgetOpen.value = false; return; }
-  const menu = document.querySelector('.commit-action-menu,.branch-action-menu') as HTMLElement | null;
+  if (target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]')) return;
+  const menu=target.closest('.commit-action-menu,.branch-action-menu') as HTMLElement|null;
   if (menu && ['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
-    const buttons = [...menu.querySelectorAll('button:not(:disabled)')] as HTMLButtonElement[];
+    const buttons=[...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
     if (buttons.length) {
-      const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+      const current=buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:(current+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length;
       buttons[next].focus(); event.preventDefault(); return;
     }
   }
-  if (writeBusy.value || pane.value !== 'log' || !commits.value.length) return;
-  if (event.ctrlKey && event.key.toLowerCase() === 'd' && commitFilePath.value) {
+  if (writeBusy.value || pane.value !== 'log' || !visibleCommits.value.length) return;
+  if (event.ctrlKey && !event.altKey && !event.metaKey && event.key.toLowerCase()==='d' && commitFilePath.value && target.matches('.history-editor-pane')) {
     event.preventDefault();
-    historicalDiffMode.value = historicalDiffMode.value === 'split' ? 'patch' : 'split';
+    historicalDiffMode.value=historicalDiffMode.value==='split'?'patch':'split';
     return;
   }
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-    const current = commits.value.findIndex(commit => commit.oid === logSelection.value);
-    const next = event.key === 'ArrowDown' ? Math.min(commits.value.length - 1, current + 1) : Math.max(0, current <= 0 ? 0 : current - 1);
-    event.preventDefault();
-    void selectCommit(commits.value[next].oid);
-  }
+  const row=target.closest<HTMLButtonElement>('.rebased-commit-row');
+  if (!row || !['ArrowDown','ArrowUp'].includes(event.key) || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  const entries=visibleCommits.value;
+  const current=entries.findIndex(commit=>commit.oid===row.dataset.commitOid);
+  if(current<0)return;
+  const next=Math.max(0,Math.min(entries.length-1,current+(event.key==='ArrowDown'?1:-1)));
+  event.preventDefault();
+  if(next===current)return;
+  const nextOid=entries[next].oid;
+  const nextRow=[...(row.parentElement?.querySelectorAll<HTMLButtonElement>('.rebased-commit-row')||[])].find(item=>item.dataset.commitOid===nextOid);
+  nextRow?.focus();
+  void selectCommit(nextOid);
 }
 function handleCommitMenuPointer(event: PointerEvent) {
   const target = event.target as HTMLElement | null;
@@ -909,7 +921,7 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
       <div v-if="rebasedLayout && gitFilesOpen" class="rebased-column-splitter rebased-left-splitter" role="separator" tabindex="0" aria-label="调整 Commit 与 Log 宽度" aria-orientation="vertical" :aria-valuenow="rebasedLeftWidth" @keydown="resizeHistoryByKey('left',$event)" @pointerdown="beginRebasedResize('left',$event)"/>
       <div v-if="rebasedLayout && gitInspectorOpen" class="rebased-column-splitter rebased-right-splitter" role="separator" tabindex="0" aria-label="调整 Log 与文件树宽度" aria-orientation="vertical" :aria-valuenow="rebasedRightWidth" @keydown="resizeHistoryByKey('right',$event)" @pointerdown="beginRebasedResize('right',$event)"/>
       <div v-show="gitInspectorOpen" class="history-vertical-splitter" role="separator" tabindex="0" aria-label="调整提交详情宽度" aria-orientation="vertical" :aria-valuenow="historyInspectorWidth" @keydown="resizeHistoryByKey('inspector',$event)" @pointerdown="beginHistoryResize('inspector',$event)"/>
-      <main class="detail history-editor-pane" aria-label="文件编辑和差异预览">
+      <main class="detail history-editor-pane" tabindex="0" aria-keyshortcuts="Control+D" aria-label="文件编辑和差异预览">
         <header class="history-editor-toolbar"><button v-if="commitFilePath||rebasedWorktreePath||rebasedShelf&&stashTarget" @click="commitFilePath='';rebasedWorktreePath='';stashTarget=''">← 返回 Log</button><strong>{{rebasedWorktreePath||commitFilePath||rebasedShelf&&stashTarget||'选择提交和文件'}}</strong><span class="grow"/><template v-if="commitFilePath"><button @click="historyEditorCollapsed=!historyEditorCollapsed">{{historyEditorCollapsed?'展开编辑器':'折叠编辑器'}}</button><button :disabled="historicalDiffMode==='file'" :title="historicalDiffMode==='file'?'切换到并排 Diff 后可筛选变更区域':''" @click="historyOnlyChanges=!historyOnlyChanges">{{historyOnlyChanges?'显示全部内容':'只显示变更区域'}}</button><select v-model="historicalDiffMode" aria-label="历史文件预览方式"><option value="file">文件编辑器</option><option value="split">并排 Diff</option><option value="patch">统一 Patch</option></select></template></header>
         <section v-if="rebasedWorktreePath" class="history-editor" aria-label="工作区文件差异"><GitHistoryDiff :patch="patch" :after-content="(staged ? file?.index : file?.worktree) || ''" :only-changes="historyOnlyChanges" :before-label="staged ? 'HEAD' : '暂存区'" :after-label="staged ? '暂存区' : '工作区'"/></section>
         <section v-else-if="rebasedShelf&&stashTarget" class="history-editor" aria-label="暂存架文件差异"><pre class="patch history-patch">{{rawDetail||'此暂存记录没有可显示的文本差异。'}}</pre></section>
@@ -957,7 +969,7 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
           <p class="hint">作者与提交日期在原生历史查询中先筛选再分页。精确哈希定位当前授权仓库，需清除其他筛选；以 text: 开头强制按说明搜索。</p>
           <section class="toolbar git-comparison-pins" aria-label="跨页比较端点"><span>A: {{comparisonPins[0]?.slice(0,12)||'未选'}}</span><span>B: {{comparisonPins[1]?.slice(0,12)||'未选'}}</span><button type="button" :disabled="blocked||!logSelection" @click="pinComparison(0,logSelection)">当前为 A</button><button type="button" :disabled="blocked||!logSelection" @click="pinComparison(1,logSelection)">当前为 B</button><button type="button" :disabled="blocked||!comparisonPins[0]||!comparisonPins[1]||comparisonPins[0]===comparisonPins[1]" @click="comparePinnedCommits">比较固定端点</button><button type="button" @click="clearComparisonPins">清除端点</button><button type="button" @click="resetHistorySizes">恢复布局尺寸</button></section>
           <p v-if="fileHistoryContext" class="history-context"><strong>文件历史</strong> · {{fileHistoryContext}} <button @click="returnToRepositoryHistory">返回仓库 Log</button></p><p v-else>历史：{{revision||'全部分支'}}<span v-if="selectedCommitOids.length" class="selection-count"> · 已选 {{selectedCommitOids.length}} 条</span></p><section v-if="compareFiles.length" class="compare-file-list" aria-label="比较变更文件"><strong>比较变更文件（{{compareFiles.length}}）</strong><button v-for="item in compareFiles" :key="item.status+item.path" class="compare-file" :class="{active:compareFilePath===item.path}" @click="loadComparison(item.path)"><b>{{item.status}}</b> {{item.path}}</button></section>
-          <button v-for="commit in visibleCommits" :key="commit.oid" class="commit rebased-commit-row" :class="{active:logSelection===commit.oid,selected: selectedCommitOids.includes(commit.oid)}" :aria-selected="selectedCommitOids.includes(commit.oid)" aria-haspopup="menu" :aria-expanded="commitActionMenu?.commit?.oid===commit.oid" @click="handleCommitSelection($event,commit,graphIndex(commit.oid))" @contextmenu="openCommitActionMenu($event,commit)"><svg viewBox="0 0 150 32" aria-hidden="true"><line v-for="lane in graph[graphIndex(commit.oid)]?.through||[]" :key="lane" :x1="10+lane*14" y1="0" :x2="10+lane*14" y2="32" stroke="currentColor"/><line v-for="(lane,i) in graph[graphIndex(commit.oid)]?.parentLanes||[]" :key="'p'+i" :x1="10+(graph[graphIndex(commit.oid)]?.lane||0)*14" y1="16" :x2="10+lane*14" y2="32" stroke="currentColor"/><circle :cx="10+(graph[graphIndex(commit.oid)]?.lane||0)*14" cy="16" r="4" fill="currentColor"/></svg><span class="commit-subject"><code class="commit-sha">{{commit.oid.slice(0,9)}}</code> {{commit.summary}}<template v-if="commit.refs?.length"> <em v-for="ref in commit.refs" :key="ref" class="ref-badge">{{ref}}</em></template></span><span class="commit-author">{{commit.author}}</span><time class="commit-time" :title="'作者时间：'+new Date(commit.time*1000).toLocaleString()">{{new Date((commit.committer_time??commit.time)*1000).toISOString().slice(0,16).replace('T',' ')}} UTC</time></button>
+          <button v-for="commit in visibleCommits" :key="commit.oid" class="commit rebased-commit-row" :data-commit-oid="commit.oid" :class="{active:logSelection===commit.oid,selected: selectedCommitOids.includes(commit.oid)}" :aria-selected="selectedCommitOids.includes(commit.oid)" aria-haspopup="menu" :aria-expanded="commitActionMenu?.commit?.oid===commit.oid" @click="handleCommitSelection($event,commit,graphIndex(commit.oid))" @contextmenu="openCommitActionMenu($event,commit)"><svg viewBox="0 0 150 32" aria-hidden="true"><line v-for="lane in graph[graphIndex(commit.oid)]?.through||[]" :key="lane" :x1="10+lane*14" y1="0" :x2="10+lane*14" y2="32" stroke="currentColor"/><line v-for="(lane,i) in graph[graphIndex(commit.oid)]?.parentLanes||[]" :key="'p'+i" :x1="10+(graph[graphIndex(commit.oid)]?.lane||0)*14" y1="16" :x2="10+lane*14" y2="32" stroke="currentColor"/><circle :cx="10+(graph[graphIndex(commit.oid)]?.lane||0)*14" cy="16" r="4" fill="currentColor"/></svg><span class="commit-subject"><code class="commit-sha">{{commit.oid.slice(0,9)}}</code> {{commit.summary}}<template v-if="commit.refs?.length"> <em v-for="ref in commit.refs" :key="ref" class="ref-badge">{{ref}}</em></template></span><span class="commit-author">{{commit.author}}</span><time class="commit-time" :title="'作者时间：'+new Date(commit.time*1000).toLocaleString()">{{new Date((commit.committer_time??commit.time)*1000).toISOString().slice(0,16).replace('T',' ')}} UTC</time></button>
           <p v-if="exactHashResult&&!loading" role="status">已精确定位提交对象。</p><p v-if="!commits.length&&!loading&&!error">没有符合条件的提交。</p><div class="toolbar"><button :disabled="blocked||exactHashResult||offset===0" @click="loadLog(Math.max(0,offset-50))">上一页</button><span>{{Math.floor(offset/50)+1}}</span><button :disabled="blocked||!hasMore" @click="loadLog(offset+50)">下一页</button><button :disabled="blocked||selectedCommitOids.length!==2" @click="compareSelectedCommits">比较选中提交</button><button :disabled="blocked||preview||!logSelection" @click="prepare('cherry_pick',{target:logSelection})">挑选选中提交</button></div>
         </main>
       </section>
