@@ -71,7 +71,7 @@ export const useTaskStore = defineStore("tasks", () => {
   /// 后端未就绪时统一拦截：**一条 invoke 都不发**，避免对不存在的命令反复报错。
   function guard(): boolean {
     if (backendReady.value) return true;
-    error.value = "后端定时任务命令尚未就绪（A7 / M4-6.b 未交付），面板为只读壳";
+    error.value = "当前客户端定时任务能力不可用，面板为只读状态。";
     return false;
   }
 
@@ -130,6 +130,7 @@ export const useTaskStore = defineStore("tasks", () => {
   }
 
   async function refreshList(includeTargets: boolean): Promise<void> {
+    if (!guard()) return;
     applyTaskList(await bridge.taskList());
     if (selectedTaskId.value && !tasks.value.some(task => task.id === selectedTaskId.value)) {
       ++historyEpoch; selectedTaskId.value = null; targetRuns.value = [];
