@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {treePageCount,treePageForIndex,treePageSlice} from '../src/capabilities/workspace/model/treePaging.mjs';
+const entries=Array.from({length:10001},(_,i)=>({path:String(i)}));
+assert.equal(treePageCount(entries.length),51);
+assert.equal(treePageForIndex(10000,entries.length),50);
+assert.equal(treePageForIndex(-1,entries.length),null);
+assert.equal(treePageSlice(entries,0).length,200);
+assert.equal(treePageSlice(entries,50)[0].path,'10000');
+assert.deepEqual(treePageSlice([],100),[]);
+console.log('workspace tree paging regression PASS');

@@ -1,0 +1,46 @@
+# BrowserOS 固定分支 TODO 对账与剩余验收（2026-12-04）
+
+分支：`ci/browseros-v2-final-20261127`。来源：[总入口](agent-intake-todo.md)、[数据库 TODO](database-grid-parity-todo.md)、[Git TODO](git-ui-parity-todo.md)、[性能 TODO](../engineering/PERFORMANCE-P0-P2-TODO.md)、[跨平台契约](../engineering/CROSS-OS-CONTRACT.md)、[Agent 验收](../tasks/browseros-agent-acceptance-todo.md)、[历史需求](../../后续需求TODO.md)。
+
+用户要求全部完成并防止重复修改。此轮交付是增量源码候选和对账，**不是正式结案**。源码核对基线 `6da4363541f5b7f312ce9073a0f3943ca6bd3af4`；当前提交补充记录面板、文件树分批与刷新请求代次。所有新源码的编译、测试、CI、GUI、安装和性能实测均 NOT_RUN。未启动 CI，不改变权限、发布闸门和冻结原生边界。
+
+## 1. 界面工作
+
+| 专项 | 当前范围 | 剩余范围 |
+|---|---|---|
+| DBUX-01～11 | 11/11 主项有候选；筛选/多列排序、草稿/事务、导出、列布局、值和记录、分页、SQL 来源、DEFAULT、对象树 | DBUX-08 性能实测与是否需要虚拟渲染；DBUX-11 完整 WAI-ARIA 焦点模型；DBUX-03 键鼠/各视图一致性和所有主项独立验收。列布局仅本会话保存；不假称跨重启持久化 |
+| GITUX-01～11 | 11/11 主项有候选；分支起点、冲突、精确哈希、原生历史筛选、整仓 Stash、提交检查、紧凑/键盘布局、Push 明细、跨页比较、无效偏好；只读 Rebase 计划 | GITUX-02 真正交互式变基执行尚未接通；GITUX-07 各 hook 独立真实状态待补；GITUX-09 仅本地跟踪引用对账，不是远端实时核实；所有主项独立验收 |
+| 图解 | 两张 SVG 与 22 项中文说明已提交 | 会话原始两张 PNG 字节未传入仓库，不重复绘制 |
+
+本轮源码链：[6f97f97](https://github.com/code5m/browser-os/commit/6f97f972b948d78187078944de48223a0977a898)、[a7a4e0d](https://github.com/code5m/browser-os/commit/a7a4e0da14f754f1f37ff71fccf1d59891519615)、[7437834](https://github.com/code5m/browser-os/commit/7437834d25b05b8dcc56605638e5141556bc566f)、[6d059d0](https://github.com/code5m/browser-os/commit/6d059d0ddcd713f0eab7daee5621b5fcc2b007b9)、[6da4363](https://github.com/code5m/browser-os/commit/6da4363541f5b7f312ce9073a0f3943ca6bd3af4)、本对账所在提交。冻结的是已有源码范围；真实缺陷经复现和审批可定点返修。
+
+## 2. PERF-01～10 旧清单对账
+
+以下明确区分当前源码直接核对与 10 月历史实现记录；不复制派发，不在缺少证据时声称全部实现。
+
+| ID | 已有实现或当前证据 | 剩余范围（全部未结案） |
+|---|---|---|
+| PERF-01 | 当前 `src-tauri/src/bridge/grid_runtime.rs` 已有 create_grid/close_grid/grid_open/grid_position 异步入口 | 核对阻塞隔离、跨平台调度与真机响应 |
+| PERF-02 | 历史 O(N) 聚合及 750ms 缓存记录；当前完整实现链未逐函数核实 | 定点复审现行资源 owner/缓存有效期/PID 复用；比对 RSS/PSS，禁止先重写 |
+| PERF-03 | 当前 `src/capabilities/grid/composables/useGridHost.ts` pending Map、latest-only、单飞、requestAnimationFrame 和代次 | 跨布局重启、缩放、错误及 p95 |
+| PERF-04 | 当前 `grid_runtime.rs` affordable_grid_count 与 URL 导航判定；生命周期历史已有记录 | 冻结已有复用，复核关闭/休眠恢复/进程组回收真实结果 |
+| PERF-05 | 当前 `src-tauri/src/capabilities/agent/coding_lsp.rs` MAX_CACHED_SESSIONS=2、TTL=300s、后台回收 | Linux/Windows 隔离语义、跨工作区、失败驱逐、诊断与真实客户端回归 |
+| PERF-06 | 当前 `src/capabilities/agent/ui/CodingCodeEditor.vue` setModel 复用；`model/codingEditorServices.mjs` setEagerModelSync(false)、syncOpenScriptModels | 验证打开/关闭模型同步、诊断一致性与资源释放；不重复实现关闭 eager sync |
+| PERF-07 | 原有 Agent tree_page 与加载更多；本次工作区树每批 200 子节点、定位自动选批、请求合并与刷新代次保护 | 全树虚拟滚动仍未实现；原生目录 IO 与并发刷新、1 万文件真机指标、定位/拖拽回归 |
+| PERF-08 | 当前 `src-tauri/src/capabilities/agent/coding.rs` SESSION_LOCKS、WORKSPACE_LOCKS、tree_page 读取路径；历史有界 provider 和 SSE | 当前 provider 取消、session/工作区冲突域、审批端到端及并发实测；不新增第二执行 runtime |
+| PERF-09 | 历史默认关闭的内存压力休眠及保护条件；当前完整实现链未逐函数核实 | 对账现行状态 owner，媒体/草稿/焦点/恢复竞态和实际内存指标 |
+| PERF-10 | 当前 `.github/workflows/browseros-sustained-performance.yml` 有手工入口 | 无本 SHA 安装版 5/30 分钟数据；不触发工作流、不改门禁，不从旧分支复制 PASS |
+
+PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白需求。10 项全部保留原编号，不勾结案。
+
+## 3. 原生、安装、Agent 与历史需求
+
+- 跨平台 OS01～OS20：仍按原矩阵逐平台记录。Windows/Linux 真实环境和 macOS 能力分别核对，不以 Windows/Linux 支持推断 macOS 已实现。没有同一冻结 SHA 的实际证据就标 NOT_RUN。
+- Agent：10 月 SenseNova 原生合成夹具证据保留，不等于当前版本 GUI 真实审批、命令执行与恢复通过；使用独立虚构工作区核对模型、MCP、技能、知识、待审 Diff、实际应用和会话恢复，必要授权单独办理。
+- 历史 15 个需求模块：旧 A0/并行任务卡是历史实现依据，不能直接在固定分支重复执行。逐项建立历史 ID → 当前源码/现行专项 → 剩余范围映射；本轮未完成全量历史映射，不重新立项或宣称结案。
+- 安装版与性能：须在用户授权的真实环境验收，编译/测试/打包/安装未执行；禁止伪造截图或使用模拟结果冒充实机。
+- 原始 PNG：原始二进制没有可用上传链路；已完成 SVG 说明继续保留，原图附件待补录。
+
+## 4. 认领及最终关闭
+
+下次 Agent 开始前先读取固定分支 HEAD、本页和专项状态。只认领明确未交付范围；已有源码只做审核与验收。结案记录必须包含实际人、时间、提交 SHA、测试/GUI/安装/性能证据及结论。若失败，登记可复现步骤与定点修复范围，不能直接重做整个模块。任何历史通过状态不得替代当前版本验收；冻结不等于禁修真实缺陷。

@@ -30,6 +30,7 @@ const selectedRows=ref<Set<number>>(new Set());
 const columnLayout=ref(readColumnLayout(null,0));
 const hiddenColumns=computed(()=>new Set<number>(columnLayout.value.hidden));
 const valueEditor=ref<{name:string;type:string;text:string;formatted:string|null}|null>(null);
+const recordIndex=ref<number|null>(null);
 const prettyValue=ref(false);
 const valueText=ref<HTMLTextAreaElement|null>(null);
 let valueOrigin:HTMLElement|null=null;
@@ -67,6 +68,8 @@ const rows=computed(()=>{
 });
 const displayed=computed(()=>rows.value.slice(page.value*pageSize.value,(page.value+1)*pageSize.value));
 const rowIndices=computed(()=>new Map(rawRows.value.map((row,index)=>[row,index])));
+const recordRow=computed(()=>recordIndex.value===null?null:rawRows.value[recordIndex.value]??null);
+function showRecord(row:unknown[]){recordIndex.value=rowIndices.value.get(row as any)??null;valueEditor.value=null;}
 function rowSelected(row:unknown[]){const index=rowIndices.value.get(row as any);return index!==undefined&&selectedRows.value.has(index);}
 function toggleRow(row:unknown[]){const index=rowIndices.value.get(row as any);if(index===undefined)return;const next=new Set(selectedRows.value);if(next.has(index))next.delete(index);else next.add(index);selectedRows.value=next;}
 const exportSourceRows=computed(()=>exportScope.value==='page'?displayed.value:exportScope.value==='selected'?rows.value.filter(row=>rowSelected(row)):rows.value);
@@ -80,11 +83,11 @@ const textPreview=computed(()=>{
   }catch(error){return '无法生成文本预览：'+String(error);}
 });
 watch(()=>[db.activeDocument,raw.value],()=>{
-  page.value=0;filter.value='';filterColumn.value=-1;sortOrder.value=[];columnLayout.value=readColumnLayout(layoutScope.value,view.value?.columns.length||0);selectedRows.value=new Set();exportScope.value='matched';includeHidden.value=false;valueEditor.value=null;valueOrigin=null;sourceOpen.value=false;notice.value='';
+  page.value=0;filter.value='';filterColumn.value=-1;sortOrder.value=[];columnLayout.value=readColumnLayout(layoutScope.value,view.value?.columns.length||0);selectedRows.value=new Set();exportScope.value='matched';includeHidden.value=false;valueEditor.value=null;valueOrigin=null;sourceOpen.value=false;notice.value='';recordIndex.value=null;
   if(raw.value){resultOpen.value=true;saveResultDock();}
-});
-watch([filter,filterColumn],()=>{page.value=0;valueEditor.value=null;valueOrigin=null;selectedRows.value=new Set();});
-watch([page,pageSize,resultViewMode,transposed],()=>{valueEditor.value=null;valueOrigin=null;});
+},{immediate:true});
+watch([filter,filterColumn],()=>{page.value=0;valueEditor.value=null;valueOrigin=null;selectedRows.value=new Set();recordIndex.value=null;});
+watch([page,pageSize,resultViewMode,transposed],()=>{valueEditor.value=null;valueOrigin=null;recordIndex.value=null;});
 watch(pageSize,()=>{page.value=0;});
 function saveResultDock(){
   writeDock({...readDock(),output:resultHeight.value,resultOpen:resultOpen.value,resultMaximized:resultMaximized.value});
@@ -219,10 +222,10 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
         <div v-if="resultViewMode==='table'" class="db-result-scroller">
           <table v-if="!transposed" class="db-result-table db-layout-grid">
             <thead><tr><th class="db-row-number"># / 选择</th><th v-for="column in visibleColumns" :key="column.index" :data-column-index="column.index" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column,true)"><button type="button" @click="sort(column.index,$event.shiftKey)">{{column.name}}{{sortLabel(column.index)}}</button></th></tr></thead>
-            <tbody><tr v-for="(row,index) in displayed" :key="index"><th class="db-row-number"><input type="checkbox" :checked="rowSelected(row)" :aria-label="'选择第 '+(page*pageSize+index+1)+' 行'" @change="toggleRow(row)"/> {{page*pageSize+index+1}}</th><td v-for="column in visibleColumns" :key="column.index" data-db-cell tabindex="0" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column)" :title="String(row[column.index]??'')" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
+            <tbody><tr v-for="(row,index) in displayed" :key="index"><th class="db-row-number"><input type="checkbox" :checked="rowSelected(row)" :aria-label="'选择第 '+(page*pageSize+index+1)+' 行'" @change="toggleRow(row)"/> <button type="button" :aria-label="'查看记录 '+(page*pageSize+index+1)" @click="showRecord(row)">{{page*pageSize+index+1}}</button></th><td v-for="column in visibleColumns" :key="column.index" data-db-cell tabindex="0" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column)" :title="String(row[column.index]??'')" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
           </table>
           <table v-else class="db-result-table db-transposed">
-            <thead><tr><th>字段 / 行</th><th v-for="(row,index) in displayed" :key="index">{{page*pageSize+index+1}}</th></tr></thead>
+            <thead><tr><th>字段 / 行</th><th v-for="(row,index) in displayed" :key="index"><button type="button" @click="showRecord(row)" :aria-label="'查看记录 '+(page*pageSize+index+1)">{{page*pageSize+index+1}}</button></th></tr></thead>
             <tbody><tr v-for="column in visibleColumns" :key="column.index"><th>{{column.name}}</th><td v-for="(row,index) in displayed" :key="index" data-db-cell tabindex="0" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
           </table>
         </div>
@@ -245,6 +248,11 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
         <span>当前事务：{{db.document.transaction||'idle'}}</span>
         <span>会话：{{db.document.sessionId?'独立会话':'按需连接'}}</span>
       </details>
+      <aside v-if="recordRow" class="db-value-panel" aria-label="只读记录详情">
+        <div><strong>Record View · 已读取记录 · 可见列</strong><button @click="recordIndex=null" aria-label="关闭记录查看器">×</button></div>
+        <dl><div v-for="column in visibleColumns" :key="column.index" class="record-field"><dt>{{column.name}}</dt><dd><button type="button" @click="openCell(column.name,recordRow[column.index],$event)">{{displayCell(recordRow[column.index])}}</button></dd></div></dl>
+        <p>选择字段查看完整值。仅显示当前读取结果，不额外查询、不修改数据库。</p>
+      </aside>
       <aside v-if="valueEditor" class="db-value-panel" aria-label="只读单元格值" @keydown.esc.stop.prevent="closeCell">
         <div><strong>Value Editor · {{valueEditor.name}} · 返回值类型 {{valueEditor.type}}</strong><button @click="closeCell" aria-label="关闭值查看器">×</button></div>
         <label v-if="valueEditor.formatted!==null"><input v-model="prettyValue" type="checkbox"/>JSON 格式化（仅显示）</label>
@@ -322,4 +330,8 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
 .db-layout-grid .db-row-number{width:78px;min-width:78px;max-width:78px;z-index:4}
 .db-layout-grid td.db-pinned{background:#202b3a}
 .db-layout-grid tr:hover td.db-pinned,.db-layout-grid td.db-pinned:focus{background:#304f78}
+</style>
+
+<style scoped>
+.record-field{display:grid;grid-template-columns:minmax(80px,1fr) minmax(0,2fr);gap:8px;align-items:start;padding:3px 0}.record-field dd{margin:0;min-width:0}.record-field button{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}.db-value-panel dl{max-height:180px;overflow:auto}
 </style>

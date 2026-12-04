@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { useFileStore } from "../state/useFileStore";
-import { sameDocumentPath } from "../../../application/documentPaths.mjs";
+import { sameDocumentPath, containsDocumentPath } from "../../../application/documentPaths.mjs";
+import { TREE_PAGE_SIZE, treePageCount, treePageForIndex, treePageSlice } from "../model/treePaging.mjs";
 
 // 递归树节点：文件夹点击展开/收起（懒加载子级），文件点击打开
 const props = defineProps<{ entry: DirEntry; depth: number; ide: boolean }>();
@@ -11,6 +12,21 @@ const expanded = computed(() => ws.treeExpanded.has(props.entry.path));
 const loading = computed(() => ws.treeLoading.has(props.entry.path));
 const children = computed(() => ws.treeChildren.get(props.entry.path) || []);
 const error = computed(() => ws.treeErrors.get(props.entry.path) || "");
+const childPage=ref(0);
+const pageCount=computed(()=>treePageCount(children.value.length));
+const locatedPage=computed(()=>{
+  const target=ws.locateTarget;
+  if(!target)return null;
+  const index=children.value.findIndex(c=>sameDocumentPath(c.path,target)||(c.is_dir&&containsDocumentPath(c.path,target)));
+  return treePageForIndex(index,children.value.length);
+});
+const shownChildren=computed(()=>treePageSlice(children.value,childPage.value));
+watch([()=>props.entry.path,locatedPage,()=>children.value.length],([path,page],[previousPath])=>{
+  if(page!==null)childPage.value=page;
+  else if(path!==previousPath)childPage.value=0;
+  else childPage.value=Math.min(childPage.value,pageCount.value-1);
+});
+watch(locatedPage,page=>{if(page!==null)childPage.value=page;},{immediate:true});
 const isMd = computed(() => /\.(md|markdown)$/i.test(props.entry.name));
 const indent = computed(() => 8 + props.depth * 14 + "px");
 
@@ -76,12 +92,17 @@ function onDrop(ev: DragEvent) {
       <span class="fname warn">{{ error }}</span>
     </div>
     <FileTreeNode
-      v-for="c in children"
+      v-for="c in shownChildren"
       :key="c.path"
       :entry="c"
       :depth="depth + 1"
       :ide="ide"
     />
+    <div v-if="!loading && !error && pageCount>1" class="tree-page" :style="{ paddingLeft: 8 + (depth + 1) * 14 + 'px' }">
+      <button type="button" :disabled="childPage===0" @click.stop="childPage--">上一批</button>
+      <span>{{childPage*TREE_PAGE_SIZE+1}}–{{Math.min(children.length,(childPage+1)*TREE_PAGE_SIZE)}} / {{children.length}}</span>
+      <button type="button" :disabled="childPage>=pageCount-1" @click.stop="childPage++">下一批</button>
+    </div>
     <div
       v-if="!loading && !error && !children.length"
       class="tnode"
@@ -122,6 +143,8 @@ function onDrop(ev: DragEvent) {
   background: #d6f5d6;
   outline: 1px dashed #2e9e2e;
 }
+.tree-page{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding-top:4px;padding-bottom:4px;font-size:11px}
+.tree-page button{font:inherit;padding:2px 5px}
 .fname.warn {
   color: #b45309;
 }

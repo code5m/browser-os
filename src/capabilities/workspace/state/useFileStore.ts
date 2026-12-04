@@ -93,6 +93,14 @@ export const useFileStore = defineStore("files", () => {
   const treeExpanded = reactive<Set<string>>(new Set());
   const treeLoading = reactive<Set<string>>(new Set());
   const treeErrors = reactive<Map<string, string>>(new Map());
+  // Old reads cannot repopulate a refreshed tree or release a new read's loading state.
+  let treeEpoch = 0;
+  const treeRequests = new Map<string, Promise<void>>();
+  function invalidateTreeReads() {
+    ++treeEpoch;
+    treeRequests.clear();
+    treeLoading.clear();
+  }
 
   // ===== 文件树：定位 / 拖拽移动 =====
   const locateTarget = ref("");
@@ -651,17 +659,27 @@ export const useFileStore = defineStore("files", () => {
 
   // ===== IDE 文件树（左树右编辑） =====
   async function ensureTreeChildren(path: string) {
-    if (treeChildren.has(path) || treeLoading.has(path)) return;
+    if (treeChildren.has(path)) return;
+    const existing = treeRequests.get(path);
+    if (existing) return existing;
+    const epoch = treeEpoch;
     treeLoading.add(path);
     treeErrors.delete(path);
-    try {
-      treeChildren.set(path, await bridge.listDir(path));
-    } catch (e: any) {
-      treeChildren.delete(path);
-      treeErrors.set(path, nativeErrorMessage(e, "无法读取目录，请检查访问权限"));
-    } finally {
-      treeLoading.delete(path);
-    }
+    const task = Promise.resolve().then(() => bridge.listDir(path)).then(entries => {
+      if (epoch === treeEpoch) treeChildren.set(path, entries);
+    }).catch(error => {
+      if (epoch === treeEpoch) {
+        treeChildren.delete(path);
+        treeErrors.set(path, nativeErrorMessage(error, "无法读取目录，请检查访问权限"));
+      }
+    }).finally(() => {
+      if (epoch === treeEpoch) {
+        treeRequests.delete(path);
+        treeLoading.delete(path);
+      }
+    });
+    treeRequests.set(path, task);
+    return task;
   }
   // 树根：已进入某目录则以它为根（自动展开），否则展示起始目录集合
   async function loadTree() {
@@ -671,7 +689,9 @@ export const useFileStore = defineStore("files", () => {
       treeExpanded.add(filePath.value);
       await ensureTreeChildren(filePath.value);
     } else {
-      treeRoots.value = await bridge.getStartDirs();
+      const epoch = treeEpoch;
+      const roots = await bridge.getStartDirs();
+      if (epoch === treeEpoch && !filePath.value) treeRoots.value = roots;
     }
   }
   async function toggleTreeDir(path: string) {
@@ -683,15 +703,22 @@ export const useFileStore = defineStore("files", () => {
   }
   // 刷新：保留展开状态，重新拉取所有已展开目录
   async function refreshTree() {
+    invalidateTreeReads();
+    const epoch = treeEpoch;
     treeChildren.clear();
     treeErrors.clear();
     if (filePath.value) {
       const name = documentPathName(filePath.value);
       treeRoots.value = [{ name, path: filePath.value, is_dir: true, size: 0 }];
     } else {
-      treeRoots.value = await bridge.getStartDirs();
+      const roots = await bridge.getStartDirs();
+      if (epoch !== treeEpoch || filePath.value) return;
+      treeRoots.value = roots;
     }
-    for (const p of [...treeExpanded]) await ensureTreeChildren(p);
+    for (const p of [...treeExpanded]) {
+      if (epoch !== treeEpoch) return;
+      if (treeExpanded.has(p)) await ensureTreeChildren(p);
+    }
   }
   function collapseAllTree() {
     treeExpanded.clear();
@@ -1116,6 +1143,7 @@ export const useFileStore = defineStore("files", () => {
       filePath.value = path;
       pathInput.value = path;
       fileEntries.value = entries;
+      invalidateTreeReads();
       treeChildren.set(path, entries);
       treeErrors.delete(path);
       treeRoots.value = [{ name: documentPathName(path), path, is_dir: true, size: 0 }];
@@ -1176,6 +1204,7 @@ export const useFileStore = defineStore("files", () => {
     filePath.value = path;
     pathInput.value = path;
     fileEntries.value = entries;
+    invalidateTreeReads();
     treeChildren.set(path, entries);
     treeErrors.delete(path);
     treeRoots.value = [{ name: documentPathName(path), path, is_dir: true, size: 0 }];

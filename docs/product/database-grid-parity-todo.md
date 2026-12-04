@@ -99,9 +99,13 @@
 | DBUX-04 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施，详见增量记录） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-05 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施，详见增量记录） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-06 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 高 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施，详见增量记录） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
-| DBUX-07 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 源码候选已提交；已提交范围禁止重复实施，剩余范围见增量记录 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
+| DBUX-07 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 源码候选已提交；禁止重复实施，待独立审核/验收 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-08 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 高 | 中 | 部分源码候选已提交；已提交范围禁止重复实施，见增量记录 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-09 | dot | [2026-12-03 13:12:13](https://github.com/code5m/browser-os/commit/7663509e5b27b386111694b3a74b4bf08c57badf) | P1 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-10 | dot | [2026-12-03 13:39:29](https://github.com/code5m/browser-os/commit/ea8591b9daae42725a80319b336361dc0a9b6b90) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
 | DBUX-11 | dot | [2026-12-03 14:11:02](https://github.com/code5m/browser-os/commit/46c914326a39be124dc7703c1f2c6d4ea5fea36b) | P1 | 中 | 中 | 源码候选已提交；已提交范围禁止重复实施，剩余范围见增量记录 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | DBUX-01 / 05 子项：查询失败时保留旧的生效条件与数据 | dot | [2026-12-04 10:30（本次核对）](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e) | P1 | 中 | 高 | 代码已提交；仅独立审核/验收（禁止重复实施） | — | — | [dot 提交 1c23dc4](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e)；不关闭父项 |
+
+## DBUX-07 记录详情补充（2026-12-04）
+
+已提交查询记录只读详情、表数据记录及草稿只读投影、转置与树视图字段完整值查看；独立值查看不额外查询，不扩大写权限，新增行 DEFAULT 与文本状态显式区分。结果面板挂载恢复同一连接/查询的会话列布局。待键鼠、草稿、窄窗和不同数据库真实类型验收，NOT_RUN。此源码范围冻结，不再从头实施。

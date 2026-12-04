@@ -1,3 +1,5 @@
+> **2026-12-04 固定分支防重复派发提示**：当前工作分支的认领、决策与审核见 [Agent 需求与任务总入口](docs/product/agent-intake-todo.md) 和 [固定分支 TODO 对账](docs/product/fixed-branch-todo-reconciliation-20261204.md)。下述 2026-09-08 历史派发记录保留原义，不直接作为本固定分支的新实施授权；先核对现有源码、交付证据和剩余范围，不重做既有实现，不把历史 PASS 当当前验收。
+
 > 当前权威入口（A0 / 2026-09-08 15:07 CST）：NEXT=`M5-W18-R3B`；W19=`CLOSED`。R3 研究已集成，但 A0 判定 `REVISE_TARGETED`：补齐 14 项 Git 原型、统一折叠/几何/快捷键语义、修复原型自包含与无障碍缺口，并覆盖最小 `900x600`。读取 [A0 R3 验收裁定](logs/checkpoints/A0-M5-W18-R3-acceptance-audit-20260908.md) 与 [R3B 任务卡](M5-W18-R3B-CORRECTION-TASKS-20260908.md)。本轮仍只研究/原型，不改产品代码。以下旧状态作为历史保留，不覆盖此入口。
 
 > A0 update 2026-09-07 23:55 CST: W12 validation PASS (graph live-query readonly bridge/UI: graph focused 15/15, full cargo 414/414, mcp feature 21/21, GRAPH_POLICY ACTIVE=8, MCP_POLICY ACTIVE=12/PENDING=0, Agent/Skill lock PASS, graph UI 113/113, agent-skill UI 110/110, npm build PASS). NEXT=`M5-W13` plugin runtime Stage-I manifest lifecycle; only A9 may write plugin manifest lifecycle product code; plugin command execution/invoke, network download/listener, dynamic code execution, MCP full runtime, Agent/Skill execution, daemon, and model call remain LOCKED; only A0 pushes.
