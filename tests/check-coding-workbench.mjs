@@ -83,3 +83,17 @@ const firstPreview=appendCodingPreview(initialPreview,'abc中',10);assert.deepEq
 const cappedPreview=appendCodingPreview(firstPreview,'😀字more',10);assert.deepEqual(cappedPreview,{text:'abc中😀',bytes:10,truncated:true});
 assert.equal(appendCodingPreview(cappedPreview,'ignored',10),cappedPreview);assert.equal(initialPreview.bytes,0);
 assert.deepEqual(appendCodingPreview(initialPreview,'a😀',3),{text:'a',bytes:1,truncated:true});
+
+const {createLanguageDefinitionLoader}=await import('../src/capabilities/agent/model/codingEditorServices.mjs');
+const loadedDefinitions=[];let definitionAttempts=0;
+const loadDefinition=createLanguageDefinitionLoader(new Map([
+  ['rust',()=>{loadedDefinitions.push('rust');}],['sql',()=>{loadedDefinitions.push('sql');}],
+  ['typescript',()=>{if(++definitionAttempts===1)throw Error('fixture import failure');loadedDefinitions.push('typescript');}],
+]));
+await Promise.all([loadDefinition('rust'),loadDefinition('rust')]);
+assert.deepEqual(loadedDefinitions,['rust']);
+await loadDefinition('plaintext');assert.deepEqual(loadedDefinitions,['rust']);
+await assert.rejects(loadDefinition('typescript'),/fixture import failure/);
+await Promise.all([loadDefinition('typescript'),loadDefinition('typescript')]);
+assert.equal(definitionAttempts,2);assert.deepEqual(loadedDefinitions,['rust','typescript']);
+await loadDefinition('sql');assert.deepEqual(loadedDefinitions,['rust','typescript','sql']);
