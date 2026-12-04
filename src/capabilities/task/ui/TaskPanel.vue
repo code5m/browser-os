@@ -44,7 +44,8 @@ onMounted(() => {
   if (!tasks.loading && tasks.backendReady) void tasks.loadAll();
   timer = window.setInterval(() => {
     now.value = Date.now();
-  }, 30_000);
+    if (!document.hidden && tasks.backendReady && !tasks.editorOpen && !pendingRun.value && !pendingRemove.value && (tasks.enabledCount > 0 || tasks.sortedRuns.some(r => !tasks.isPersistedRun(r.run_id) && r.status === "running"))) void tasks.refreshReceipts();
+  }, 60_000);
 });
 onUnmounted(() => {
   if (timer !== null) window.clearInterval(timer);
@@ -95,7 +96,17 @@ async function onToggleHistory(def: TaskDef) {
   await tasks.selectTask(def.id);
 }
 
-const recentRuns = computed(() => tasks.sortedRuns.slice(0, 50));
+const recentRuns = computed(() => (tasks.selectedTaskId ? tasks.runsFor(tasks.selectedTaskId) : tasks.sortedRuns).slice(0, 50));
+const persistedCount = computed(() => recentRuns.value.filter(r => tasks.isPersistedRun(r.run_id)).length);
+const recentResult = computed(() => tasks.sortedRuns.find(r => tasks.isPersistedRun(r.run_id) && r.status !== "running"));
+function taskRunReason(code: string | null) {
+  if (!code) return "";
+  if (["reentrant","target_busy","global_limit"].includes(code)) return skipReasonLabel(code);
+  return /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : "任务执行异常";
+}
+function matchedOutput(runId: string) {
+  return selectedTargetRuns.value.find(row => row.run_id === runId);
+}
 const dangerousHint = computed(() => (def: TaskDef) => tasks.isDangerous(def));
 
 // 选中任务的执行历史（读 script-runs.json，按目标过滤）；倒序展示。
@@ -189,7 +200,10 @@ const selectedTargetRuns = computed(() =>
       </li>
     </ul>
 
-    <div v-if="tasks.selectedTaskId" class="history target-history">
+    <div v-if="recentResult && tasks.taskHistoryAvailable" class="result-notice" role="status" aria-live="polite">
+      <strong>最近任务结果</strong><span>{{tasks.tasks.find(t=>t.id===recentResult?.task_id)?.name || "已删除或未知任务"}} · {{statusLabel(recentResult.status)}} · {{absoluteTime(recentResult.finished_at || recentResult.started_at)}}</span>
+    </div>
+    <div v-if="tasks.selectedTaskId && !tasks.taskHistoryAvailable" class="history target-history">
       <div class="hist-head">
         <strong>目标执行记录 · {{ selectedTaskName }}</strong><button type="button" @click="tasks.selectedTaskId && tasks.selectTask(tasks.selectedTaskId)">关闭</button>
         <span class="muted">按执行目标读取，包含其他任务和手工触发，不代表这个任务的完整记录。</span>
@@ -207,16 +221,23 @@ const selectedTargetRuns = computed(() =>
 
     <div class="history">
       <div class="hist-head">
-        <strong>本次会话运行记录</strong>
-        <span class="muted">（{{ recentRuns.length }} 条已返回的观察记录，并非完整跨重启历史）</span>
+        <strong>{{tasks.selectedTaskId ? "任务执行结果 · "+selectedTaskName : "最近任务执行结果"}}</strong>
+        <button v-if="tasks.selectedTaskId" type="button" @click="tasks.selectedTaskId && tasks.selectTask(tasks.selectedTaskId)">显示全部</button>
+        <button type="button" :disabled="tasks.loading" @click="tasks.refreshReceipts()">刷新结果</button>
       </div>
-      <div v-if="recentRuns.length === 0" class="muted">暂无运行记录。</div>
+      <p class="muted">已显示 {{recentRuns.length}} 条，其中 {{persistedCount}} 条为原生持久回执（原生最多保留 500 条）。未持久化的快照不代表最终成功或失败。</p>
+      <p v-if="tasks.taskHistoryError" role="status" class="banner err-banner">{{tasks.taskHistoryError}}</p>
+      <div v-if="recentRuns.length === 0" class="muted">{{tasks.taskHistoryAvailable ? "暂无已保存的匹配结果。" : "没有已确认的任务结果；历史可能不可用。"}}</div>
       <ul v-else class="run-list">
-        <li v-for="r in recentRuns" :key="`${r.task_id}:${r.run_id}:${r.attempt}`" class="run-row">
-          <span class="tag" :class="runStatusClass(r.status)">{{ statusLabel(r.status) }}</span>
+        <li v-for="r in recentRuns" :key="`${r.task_id}:${r.run_id}:${r.attempt}`" class="run-row result-row">
+          <span class="tag" :class="runStatusClass(r.status)">{{ tasks.isPersistedRun(r.run_id) ? statusLabel(r.status) : "未确认持久回执 · "+statusLabel(r.status) }}</span>
           <span class="tag trigger">{{ triggerLabelOf(r.trigger) }}</span>
           <span class="muted">{{tasks.tasks.find(t=>t.id===r.task_id)?.name || "已删除或未知任务"}} · 第 {{ r.attempt }} 次 · {{ formatRelative(r.started_at, now) }} · 退出码 {{r.exit_code ?? "—"}}</span>
-          <span v-if="r.error_code" class="muted">｜ {{ skipReasonLabel(r.error_code) }}</span>
+          <span class="muted">开始 {{absoluteTime(r.started_at)}}<template v-if="r.finished_at"> · 结束 {{absoluteTime(r.finished_at)}}</template></span>
+          <span v-if="r.error_code" class="muted">｜ {{ ["reentrant","target_busy","global_limit"].includes(r.error_code) ? skipReasonLabel(r.error_code) : taskRunReason(r.error_code) }}</span>
+          <details v-if="tasks.selectedTaskId && tasks.isPersistedRun(r.run_id) && matchedOutput(r.run_id)?.output_tail" class="result-output">
+            <summary>查看关联执行输出</summary><pre>{{matchedOutput(r.run_id)?.output_tail.slice(-4096)}}</pre><p class="muted">仅显示关联记录的最后 4096 个字符；可能已截断。</p>
+          </details>
         </li>
       </ul>
     </div>
@@ -244,6 +265,6 @@ const selectedTargetRuns = computed(() =>
 .muted{font-size:12px;color:var(--ui-text-muted);overflow-wrap:anywhere}.line{margin-top:6px;line-height:1.5}.side{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex:none;max-width:48%}
 .switch{border:0;background:transparent;color:var(--ui-text);display:flex;align-items:center;gap:7px;font-size:12px;padding:0}.switch-track{display:block;width:32px;height:19px;background:var(--chrome-border);border-radius:20px;padding:3px;transition:background .15s}.switch-track i{display:block;width:13px;height:13px;background:#fff;border-radius:50%;transition:transform .15s;box-shadow:0 1px 2px #0003}.switch[aria-checked="true"] .switch-track{background:#26865b}.switch[aria-checked="true"] i{transform:translateX(13px)}
 .history{border:1px solid var(--chrome-border);border-radius:14px;padding:14px 16px;margin-top:22px}.hist-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:10px}.hist-head strong{font-size:15px}.run-list{padding:0;list-style:none;margin:0}.run-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--chrome-border)}
-.task-workspace button:disabled{opacity:.45;cursor:not-allowed}.task-workspace button:focus-visible,.search:focus-within{outline:2px solid var(--home-accent);outline-offset:2px}
+.result-notice{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline;margin-top:18px;border:1px solid var(--chrome-border);border-radius:12px;padding:12px;color:var(--ui-text);font-size:13px}.result-notice span{color:var(--ui-text-muted)}.result-row{align-items:baseline}.result-output{flex-basis:100%;min-width:0;font-size:12px}.result-output summary{cursor:pointer}.result-output pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;background:var(--chrome-address);border-radius:8px;padding:10px}.task-workspace button:disabled{opacity:.45;cursor:not-allowed}.task-workspace button:focus-visible,.search:focus-within{outline:2px solid var(--home-accent);outline-offset:2px}
 @media(max-width:660px){.task-workspace{padding:18px 14px}.task-row{flex-wrap:wrap;gap:9px}.main{flex-basis:calc(100% - 60px)}.side{max-width:100%;width:100%;align-items:flex-start;padding-left:52px}.head h1{font-size:24px}.search{flex:1}.search input{max-width:100%;width:100%}}
 </style>
