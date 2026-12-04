@@ -20,6 +20,14 @@ The registry checksum is retained only as the upstream advisory/SBOM identity.
   root-file contents. Their link and target Git identities are both recorded.
   Remove only LICENSE's final extra blank line to satisfy the existing whitespace
   gate; the original bytes are reconstructed and checked by the verifier.
+- Maintain 34 exact compiler-syntax edits in the checked-in verifier's
+  `COMPILER_SYNTAX_EDITS`: three redundant trait-object parentheses and
+  explicit existing lifetimes in 12 source files. No unsafe operation,
+  ownership, GTK or ABI behavior is intentionally changed. The immutable
+  upstream manifest is unchanged; the verifier reverses every mandatory edit
+  before checking the original Git blob and byte length. It rejects partial,
+  missing or extra patches. Independent source comparison reconstructed all
+  12 original blob IDs; compiler and release behavior fixtures are NOT_RUN.
 - Add this note and the provenance manifest. The repository attributes preserve
   these files as exact bytes on every platform.
 
