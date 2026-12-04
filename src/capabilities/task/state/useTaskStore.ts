@@ -42,6 +42,9 @@ export const useTaskStore = defineStore("tasks", () => {
   /// 选中目标的执行历史：读 `script_runs_list`（按 target_id 过滤），含手工触发。
   /// 后端未提供读取 task-runs 的命令（A6 §6），故历史以 script-runs 为准、并明确标注。
   const targetRuns = ref<ScriptRunRecord[]>([]);
+  const historyLoading = ref(false);
+  const historyError = ref<string | null>(null);
+  let historyEpoch = 0;
   const loading = ref(false);
   const error = ref<string | null>(null);
   /// 后端命令可用性。A7 落地后置 true（见 `bridge.TASK_COMMANDS_AVAILABLE`）。
@@ -175,7 +178,7 @@ export const useTaskStore = defineStore("tasks", () => {
   }
 
   async function setEnabled(def: TaskDef, enabled: boolean): Promise<void> {
-    if (!guard()) return;
+    if (!guard() || loading.value) return;
     loading.value = true;
     error.value = null;
     try {
@@ -189,14 +192,15 @@ export const useTaskStore = defineStore("tasks", () => {
   }
 
   async function removeTask(id: string): Promise<void> {
-    if (!guard()) return;
+    if (!guard() || loading.value) return;
     loading.value = true;
     error.value = null;
     try {
-      await bridge.taskRemove(id);
+      if (!await bridge.taskRemove(id)) { error.value = "删除结果未确认，请刷新任务列表后核对。"; return; }
       tasks.value = tasks.value.filter((t) => t.id !== id);
       if (selectedTaskId.value === id) {
         selectedTaskId.value = null;
+        ++historyEpoch; historyLoading.value = false; historyError.value = null;
         targetRuns.value = [];
       }
     } catch (e) {
@@ -207,7 +211,8 @@ export const useTaskStore = defineStore("tasks", () => {
   }
 
   async function runNow(id: string): Promise<RunSnapshot | null> {
-    if (!guard()) return null;
+    if (!guard() || loading.value) return null;
+    loading.value = true;
     error.value = null;
     try {
       const snap = await bridge.taskRunNow(id);
@@ -219,29 +224,35 @@ export const useTaskStore = defineStore("tasks", () => {
     } catch (e) {
       fail(e);
       return null;
-    }
+    } finally { loading.value = false; }
   }
 
   // 选中任务并加载其目标执行历史（读既有 script_runs_list，按 target_id 过滤）。
   // 后端未提供 task-runs 读取命令（A6 §6），历史以 script-runs.json 为准、面板明确标注。
   async function loadTargetRuns(id: string): Promise<void> {
     const def = tasks.value.find((t) => t.id === id);
-    // 未就绪时不发 IPC（历史读取依赖后端命令）；不污染主错误条。
-    if (!def || !backendReady.value) {
-      targetRuns.value = [];
-      return;
-    }
+    if (selectedTaskId.value !== id) return;
+    const epoch = ++historyEpoch;
+    targetRuns.value = [];
+    historyError.value = null;
+    historyLoading.value = false;
+    if (!def || !backendReady.value) return;
+    historyLoading.value = true;
     try {
-      targetRuns.value = await bridge.scriptRunsList(def.target_id);
+      const rows = await bridge.scriptRunsList(def.target_id);
+      if (historyEpoch === epoch && selectedTaskId.value === id) targetRuns.value = rows;
     } catch {
-      targetRuns.value = [];
+      if (historyEpoch === epoch && selectedTaskId.value === id) historyError.value = "读取目标执行记录失败，请重新打开记录后核对。";
+    } finally {
+      if (historyEpoch === epoch) historyLoading.value = false;
     }
   }
 
   async function selectTask(id: string): Promise<void> {
+    ++historyEpoch;
+    targetRuns.value = []; historyError.value = null; historyLoading.value = false;
     if (selectedTaskId.value === id) {
       selectedTaskId.value = null;
-      targetRuns.value = [];
       return;
     }
     selectedTaskId.value = id;
@@ -258,6 +269,8 @@ export const useTaskStore = defineStore("tasks", () => {
     targets,
     selectedTaskId,
     targetRuns,
+    historyLoading,
+    historyError,
     loading,
     error,
     backendReady,
