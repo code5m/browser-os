@@ -2,7 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { languageForPath } from '../model/codingWorkbench.mjs';
 import {completionItems,definitionRanges,diagnosticMarkers,editorRange,plainHover,mappedDefinitionTargets} from '../model/codingLsp.mjs';
-import {ensureEditorWorkers,ensureTypeScriptServices,syncOpenScriptModels,retainEditorServices} from '../model/codingEditorServices.mjs';
+import {ensureEditorWorkers,ensureTypeScriptServices,syncOpenScriptModels,retainEditorServices,ensureEditorLanguageDefinitions} from '../model/codingEditorServices.mjs';
 const releaseServices=retainEditorServices();
 const props=defineProps<{path:string;modelValue:string;scope?:string;openPaths?:string[];original?:string;diff?:boolean;readOnly?:boolean;lspRequest?:(method:string,path:string,content:string,line:number,character:number,cancelled?:()=>boolean)=>Promise<any>;navigateDefinition?:(target:any)=>Promise<boolean>;navigateOpenBuffer?:(target:any)=>Promise<boolean>;location?:{path:string;line:number;column:number;id:number}}>();
 const emit=defineEmits<{(event:'update:modelValue',value:string):void;(event:'edit',value:{path:string;content:string;scope?:string}):void;(event:'save'):void;(event:'diagnostics',value:string[]):void;(event:'ready',value:boolean):void}>();
@@ -64,7 +64,10 @@ async function mountEditor(){
   if(reuseNormalEditor)editor.setModel(null);else detachEditor();
   if(originalModel){const previous=originalModel;Promise.allSettled([...pendingDiffs]).then(()=>previous.dispose());originalModel=null;}
   model=null;pruneClosedModels();
-  if(['typescript','javascript'].includes(languageForPath(props.path)))await ensureTypeScriptServices();
+  const language=languageForPath(props.path);
+  await ensureEditorLanguageDefinitions(language);
+  if(!current())return;
+  if(['typescript','javascript'].includes(language))await ensureTypeScriptServices();
   if(!current())return;
   model=models.get(props.path);
   if(!model&&retiringModels.has(props.path)){model=retiringModels.get(props.path);retiringModels.delete(props.path);models.set(props.path,model);}
@@ -105,7 +108,9 @@ onMounted(async()=>{
     await Promise.all([import('monaco-editor/features/gotoLine/register.js'),import('monaco-editor/features/quickCommand/register.js')]);
     await Promise.all([import('monaco-editor/editor/contrib/find/browser/findController.js'),import('monaco-editor/editor/contrib/folding/browser/folding.js'),import('monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching.js'),import('monaco-editor/editor/contrib/cursorUndo/browser/cursorUndo.js'),import('monaco-editor/editor/contrib/multicursor/browser/multicursor.js')]);
     await Promise.all([import('monaco-editor/editor/contrib/suggest/browser/suggestController.js'),import('monaco-editor/editor/contrib/hover/browser/hoverContribution.js'),import('monaco-editor/editor/contrib/gotoSymbol/browser/goToCommands.js'),import('monaco-editor/editor/contrib/rename/browser/rename.js'),import('monaco-editor/editor/contrib/format/browser/formatActions.js')]);
-    await Promise.all([import('monaco-editor/languages/definitions/typescript/register.js'),import('monaco-editor/languages/definitions/javascript/register.js'),import('monaco-editor/languages/definitions/rust/register.js'),import('monaco-editor/languages/definitions/python/register.js'),import('monaco-editor/languages/definitions/sql/register.js'),import('monaco-editor/languages/definitions/markdown/register.js'),import('monaco-editor/languages/definitions/html/register.js'),import('monaco-editor/languages/definitions/css/register.js'),import('monaco-editor/languages/definitions/java/register.js'),import('monaco-editor/languages/definitions/shell/register.js')]);
+    // The Rust completion/definition/hover providers below register immediately.
+    // Other definitions are fetched by mountEditor for the current model.
+    await ensureEditorLanguageDefinitions('rust');
     // Module loads may finish after unmount. Never register global Monaco
     // providers/marker listeners for an editor whose cleanup already ran.
     if(disposed)return;
