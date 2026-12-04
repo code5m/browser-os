@@ -12,7 +12,7 @@ import { parseUnifiedPatch } from '../model/patchView';
 import { readGitPreferences, writeGitPreferences, readGitDisclosure, writeGitDisclosure } from '../model/gitPreferences';
 import GitCommitFileTree from './GitCommitFileTree.vue';
 import GitHistoryDiff from './GitHistoryDiff.vue';
-import { patchHunks, applyPatchSelection, blameLines, sourceIdentity, safeGithubLink } from '../model/studioPatch.mjs';
+import { patchHunks, applyPatchSelection, blameLines, sourceIdentity, safeGithubLink, pushPlanReady } from '../model/studioPatch.mjs';
 
 const props = defineProps<{path?:string;mode?:string;initialAction?:string;closeLabel?:string;searchId?:string}>();
 const emit = defineEmits<{close:[];configure:[]}>();
@@ -22,7 +22,7 @@ const localPath = ref(props.path || '');
 const enteredPath = ref(props.path || '');
 const source = computed<Record<string,unknown>|null>(() => localPath.value ? {path:localPath.value} : git.repoId ? {repo_id:git.repoId} : null);
 const info = ref<any>(null), error = ref(''), errorCode = ref(''), notice = ref('');
-const remoteOperation = ref<{action:string;phase:'idle'|'checking'|'executing'|'success'|'error'|'cancelled';message:string}>({action:'',phase:'idle',message:''});
+const remoteOperation = ref<{action:string;phase:'idle'|'checking'|'review'|'executing'|'success'|'error'|'unknown'|'cancelled';message:string}>({action:'',phase:'idle',message:''});
 const loading = ref(false), writeBusy = ref(false), preview = ref<any>(null), acknowledged = ref(false);
 const pushAfterCommit = ref(false);
 const commitReceipt=ref<{state:string;message:string}|null>(null);
@@ -321,15 +321,17 @@ async function read(input:Record<string,unknown>) {
     return result;
   } finally { requestCount--; loading.value=requestCount>0; }
 }
-async function refresh() {
-  if(!source.value||writeBusy.value)return;
+async function refresh():Promise<boolean> {
+  if(!source.value||writeBusy.value)return false;
+  const gen=generation;
   error.value=''; errorCode.value='';
   try {
-    const next=await read({action:'status'});if(!next)return;info.value=next;
+    const next=await read({action:'status'});if(!next)return false;info.value=next;
     selected.value=selected.value.filter(path=>next.files.some((f:any)=>f.path===path));
     if(scope.value && !selected.value.length && props.initialAction && props.initialAction!=='history') selected.value=next.files.filter((f:any)=>f.path===scope.value||f.path.startsWith(scope.value+'/')).map((f:any)=>f.path);
     if(pane.value==='log') await loadLog();
-  } catch(e){error.value=friendly(e);}
+    return !disposed&&gen===generation;
+  } catch(e){if(!disposed&&gen===generation)error.value=friendly(e);return false;}
 }
 function toggle(path:string){selected.value=selected.value.includes(path)?selected.value.filter(p=>p!==path):[...selected.value,path];}
 async function openFile(path:string, isStaged=staged.value) {
@@ -615,13 +617,14 @@ async function prepare(action:string,extras:Record<string,unknown>={}) {
   if(['commit','amend'].includes(action)&&!message.value.trim()){error.value='提交说明不能为空';return;}
   if(['commit','amend'].includes(action) && selectedUnstaged.value.length){error.value='提交仅接受已暂存文件；请先暂存未暂存改动，或取消勾选它们';return;}
   if(['commit','amend'].includes(action) && !selectedStaged.value.length){error.value='请至少选择一个已暂存文件';return;}
-  const value=currentSource(),key=sourceIdentity(value);loading.value=true;error.value='';
+  const value=currentSource(),key=sourceIdentity(value),gen=generation;loading.value=true;error.value='';
   if (['fetch','update','push'].includes(action)) remoteOperation.value={action,phase:'checking',message:`正在准备${labels[action]}…`};
   try{
     const next=await bridge.gitStudioPreview(value,{action,paths:selected.value,message:message.value||null,target:branchTarget.value||null,strategy:action==='update'?updateStrategy.value:undefined,...extras});
-    if(disposed||!source.value||key!==sourceIdentity(source.value)){await bridge.gitStudioCancel(next.job_id);return;}
+    if(disposed||gen!==generation||!source.value||key!==sourceIdentity(source.value)){await bridge.gitStudioCancel(next.job_id);return;}
     previewSource=key;preview.value=next;acknowledged.value=false;
-  }catch(e){if(['commit','amend'].includes(action))pushAfterCommit.value=false;if(['fetch','update','push'].includes(action)) remoteOperation.value={action,phase:'error',message:friendly(e)};error.value=friendly(e);}finally{loading.value=requestCount>0;}
+    if(['fetch','update','push'].includes(action))remoteOperation.value={action,phase:'review',message:action==='push'&&!pushPlanReady(next.push_plan)?'本地预览或清单不完整；需核实远端。':'已取得预览，请核对并确认。'};
+  }catch(e){if(!disposed&&gen===generation){if(['commit','amend'].includes(action))pushAfterCommit.value=false;if(['fetch','update','push'].includes(action)) remoteOperation.value={action,phase:'error',message:friendly(e)};error.value=friendly(e);}}finally{loading.value=requestCount>0;}
 }
 async function verifyPushPreview(){
   const job=preview.value;
@@ -636,18 +639,20 @@ async function confirm(){
   const job=preview.value;
   if(!job||writeBusy.value||!acknowledged.value||!source.value||sourceIdentity(source.value)!==previewSource)return;
   if(job.action==='branch_create'&&!job.start_oid){error.value='分支起点尚未确认，请重新生成预览。';return;}
-  if(job.action==='push'&&job.push_plan?.remote_verified&&job.push_plan.state!=='known'){error.value='远端核实后的清单不完整或不满足普通推送条件，请先整合或重新预览。';return;}
+  if(job.action==='push'&&!pushPlanReady(job.push_plan)){error.value='推送前必须取得完整的实时远端清单，请联网核实或先整合后重新预览。';return;}
   const shouldPushAfterCommit = pushAfterCommit.value && ['commit','amend'].includes(job.action);
   const isCommit=['commit','amend'].includes(job.action);
   const confirmSource=sourceIdentity(source.value),confirmGeneration=generation;
-  let operationError='',operationErrorCode='',commitSucceeded=false;
+  let operationError='',operationErrorCode='',commitSucceeded=false,operationSucceeded=false;
+  const remoteWrite=['fetch','update','push'].includes(job.action);
   if(isCommit){hookRunReceipt.value=null;hookConfigAtCommit.value=null;hookStatus.value=null;commitReceipt.value={state:'执行中',message:'由原有 Git 提交流程执行；不额外运行脚本。'};}
   writeBusy.value=true;error.value='';preview.value=null;
   if (['fetch','update','push'].includes(job.action)) remoteOperation.value={action:job.action,phase:'executing',message:`正在执行${labels[job.action]}…`};
   try{
     const result=await bridge.gitStudioConfirm(job.job_id,true);
-    notice.value=result.success?'操作完成；已重新读取真实仓库状态。':'操作未完成，请查看仓库状态；不要重复执行写入。';
-    if (['fetch','update','push'].includes(job.action)) remoteOperation.value={action:job.action,phase:result.success?'success':'error',message:result.success?'远程操作完成并已刷新分支状态。':friendly(result.message)};
+    operationSucceeded=result.success===true;
+    notice.value=operationSucceeded?'收到操作成功回执；正在重新读取仓库状态。':'操作未完成，请查看仓库状态；不要重复执行写入。';
+    if(remoteWrite)remoteOperation.value={action:job.action,phase:operationSucceeded?'success':'error',message:operationSucceeded?'远程操作成功回执已取得，待刷新本地状态。':friendly(result.message)};
     if(isCommit){
       hookRunReceipt.value=result.hook_receipts||null;
       hookConfigAtCommit.value=result.hook_config?.hooks||null;
@@ -657,16 +662,24 @@ async function confirm(){
     if(!result.success){operationError=friendly(result.message);operationErrorCode=errorCode.value;error.value=operationError;}
     if(job.action==='rebase_interactive'){rebasePlan.value=null;planRows.value=[];}
   }catch(e){
+    notice.value='未取得明确执行回执，请先核对仓库及远端，不要直接重试。';
+    if(remoteWrite)remoteOperation.value={action:job.action,phase:'unknown',message:'执行结果未核实；可能未执行，也可能已产生效果。'};
     if(isCommit)commitReceipt.value={state:'未核实',message:'执行回执未取得，请刷新仓库核对。'};
     operationError=friendly(e);operationErrorCode=errorCode.value;error.value=operationError;
     if(job.action==='rebase_interactive'){rebasePlan.value=null;planRows.value=[];}
   }finally{
     writeBusy.value=false;acknowledged.value=false;pushAfterCommit.value=false;
     if(disposed)unregister();else{
-      await refresh();if(activeFile.value)await openFile(activeFile.value);
+      const refreshed=await refresh();
       if(!disposed&&generation===confirmGeneration&&source.value&&sourceIdentity(source.value)===confirmSource){
+        if(refreshed&&activeFile.value)await openFile(activeFile.value);
+        if(disposed||generation!==confirmGeneration)return;
+        if(operationSucceeded){
+          notice.value=refreshed?'操作成功回执已取得，仓库状态已重新读取。':'操作成功回执已取得，但本地状态刷新未成功，请手动刷新核对。';
+          if(remoteWrite)remoteOperation.value={action:job.action,phase:'success',message:notice.value};
+        }
         if(operationError){error.value=operationError;errorCode.value=operationErrorCode;}
-        if(shouldPushAfterCommit&&commitSucceeded&&!error.value)await prepare('push');
+        if(shouldPushAfterCommit&&commitSucceeded&&refreshed&&!error.value)await prepare('push');
       }
     }
   }
@@ -828,8 +841,8 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
       <p v-if="preview.push_plan?.state==='known'">{{preview.push_plan.remote_verified?'相对实时远端':'相对本地跟踪引用'}}待发提交 {{preview.push_plan.commits.length}} 笔。</p>
       <ol v-if="preview.push_plan?.state==='known'"><li v-for="row in preview.push_plan.commits" :key="row.oid"><code>{{row.oid.slice(0,12)}}</code> {{row.summary}}</li></ol>
       <p v-else>{{preview.push_plan?.reason||'待发提交尚未核实。'}}</p>
-      <p class="hint">{{preview.push_plan?.remote_verified?'确认时再次读取远端并核对源、目标和清单；变化则拒绝。最后一次读取与实际 Push 并非服务器原子事务。':'当前仍为本地预览，可显式联网核实。确认普通推送会联系远端；不提供强推。'}}</p>
-    </div><p v-if="preview.action==='update'&&incomingCount===0" class="hint">没有待更新提交；确认后仍会执行 {{updateStrategy}} 校验。</p><p>有效期 {{preview.expires_in_seconds}} 秒；HEAD、暂存区或工作区变化后拒绝执行。</p><pre v-if="preview.scope!=='whole_worktree_including_untracked'&&preview.paths?.length">{{preview.paths.join('\n')}}</pre><p v-if="preview.message">{{preview.message}}</p><label><input v-model="acknowledged" type="checkbox"/>我已检查目标、范围和改动，确认执行。</label><button :disabled="writeBusy||!acknowledged||(preview.action==='branch_create'&&!preview.start_oid)||(preview.action==='rebase_interactive'&&!preview.rebase_plan)||(preview.action==='push'&&preview.push_plan?.remote_verified&&preview.push_plan.state!=='known')" @click="confirm">确认执行</button><button :disabled="writeBusy" @click="cancelPreview">取消预览</button></section>
+      <p class="hint">{{preview.push_plan?.remote_verified?'确认时再次读取远端并核对源、目标和清单；变化则拒绝。最后一次读取与实际 Push 并非服务器原子事务。':'当前仅为本地预览，必须显式联网核实并取得完整清单后才能确认普通推送；不提供强推。'}}</p>
+    </div><p v-if="preview.action==='update'&&incomingCount===0" class="hint">没有待更新提交；确认后仍会执行 {{updateStrategy}} 校验。</p><p>有效期 {{preview.expires_in_seconds}} 秒；HEAD、暂存区或工作区变化后拒绝执行。</p><pre v-if="preview.scope!=='whole_worktree_including_untracked'&&preview.paths?.length">{{preview.paths.join('\n')}}</pre><p v-if="preview.message">{{preview.message}}</p><label><input v-model="acknowledged" type="checkbox"/>我已检查目标、范围和改动，确认执行。</label><button :disabled="writeBusy||!acknowledged||(preview.action==='branch_create'&&!preview.start_oid)||(preview.action==='rebase_interactive'&&!preview.rebase_plan)||(preview.action==='push'&&!pushPlanReady(preview.push_plan))" @click="confirm">确认执行</button><button :disabled="writeBusy" @click="cancelPreview">取消预览</button></section>
   <div v-if="info" class="workspace" :class="{ 'history-layout': pane === 'log' }" :style="pane==='log' ? historyLayoutStyle : undefined">
     <template v-if="pane==='changes'">
       <aside id="git-file-pane" class="files"><div class="toolbar"><strong>文件</strong><button :disabled="blocked" @click="selected=[]">清空选择</button></div><p class="hint">同一文件可同时有已暂存和未暂存改动。</p><section v-for="group in groups" :key="group.id"><h4>{{group.name}}（{{group.files.length}}）</h4><label v-for="entry in group.files" :key="entry.path" class="file-row" :class="{active:activeFile===entry.path}"><input type="checkbox" :checked="selected.includes(entry.path)" :disabled="writeBusy" @change="toggle(entry.path)"/><button :title="entry.path" :disabled="blocked" @click="openFile(entry.path,group.id==='index')">{{entry.path}}</button><small>{{entry.index}}{{entry.worktree}}</small></label></section><p v-if="!groups.length">工作区干净。</p></aside>

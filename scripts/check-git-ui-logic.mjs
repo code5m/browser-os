@@ -361,6 +361,16 @@ section("CP-R6-01 repository and review ownership");
     "preview for a different repository is refused");
   bridge.gitStatus=originalStatus;bridge.gitBranchList=originalBranch;bridge.requestGitWrite=originalRequest;
 }
+section("GITUX-09 live-verified push admission");
+{
+  const {pushPlanReady}=await import(ROOT+"src/capabilities/git/model/studioPatch.mjs");
+  const plan={remote_verified:true,state:"known",source_oid:"a".repeat(40),source_ref:"refs/heads/main",remote_ref:"refs/heads/main",commits:[]};
+  ok(pushPlanReady(plan),"verified empty list is a valid known result");
+  ok(!pushPlanReady({...plan,remote_verified:false}),"local list cannot confirm a push");
+  ok(!pushPlanReady({...plan,state:"limited"}),"incomplete remote list cannot confirm a push");
+  ok(!pushPlanReady({...plan,remote_ref:"refs/heads/other"}),"different destination is refused");
+  ok(!pushPlanReady(null),"missing plan is refused");
+}
 console.log("");
 if (failed > 0) {
   console.log(`check-git-ui-logic: FAILED (${failed} assertion(s))`);

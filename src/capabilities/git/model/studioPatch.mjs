@@ -49,3 +49,10 @@ export function sourceIdentity(source) {
 export function safeGithubLink(value) {
   try { const url = new URL(String(value)); return url.protocol === 'https:' && url.hostname === 'github.com' && !url.username && !url.password ? url.href : ''; } catch { return ''; }
 }
+
+/** Only a complete live-verified single-branch preview can enable confirmation. */
+export function pushPlanReady(plan){
+  return plan?.remote_verified===true&&plan.state==='known'&&Array.isArray(plan.commits)&&
+    typeof plan.source_oid==='string'&&/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(plan.source_oid)&&
+    typeof plan.source_ref==='string'&&plan.source_ref.startsWith('refs/heads/')&&plan.remote_ref===plan.source_ref;
+}

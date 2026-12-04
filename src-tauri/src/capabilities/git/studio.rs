@@ -1797,8 +1797,9 @@ fn execute(
             };
             ("git", vec!["pull".into(), flag.into()])
         }
-        "push" if input.other.as_deref()==Some("verify_remote") => ("git", verified_push_args(pin)?),
-        "push" => ("git", vec!["push".into(), "origin".into(), "HEAD".into()]),
+        // A local-only list is for inspection, never write admission. All
+        // Git Studio pushes must carry the verified, exact single-ref plan.
+        "push" => ("git", verified_push_args(pin)?),
         "merge" => (
             "git",
             vec![
@@ -2152,6 +2153,9 @@ pub async fn git_studio_confirm(
         if ticket.expires <= Instant::now() {
             return Err("GIT_STUDIO_PREVIEW_EXPIRED".into());
         }
+        if ticket.input.action=="push"&&ticket.input.other.as_deref()!=Some("verify_remote"){
+            return Err("GIT_STUDIO_REMOTE_PUSH_VERIFICATION_REQUIRED".into());
+        }
         let root = resolve(&app, &ticket.source)?;
         if root != ticket.root {
             return Err("GIT_STUDIO_SOURCE_CHANGED".into());
@@ -2179,7 +2183,7 @@ pub async fn git_studio_confirm(
             return Err("GIT_STUDIO_TARGET_CHANGED".into());
         }
         // A live verification may take seconds. Recheck local source after it.
-        if ticket.input.action == "push" && ticket.input.other.as_deref() == Some("verify_remote") {
+        if ticket.input.action == "push" {
             let plan: Value = serde_json::from_str(current_pin.as_deref().ok_or("GIT_STUDIO_PIN_MISSING")?)
                 .map_err(|_|"GIT_STUDIO_PUSH_PLAN_INVALID")?;
             if plan["remote_verified"] != true || plan["state"] != "known" {
@@ -2366,8 +2370,13 @@ mod tests {
         assert!(args.contains(&"--no-follow-tags".to_string()));
         assert!(args.contains(&"--recurse-submodules=no".to_string()));
         assert_eq!(args.last().unwrap(),&format!("{sha}:refs/heads/main"));
-        let mut changed=plan;changed["remote_ref"]=json!("refs/heads/other");
+        let mut changed=plan.clone();changed["remote_ref"]=json!("refs/heads/other");
         assert!(verified_push_args(Some(&changed.to_string())).is_err());
+        changed=plan.clone();changed["remote_verified"]=json!(false);
+        assert!(verified_push_args(Some(&changed.to_string())).is_err());
+        changed=plan;changed["state"]=json!("limited");
+        assert!(verified_push_args(Some(&changed.to_string())).is_err());
+        assert!(verified_push_args(None).is_err());
     }
     #[test]
     fn exact_remote_ref_parser_rejects_wrong_refs_or_ambiguous_answers() {
