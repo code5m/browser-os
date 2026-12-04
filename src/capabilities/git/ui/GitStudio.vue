@@ -232,6 +232,24 @@ function movePlanRow(index:number,delta:number){
   const rows=[...planRows.value];[rows[index],rows[next]]=[rows[next],rows[index]];planRows.value=rows;
 }
 watch([branchTarget,()=>info.value?.head],()=>{rebasePlan.value=null;planRows.value=[];});
+const rebasePlanIssue=computed(()=>{
+  if(!rebasePlan.value||!planRows.value.length)return '没有待操作提交';
+  if(!rebasePlan.value.execution_supported)return '当前平台仅支持演练';
+  let kept=0;
+  for(const row of planRows.value){
+    if(row.action==='squash'&&!kept)return '第一条保留提交不能是 squash';
+    if(row.action==='reword'&&!row.description.trim())return '改写说明不能为空';
+    if(row.action==='pick'||row.action==='reword')kept++;
+  }
+  return kept?'':'不允许丢弃全部提交';
+});
+async function prepareInteractiveRebase(){
+  const plan=rebasePlan.value;
+  if(!plan||rebasePlanIssue.value||blocked.value||preview.value)return;
+  const content=JSON.stringify({source_ref:plan.source_ref,source_oid:plan.source_oid,target_oid:plan.target_oid,
+    rows:planRows.value.map(row=>({oid:row.oid,action:row.action,description:row.action==='reword'?row.description:null}))});
+  await prepare('rebase_interactive',{target:plan.target,paths:[],message:null,content});
+}
 const rebasedChanges = computed(() => (info.value?.files || []).filter((entry:any) => entry.index !== '?'));
 const rebasedUnversioned = computed(() => (info.value?.files || []).filter((entry:any) => entry.index === '?'));
 const rebasedWorktreePath = ref('');
@@ -283,7 +301,7 @@ const graph = computed(() => layoutCommitGraph(commits.value));
 const parsed = computed(() => parseUnifiedPatch(patch.value));
 const hunks = computed(() => { try { return patchHunks(patch.value); } catch { return []; } });
 const scope = computed(() => props.path && info.value?.root && props.path.startsWith(info.value.root + '/') ? props.path.slice(info.value.root.length+1) : '');
-const labels:Record<string,string> = {init:'创建 Git 仓库',stage:'暂存',unstage:'取消暂存',discard:'丢弃未暂存改动',rollback:'Rollback',commit:'提交',amend:'修改未发布提交',index_edit:'应用选中的变更',branch_create:'新建分支',branch_delete:'删除已合并分支',checkout:'切换分支',tag_create:'创建标签',revert:'撤销此提交',reset:'Reset 到此提交',fetch:'获取远端更新',update:'Update',push:'推送当前分支',merge:'合并分支',rebase:'变基未发布提交',cherry_pick:'挑选提交',stash_save:'保存全部改动到暂存架',stash_apply:'应用暂存',stash_pop:'应用并移除暂存',stash_drop:'删除暂存',resolve:'保存冲突解决结果',worktree_add:'新建工作树',worktree_remove:'移除干净工作树',pr_create:'创建 PR',pr_comment:'评论 PR',pr_approve:'批准 PR',pr_request_changes:'请求修改',pr_merge:'合并 PR',merge_continue:'继续合并',merge_abort:'中止合并',rebase_continue:'继续变基',rebase_abort:'中止变基',cherry_pick_continue:'继续挑选',cherry_pick_abort:'中止挑选'};
+const labels:Record<string,string> = {init:'创建 Git 仓库',stage:'暂存',unstage:'取消暂存',discard:'丢弃未暂存改动',rollback:'Rollback',commit:'提交',amend:'修改未发布提交',index_edit:'应用选中的变更',branch_create:'新建分支',branch_delete:'删除已合并分支',checkout:'切换分支',tag_create:'创建标签',revert:'撤销此提交',reset:'Reset 到此提交',fetch:'获取远端更新',update:'Update',push:'推送当前分支',merge:'合并分支',rebase:'变基未发布提交',rebase_interactive:'交互式变基（Linux 候选）',cherry_pick:'挑选提交',stash_save:'保存全部改动到暂存架',stash_apply:'应用暂存',stash_pop:'应用并移除暂存',stash_drop:'删除暂存',resolve:'保存冲突解决结果',worktree_add:'新建工作树',worktree_remove:'移除干净工作树',pr_create:'创建 PR',pr_comment:'评论 PR',pr_approve:'批准 PR',pr_request_changes:'请求修改',pr_merge:'合并 PR',merge_continue:'继续合并',merge_abort:'中止合并',rebase_continue:'继续变基',rebase_abort:'中止变基',cherry_pick_continue:'继续挑选',cherry_pick_abort:'中止挑选'};
 const friendly = (value:unknown) => {
   const text=redactSecrets(value).slice(0,300);
   errorCode.value=text;
@@ -621,6 +639,8 @@ async function confirm(){
   if(job.action==='push'&&job.push_plan?.remote_verified&&job.push_plan.state!=='known'){error.value='远端核实后的清单不完整或不满足普通推送条件，请先整合或重新预览。';return;}
   const shouldPushAfterCommit = pushAfterCommit.value && ['commit','amend'].includes(job.action);
   const isCommit=['commit','amend'].includes(job.action);
+  const confirmSource=sourceIdentity(source.value),confirmGeneration=generation;
+  let operationError='',operationErrorCode='',commitSucceeded=false;
   if(isCommit){hookRunReceipt.value=null;hookConfigAtCommit.value=null;hookStatus.value=null;commitReceipt.value={state:'执行中',message:'由原有 Git 提交流程执行；不额外运行脚本。'};}
   writeBusy.value=true;error.value='';preview.value=null;
   if (['fetch','update','push'].includes(job.action)) remoteOperation.value={action:job.action,phase:'executing',message:`正在执行${labels[job.action]}…`};
@@ -633,8 +653,23 @@ async function confirm(){
       hookConfigAtCommit.value=result.hook_config?.hooks||null;
       commitReceipt.value={state:result.success?'通过':result.commit_created?'已创建，暂存区需修复':'失败',message:result.success?'Git 提交操作成功；各 Hook 以本次独立观察为准。':friendly(result.message)};
     }
-    if(!result.success)error.value=friendly(result.message);
-  }catch(e){if(isCommit)commitReceipt.value={state:'未核实',message:'执行回执未取得，请刷新仓库核对。'};error.value=friendly(e);}finally{writeBusy.value=false;acknowledged.value=false;pushAfterCommit.value=false;if(disposed)unregister();else{await refresh();if(activeFile.value)await openFile(activeFile.value);if(shouldPushAfterCommit&&!error.value&&!disposed)await prepare('push');}}
+    commitSucceeded=isCommit&&result.success===true;
+    if(!result.success){operationError=friendly(result.message);operationErrorCode=errorCode.value;error.value=operationError;}
+    if(job.action==='rebase_interactive'){rebasePlan.value=null;planRows.value=[];}
+  }catch(e){
+    if(isCommit)commitReceipt.value={state:'未核实',message:'执行回执未取得，请刷新仓库核对。'};
+    operationError=friendly(e);operationErrorCode=errorCode.value;error.value=operationError;
+    if(job.action==='rebase_interactive'){rebasePlan.value=null;planRows.value=[];}
+  }finally{
+    writeBusy.value=false;acknowledged.value=false;pushAfterCommit.value=false;
+    if(disposed)unregister();else{
+      await refresh();if(activeFile.value)await openFile(activeFile.value);
+      if(!disposed&&generation===confirmGeneration&&source.value&&sourceIdentity(source.value)===confirmSource){
+        if(operationError){error.value=operationError;errorCode.value=operationErrorCode;}
+        if(shouldPushAfterCommit&&commitSucceeded&&!error.value)await prepare('push');
+      }
+    }
+  }
 }
 function prepareCommitAndPush(action:'commit'|'amend'='commit'){
   pushAfterCommit.value=true;
@@ -763,23 +798,29 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
     <p v-if="commitReceipt">上次提交：{{commitReceipt.state}} · {{commitReceipt.message}}</p><p v-else>尚未执行提交。</p>
   </details>
   <details v-if="pane==='log'&&info" class="git-extra-panel" aria-label="交互式变基计划">
-    <summary>交互式 Rebase 计划（只读演练）</summary>
-    <label>上游 <input v-model="branchTarget" placeholder="分支或提交哈希"/></label>
+    <summary>交互式 Rebase 计划</summary>
+    <label>上游 <input v-model="branchTarget" :disabled="blocked||!!preview" placeholder="分支或提交哈希"/></label>
     <button type="button" :disabled="blocked||!!preview||!branchTarget.trim()" @click="loadRebasePlan">读取计划</button>
     <template v-if="rebasePlan">
       <p>仓库 {{info.root}} · {{rebasePlan.source_ref}} · {{rebasePlan.source_oid}} → {{rebasePlan.target_oid}}</p>
-      <p>仅编辑内存中的计划，不执行变基，不保存或推送。真实交互式执行尚未接通。</p>
+      <p>编辑计划不改历史。{{rebasePlan.execution_supported?'Linux 实际执行源码候选（尚未通过实机验收）；需生成预览并确认。':'此平台仅演练：真实交互式后端尚未验证。'}} 不自动推送。已发布判定来自本地远端跟踪引用，请先核对其时效。</p>
+      <p>合并提交计划、全部丢弃和首条 squash 不受支持；squash 采用 Git 合并说明，reword 使用固定 amend 命令并正常执行既有 Hook。</p>
       <div v-for="(row,i) in planRows" :key="row.oid" class="rebase-plan-row">
         <code>{{row.oid.slice(0,12)}}</code><span>{{row.summary}}</span>
-        <select v-model="row.action" aria-label="计划操作"><option>pick</option><option>reword</option><option>squash</option><option>drop</option></select>
-        <input v-if="row.action==='reword'" v-model="row.description" maxlength="8000" aria-label="计划提交说明"/>
-        <button type="button" :disabled="i===0" @click="movePlanRow(i,-1)" aria-label="上移">↑</button>
-        <button type="button" :disabled="i===planRows.length-1" @click="movePlanRow(i,1)" aria-label="下移">↓</button>
+        <select v-model="row.action" :disabled="blocked||!!preview" aria-label="计划操作"><option>pick</option><option>reword</option><option>squash</option><option>drop</option></select>
+        <input v-if="row.action==='reword'" v-model="row.description" :disabled="blocked||!!preview" maxlength="8000" aria-label="计划提交说明"/>
+        <button type="button" :disabled="i===0||blocked||!!preview" @click="movePlanRow(i,-1)" aria-label="上移">↑</button>
+        <button type="button" :disabled="i===planRows.length-1||blocked||!!preview" @click="movePlanRow(i,1)" aria-label="下移">↓</button>
       </div>
-      <p v-if="!planRows.length">没有需要变基的本地提交。</p>
+      <p v-if="rebasePlanIssue" role="status">{{rebasePlanIssue}}</p>
+      <button type="button" :disabled="blocked||!!preview||!!rebasePlanIssue" @click="prepareInteractiveRebase">生成实际执行预览…</button>
     </template>
   </details>
-  <section v-if="preview" class="preview" aria-label="Git 写入预览"><strong>确认{{labels[preview.action]||preview.action}}</strong><p>{{preview.root}} · {{preview.target||''}} · {{preview.scope==='whole_worktree_including_untracked'?'整个仓库，包含未跟踪文件':'仅明确指定的操作范围'}}</p><p v-if="preview.action==='branch_create'" class="hint">分支起点：{{preview.start_oid||'未确认'}}（不自动切换或推送）</p><p v-if="preview.action==='update'" class="hint">Update 策略：{{updateStrategy}}；确认后才会执行对应整合方式。</p><div v-if="preview.action==='push'">
+  <section v-if="preview" class="preview" aria-label="Git 写入预览"><strong>确认{{labels[preview.action]||preview.action}}</strong><p>{{preview.root}} · {{preview.target||''}} · {{preview.scope==='whole_worktree_including_untracked'?'整个仓库，包含未跟踪文件':'仅明确指定的操作范围'}}</p><p v-if="preview.action==='branch_create'" class="hint">分支起点：{{preview.start_oid||'未确认'}}（不自动切换或推送）</p><p v-if="preview.action==='update'" class="hint">Update 策略：{{updateStrategy}}；确认后才会执行对应整合方式。</p><div v-if="preview.action==='rebase_interactive'&&preview.rebase_plan" class="rebase-confirm-plan">
+      <p>源 {{preview.rebase_plan.source_ref}} · {{preview.rebase_plan.source_oid}}</p><p>目标 {{preview.rebase_plan.target_oid}}</p>
+      <ol><li v-for="row in preview.rebase_plan.rows" :key="row.oid"><strong>{{row.action}}</strong> <code>{{row.oid.slice(0,12)}}</code> {{row.summary}}<pre v-if="row.action==='reword'">{{row.description}}</pre></li></ol>
+      <p class="hint">将重写本地未发布提交。确认后使用原生 Git；冲突停在真实变基状态，继续/中止需单独确认。不会推送。</p>
+    </div><div v-if="preview.action==='push'">
       <p>目标 origin · 源 {{preview.push_plan?.source_ref||'未核实'}} · {{preview.push_plan?.source_oid||'未核实'}}</p>
       <p v-if="preview.push_plan?.remote_verified">远端实查 {{preview.push_plan.remote_ref}} · {{preview.push_plan.remote_branch_exists?preview.push_plan.remote_oid:'目标分支尚不存在'}}</p>
       <p v-else>本地跟踪引用 {{preview.push_plan?.upstream_ref||'未核实'}} · {{preview.push_plan?.upstream_oid||'未核实'}}（不是实时远端）</p>
@@ -788,7 +829,7 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
       <ol v-if="preview.push_plan?.state==='known'"><li v-for="row in preview.push_plan.commits" :key="row.oid"><code>{{row.oid.slice(0,12)}}</code> {{row.summary}}</li></ol>
       <p v-else>{{preview.push_plan?.reason||'待发提交尚未核实。'}}</p>
       <p class="hint">{{preview.push_plan?.remote_verified?'确认时再次读取远端并核对源、目标和清单；变化则拒绝。最后一次读取与实际 Push 并非服务器原子事务。':'当前仍为本地预览，可显式联网核实。确认普通推送会联系远端；不提供强推。'}}</p>
-    </div><p v-if="preview.action==='update'&&incomingCount===0" class="hint">没有待更新提交；确认后仍会执行 {{updateStrategy}} 校验。</p><p>有效期 {{preview.expires_in_seconds}} 秒；HEAD、暂存区或工作区变化后拒绝执行。</p><pre v-if="preview.scope!=='whole_worktree_including_untracked'&&preview.paths?.length">{{preview.paths.join('\n')}}</pre><p v-if="preview.message">{{preview.message}}</p><label><input v-model="acknowledged" type="checkbox"/>我已检查目标、范围和改动，确认执行。</label><button :disabled="writeBusy||!acknowledged||(preview.action==='branch_create'&&!preview.start_oid)||(preview.action==='push'&&preview.push_plan?.remote_verified&&preview.push_plan.state!=='known')" @click="confirm">确认执行</button><button :disabled="writeBusy" @click="cancelPreview">取消预览</button></section>
+    </div><p v-if="preview.action==='update'&&incomingCount===0" class="hint">没有待更新提交；确认后仍会执行 {{updateStrategy}} 校验。</p><p>有效期 {{preview.expires_in_seconds}} 秒；HEAD、暂存区或工作区变化后拒绝执行。</p><pre v-if="preview.scope!=='whole_worktree_including_untracked'&&preview.paths?.length">{{preview.paths.join('\n')}}</pre><p v-if="preview.message">{{preview.message}}</p><label><input v-model="acknowledged" type="checkbox"/>我已检查目标、范围和改动，确认执行。</label><button :disabled="writeBusy||!acknowledged||(preview.action==='branch_create'&&!preview.start_oid)||(preview.action==='rebase_interactive'&&!preview.rebase_plan)||(preview.action==='push'&&preview.push_plan?.remote_verified&&preview.push_plan.state!=='known')" @click="confirm">确认执行</button><button :disabled="writeBusy" @click="cancelPreview">取消预览</button></section>
   <div v-if="info" class="workspace" :class="{ 'history-layout': pane === 'log' }" :style="pane==='log' ? historyLayoutStyle : undefined">
     <template v-if="pane==='changes'">
       <aside id="git-file-pane" class="files"><div class="toolbar"><strong>文件</strong><button :disabled="blocked" @click="selected=[]">清空选择</button></div><p class="hint">同一文件可同时有已暂存和未暂存改动。</p><section v-for="group in groups" :key="group.id"><h4>{{group.name}}（{{group.files.length}}）</h4><label v-for="entry in group.files" :key="entry.path" class="file-row" :class="{active:activeFile===entry.path}"><input type="checkbox" :checked="selected.includes(entry.path)" :disabled="writeBusy" @change="toggle(entry.path)"/><button :title="entry.path" :disabled="blocked" @click="openFile(entry.path,group.id==='index')">{{entry.path}}</button><small>{{entry.index}}{{entry.worktree}}</small></label></section><p v-if="!groups.length">工作区干净。</p></aside>

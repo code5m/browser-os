@@ -66,7 +66,7 @@
 | 条目 | 提出／整理人 | 添加时间（北京时间） | 优先级 | 难度 | 重要性 | 状态 | 完成人 | 完成时间（北京时间） | 处理人及证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | GITUX-01 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P0 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
-| GITUX-02 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 部分源码候选；只读计划已提交，实际执行仍阻塞 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
+| GITUX-02 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 部分源码候选；Linux 实际交互式执行已接通，Windows/macOS 仍演练，待验收 | — | — | ChatGPT；本轮源码及增量记录；验收 NOT_RUN |
 | GITUX-03 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
 | GITUX-04 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | GITUX-05 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
@@ -103,3 +103,11 @@
 ## GITUX-07 原生逐 Hook 回执补充（2026-12-04）
 
 基线 `4e9413ef3b44c18d5db441bd9bdb56f9a71b41ea`。复用既有 Git commit/amend 进程，显式收集 Git Trace2 直接子进程事件；以 sid、child_id 和固定 Hook 名称关联 start/exit，实际退出码 0 / 非 0 分别展示；本次未观察到、配置未配置/不可执行、遥测不完整分别展示。仅返回有限状态与观察次数，禁止回传原始事件、路径、argv 或脚本内容，不写遥测文件，不额外运行 Hook，不改变原提交权限/门禁。stderr 达容量后继续排空，避免关闭管道影响真实结果。未观察到不能认定为确实跳过；不把不完整事件或整体提交结果冒充单 Hook PASS。新增合成事件回归（含嵌套 SID、丢失 exit、截断），NOT_RUN。实际 Windows/Linux Git Trace2 兼容、真实失败保留选区和安装版 GUI 待验收，不再重复实施本次已提交范围。
+
+## GITUX-02 实际交互式变基执行候选（2026-12-04）
+
+基线 `bc2bf903e142a8ec2fd3464b0ff8da6634fc6173`。在原只读计划之外，Linux 新增实际交互式变基候选，复用原 git_studio_preview/confirm、原生仓库 owner 和既有进程管理；不改变普通 rebase 的 apply 后端，不新增命令/ACL。原生核对干净工作树、源分支/HEAD/目标 SHA、完整待改写提交集合、全部本地远端跟踪引用（包含较早提交的发布判定）、无 merge、计划大小及动作顺序。确认票据固定真实逐条计划；仅固定 sequence editor 加已验证数据生成 todo，reword 内容转为八进制字节后进入固定 amend 命令，不接受任意 shell 指令，不跳过 Hook；squash 采用 Git 的合并说明。Git 自有冲突状态/继续/中止，不自动推送或自动回滚；检查最终状态、目标祖先、分支及提交数，拒绝仅凭退出 0 宣称完成。全部 drop 不支持；单次最多 100 提交、16KB 改写说明。Git 旧版本不支持选项时应明确失败。
+
+**Windows/macOS 仍仅演练**，此前 Windows merge 后端已知故障不能凭未运行候选消除。Linux 执行候选尚未编译、实际执行、冲突恢复和 GUI 验证；本地远端跟踪不等于实时发布状态，外部 Git 进程也可能产生竞态，不能当作跨进程原子锁。新增临时仓库 reorder/reword 合成回归（含 shell 字符字面量），NOT_RUN。已交付 Linux 源码范围不重复实施。
+
+附带修复 GITUX-07：提交失败后刷新不再吞掉本次失败提示；提交后推送预览仅由真实成功回执触发，不因 refresh 清空错误而误触发。现有提交检查与 Hook 回执保持；真实失败与选区验收 NOT_RUN。

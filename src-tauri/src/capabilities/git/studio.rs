@@ -218,8 +218,9 @@ fn process(
     index: Option<&Path>,
     cancel: &AtomicBool,
 ) -> Result<Output, String> {
-    process_with_receipts(root,program,args,input,index,cancel,false)
+    process_with_receipts(root,program,args,input,index,cancel,false,None)
 }
+struct InteractiveRebaseEnv<'a>{todo:&'a str,head:&'a str,source_ref:&'a str}
 fn process_with_receipts(
     root: &Path,
     program: &str,
@@ -228,6 +229,7 @@ fn process_with_receipts(
     index: Option<&Path>,
     cancel: &AtomicBool,
     trace_hooks: bool,
+    interactive:Option<InteractiveRebaseEnv<'_>>,
 ) -> Result<Output,String> {
     if program != "git" && program != "gh" {
         return Err("GIT_STUDIO_PROGRAM_DENIED".into());
@@ -241,7 +243,11 @@ fn process_with_receipts(
         // still exits 0, silently skipping the rebase. The `apply` backend uses
         // the plain .git/rebase-apply state and reports conflicts correctly.
         if args.iter().any(|a| a == "rebase") {
-            command.args(["-c", "rebase.backend=apply"]);
+            let continuing_merge=cfg!(target_os="linux")
+                && args.iter().any(|a|a=="--continue"||a=="--abort")
+                && git2::Repository::open(root).ok().is_some_and(|repo|matches!(repo.state(),
+                    git2::RepositoryState::RebaseInteractive|git2::RepositoryState::RebaseMerge));
+            command.args(["-c", if interactive.is_some()||continuing_merge {"rebase.backend=merge"}else{"rebase.backend=apply"}]);
         }
     }
     command
@@ -264,6 +270,16 @@ fn process_with_receipts(
         .env_remove("GIT_CONFIG_PARAMETERS");
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
+    }
+    if let Some(plan)=interactive {
+        if !cfg!(target_os="linux")||program!="git" {return Err("GIT_STUDIO_INTERACTIVE_REBASE_PLATFORM_UNVERIFIED".into());}
+        // The shell text is fixed; the only dynamic inputs are native-validated
+        // env data. A changed branch, HEAD or worktree aborts the sequence editor.
+        const SEQUENCE_EDITOR:&str=r#"sh -c 'head=$(git -c core.fsmonitor=false rev-parse --verify HEAD) && ref=$(git symbolic-ref -q HEAD) && dirty=$(git -c core.fsmonitor=false status --porcelain --untracked-files=all) && test "$head" = "$BROWSEROS_REBASE_HEAD" && test "$ref" = "$BROWSEROS_REBASE_REF" && test -z "$dirty" && printf "%s" "$BROWSEROS_REBASE_TODO" > "$1"' --"#;
+        command.env("GIT_SEQUENCE_EDITOR",SEQUENCE_EDITOR)
+            .env("BROWSEROS_REBASE_TODO",plan.todo)
+            .env("BROWSEROS_REBASE_HEAD",plan.head)
+            .env("BROWSEROS_REBASE_REF",plan.source_ref);
     }
     if trace_hooks {
         // Explicitly capture this existing commit's Trace2 to the already
@@ -681,8 +697,8 @@ fn push_preview_plan_with_remote(root: &Path, verify_remote: bool) -> Result<Val
     Ok(plan)
 }
 
-// A plan has no execution capability. Preserve the existing normal rebase
-// backend and published-branch safety rule; never invoke a sequence editor here.
+// Read-only plan. Normal rebase still uses the verified apply backend;
+// the new interactive merge-backend route is a Linux-only source candidate.
 fn rebase_read_plan(root: &Path, target: &str) -> Result<Value, String> {
     is_clean(root)?;
     let source_ref = git(root, &["symbolic-ref", "--quiet", "HEAD"])?;
@@ -698,8 +714,121 @@ fn rebase_read_plan(root: &Path, target: &str) -> Result<Value, String> {
     }
     let (rows, truncated) = bounded_commit_list(root, &range, true)?;
     if truncated { return Err("GIT_STUDIO_REBASE_PLAN_LIMIT".into()); }
+    if !source_ref.trim().starts_with("refs/heads/"){return Err("GIT_STUDIO_DETACHED_HEAD".into());}
+    // HEAD alone is not enough: reject a plan containing even an earlier
+    // commit reachable through any locally observed remote-tracking ref.
+    let private=git(root,&["rev-list","--max-count=101",&range,"--not","--remotes"])?;
+    let private_set:HashSet<&str>=private.lines().filter(|line|!line.is_empty()).collect();
+    if rows.iter().any(|row|row["oid"].as_str().is_none_or(|sha|!private_set.contains(sha))){
+        return Err("GIT_STUDIO_PUBLISHED_REBASE_DENIED".into());
+    }
     Ok(json!({"source_ref":source_ref.trim(),"source_oid":head,"target":target,
-        "target_oid":upstream,"commits":rows,"execution_supported":false}))
+        "target_oid":upstream,"commits":rows,"execution_supported":cfg!(target_os="linux"),
+        "remote_tracking_only":true}))
+}
+
+fn validate_interactive_rebase(root:&Path,input:&StudioInput)->Result<Value,String>{
+    if !cfg!(target_os="linux"){return Err("GIT_STUDIO_INTERACTIVE_REBASE_PLATFORM_UNVERIFIED".into());}
+    if !input.paths.is_empty(){return Err("GIT_STUDIO_REBASE_PLAN_INVALID".into());}
+    let requested:Value=serde_json::from_str(input.content.as_deref().ok_or("GIT_STUDIO_REBASE_PLAN_INVALID")?)
+        .map_err(|_|"GIT_STUDIO_REBASE_PLAN_INVALID")?;
+    let current=rebase_read_plan(root,input.target.as_deref().unwrap_or(""))?;
+    for key in ["source_ref","source_oid","target_oid"]{
+        if requested[key]!=current[key]{return Err("GIT_STUDIO_REBASE_PLAN_CHANGED".into());}
+    }
+    let actual=current["commits"].as_array().ok_or("GIT_STUDIO_REBASE_PLAN_INVALID")?;
+    let planned=requested["rows"].as_array().ok_or("GIT_STUDIO_REBASE_PLAN_INVALID")?;
+    if actual.is_empty()||actual.len()!=planned.len()||actual.len()>100{return Err("GIT_STUDIO_REBASE_PLAN_INVALID".into());}
+    let mut rows=Vec::new();
+    let mut seen=HashSet::new();
+    let mut kept=0usize;
+    let mut message_bytes=0usize;
+    for item in planned{
+        let sha=item["oid"].as_str().ok_or("GIT_STUDIO_REBASE_PLAN_INVALID")?;
+        let commit=actual.iter().find(|row|row["oid"].as_str()==Some(sha)).ok_or("GIT_STUDIO_REBASE_PLAN_CHANGED")?;
+        if !seen.insert(sha){return Err("GIT_STUDIO_REBASE_PLAN_INVALID".into());}
+        let action=item["action"].as_str().ok_or("GIT_STUDIO_REBASE_PLAN_INVALID")?;
+        let description=match action{
+            "pick" => {kept+=1;None},
+            "drop" => None,
+            "squash" if kept>0 => None,
+            "reword" => {
+                kept+=1;
+                let msg=item["description"].as_str().ok_or("GIT_STUDIO_REBASE_MESSAGE_INVALID")?;
+                if msg.trim().is_empty()||msg.contains('\0')||msg.len()>8000{return Err("GIT_STUDIO_REBASE_MESSAGE_INVALID".into());}
+                message_bytes+=msg.len();
+                if message_bytes>16000{return Err("GIT_STUDIO_REBASE_MESSAGE_LIMIT".into());}
+                Some(msg)
+            },
+            _=>return Err("GIT_STUDIO_REBASE_PLAN_INVALID".into())
+        };
+        rows.push(json!({"oid":sha,"summary":commit["summary"],"action":action,"description":description}));
+    }
+    // All-drop would move the branch to the upstream without a kept commit.
+    // This is intentionally outside the bounded interactive route.
+    if kept==0{return Err("GIT_STUDIO_REBASE_PLAN_ALL_DROP_DENIED".into());}
+    Ok(json!({"source_ref":current["source_ref"],"source_oid":current["source_oid"],"target_oid":current["target_oid"],
+        "target":current["target"],"rows":rows,"expected_commits":kept,"remote_tracking_only":true}))
+}
+
+// Produce a native-only todo. Never splice an arbitrary user command into it.
+// Reword uses a fixed Git amend command with the description encoded solely as
+// octal bytes. Keeping that data in the todo (not a temporary message file)
+// allows Git's existing rebase continuation to resume after a conflict.
+fn interactive_rebase_todo(plan:&Value)->Result<String,String>{
+    let mut todo=String::new();
+    let rows=plan["rows"].as_array().ok_or("GIT_STUDIO_REBASE_PLAN_INVALID")?;
+    for row in rows{
+        let sha=row["oid"].as_str().ok_or("GIT_STUDIO_REBASE_PLAN_INVALID")?;
+        if ![40,64].contains(&sha.len())||!sha.bytes().all(|b|b.is_ascii_hexdigit()){
+            return Err("GIT_STUDIO_REBASE_PLAN_INVALID".into());
+        }
+        match row["action"].as_str(){
+            Some("pick")=>todo.push_str(&format!("pick {sha}\n")),
+            Some("drop")=>todo.push_str(&format!("drop {sha}\n")),
+            Some("squash")=>todo.push_str(&format!("squash {sha}\n")),
+            Some("reword")=>{
+                let msg=row["description"].as_str().ok_or("GIT_STUDIO_REBASE_MESSAGE_INVALID")?;
+                if msg.contains('\0')||msg.len()>8000||msg.trim().is_empty(){return Err("GIT_STUDIO_REBASE_MESSAGE_INVALID".into());}
+                let mut encoded=String::new();
+                for byte in msg.bytes(){encoded.push_str(&format!("\\0{:03o}",byte));}
+                todo.push_str(&format!("pick {sha}\nexec printf '%b' '{encoded}' | git -c core.fsmonitor=false commit --amend --only --cleanup=verbatim -F -\n"));
+            },
+            _=>return Err("GIT_STUDIO_REBASE_PLAN_INVALID".into())
+        }
+        if todo.len()>100000{return Err("GIT_STUDIO_REBASE_MESSAGE_LIMIT".into());}
+    }
+    Ok(todo)
+}
+
+fn execute_interactive_rebase(root:&Path,pin:Option<&str>,cancel:&AtomicBool)->Result<Value,String>{
+    if !cfg!(target_os="linux"){return Err("GIT_STUDIO_INTERACTIVE_REBASE_PLATFORM_UNVERIFIED".into());}
+    let plan:Value=serde_json::from_str(pin.ok_or("GIT_STUDIO_PIN_MISSING")?).map_err(|_|"GIT_STUDIO_REBASE_PLAN_INVALID")?;
+    let head=plan["source_oid"].as_str().ok_or("GIT_STUDIO_PIN_MISSING")?;
+    let source_ref=plan["source_ref"].as_str().ok_or("GIT_STUDIO_PIN_MISSING")?;
+    let target=plan["target_oid"].as_str().ok_or("GIT_STUDIO_PIN_MISSING")?;
+    is_clean(root)?;
+    if oid(root,"HEAD")?!=head||git(root,&["symbolic-ref","--quiet","HEAD"])?.trim()!=source_ref||
+        oid(root,target)?!=target{return Err("GIT_STUDIO_REBASE_PLAN_CHANGED".into());}
+    let todo=interactive_rebase_todo(&plan)?;
+    let args=["rebase","--interactive","--force-rebase","--no-rebase-merges","--no-autostash",
+        "--no-autosquash","--no-update-refs","--reapply-cherry-picks","--keep-empty","--empty=keep",
+        "--reschedule-failed-exec",target].iter().map(|x|x.to_string()).collect::<Vec<_>>();
+    if cancel.load(Ordering::Relaxed){return Err("GIT_STUDIO_INTERRUPTED_CHECK_REPOSITORY_STATE".into());}
+    let output=process_with_receipts(root,"git",&args,None,None,cancel,false,
+        Some(InteractiveRebaseEnv{todo:&todo,head,source_ref}))?;
+    let state=git2::Repository::open(root).map(|repo|format!("{:?}",repo.state())).unwrap_or_else(|_|"Unknown".into());
+    let final_head=oid(root,"HEAD").ok();
+    // A process exit of zero is not enough to claim the planned history was
+    // rewritten. Verify target ancestry, branch identity, clean state and count.
+    let verified=output.code==0&&state=="Clean"&&is_clean(root).is_ok()
+        &&git(root,&["symbolic-ref","--quiet","HEAD"]).ok().is_some_and(|value|value.trim()==source_ref)
+        &&final_head.as_deref().is_some_and(|value|git(root,&["merge-base",target,value]).ok().is_some_and(|base|base.trim()==target))
+        &&git(root,&["rev-list","--count",&format!("{target}..HEAD")]).ok()
+            .and_then(|value|value.trim().parse::<u64>().ok())==plan["expected_commits"].as_u64();
+    Ok(json!({"success":verified,"action":"rebase_interactive","exit_code":output.code,
+        "state":state,"head":final_head,"recovery_required":!verified,
+        "message":if verified{"GIT_STUDIO_INTERACTIVE_REBASE_COMPLETED"}else{"GIT_STUDIO_INTERACTIVE_REBASE_INSPECT_STATE"}}))
 }
 
 fn commit_hook_status(root: &Path) -> Result<Value, String> {
@@ -1472,6 +1601,7 @@ fn validate(root: &Path, input: &StudioInput) -> Result<Option<String>, String> 
             }
             Ok(None)
         }
+        "rebase_interactive" => Ok(Some(validate_interactive_rebase(root,input)?.to_string())),
         "merge" | "rebase" | "cherry_pick" => {
             is_clean(root)?;
             if action == "rebase"
@@ -1639,6 +1769,7 @@ fn execute(
             vec!["restore".into(), "--worktree".into(), "--".into()],
         ),
         "commit" | "amend" => return commit_selected(root, input, cancel),
+        "rebase_interactive" => return execute_interactive_rebase(root,pin,cancel),
         "index_edit" => {
             return write_index(root, &selected[0], input.content.as_deref().unwrap_or(""))
         }
@@ -1947,7 +2078,7 @@ fn commit_selected(root: &Path, input: &StudioInput, cancel: &AtomicBool) -> Res
         args.push("--amend".into());
     }
     let config=commit_hook_status(root).ok();
-    let result = process_with_receipts(root, "git", &args, None, Some(&temp_path), cancel,true)?;
+    let result = process_with_receipts(root, "git", &args, None, Some(&temp_path), cancel,true,None)?;
     let receipts=result.hook_receipts.unwrap_or_else(||json!({"complete":false,"hooks":[]}));
     if result.code != 0 {
         return Ok(
@@ -1994,7 +2125,8 @@ pub async fn git_studio_preview(
         let root=resolve(&app,&source)?;let runtime=app.state::<GitStudioRuntime>();if runtime.active.lock().map_err(|_|"GIT_STUDIO_LOCK_FAILED")?.contains_key(&root){return Err("GIT_STUDIO_REPOSITORY_BUSY".into());}
         let remote_pin=validate(&root,&input)?;let fingerprint=snapshot(&root)?;let id=uuid::Uuid::new_v4().to_string();let mut tickets=runtime.tickets.lock().map_err(|_|"GIT_STUDIO_LOCK_FAILED")?;tickets.retain(|_,t|t.expires>Instant::now());if tickets.len()>=32{return Err("GIT_STUDIO_PREVIEW_LIMIT".into());}
         let push_plan=if input.action=="push" {serde_json::from_str::<Value>(remote_pin.as_deref().ok_or("GIT_STUDIO_PIN_MISSING")?).map_err(|_|"GIT_STUDIO_PUSH_PLAN_INVALID")?}else{Value::Null};
-        let reply=json!({"push_plan":push_plan,"job_id":id,"root":root,"action":input.action,"paths":input.paths,"target":input.target,"message":input.message,"expires_in_seconds":300,"requires_confirmation":true,"scope":if input.action=="stash_save"{"whole_worktree_including_untracked"}else{"explicit_operation"},"start_oid":if input.action=="branch_create"{remote_pin.as_deref()}else{None}});
+        let rebase_plan=if input.action=="rebase_interactive"{serde_json::from_str::<Value>(remote_pin.as_deref().ok_or("GIT_STUDIO_PIN_MISSING")?).map_err(|_|"GIT_STUDIO_REBASE_PLAN_INVALID")?}else{Value::Null};
+        let reply=json!({"rebase_plan":rebase_plan,"push_plan":push_plan,"job_id":id,"root":root,"action":input.action,"paths":input.paths,"target":input.target,"message":input.message,"expires_in_seconds":300,"requires_confirmation":true,"scope":if input.action=="stash_save"{"whole_worktree_including_untracked"}else{"explicit_operation"},"start_oid":if input.action=="branch_create"{remote_pin.as_deref()}else{None}});
         tickets.insert(id,Ticket{source,input,fingerprint,root,expires:Instant::now()+Duration::from_secs(300),remote_pin});Ok(reply)
     }).await.map_err(|_|"GIT_STUDIO_WORKER_FAILED".to_string())?
 }
@@ -2057,6 +2189,10 @@ pub async fn git_studio_confirm(
                 return Err("GIT_STUDIO_CHANGED_SINCE_PREVIEW".into());
             }
             if ticket.expires <= Instant::now(){return Err("GIT_STUDIO_PREVIEW_EXPIRED".into());}
+        }
+        if ticket.input.action=="rebase_interactive"{
+            if snapshot(&root)?!=ticket.fingerprint{return Err("GIT_STUDIO_CHANGED_SINCE_PREVIEW".into());}
+            if ticket.expires<=Instant::now(){return Err("GIT_STUDIO_PREVIEW_EXPIRED".into());}
         }
         if cancel.load(Ordering::Relaxed){return Err("GIT_STUDIO_INTERRUPTED_CHECK_REPOSITORY_STATE".into());}
         let result = execute(&root, &ticket.input, ticket.remote_pin.as_deref(), &cancel);
@@ -2312,11 +2448,41 @@ mod tests {
         let before = snapshot(&root).unwrap();
         let plan = rebase_read_plan(&root, &initial).unwrap();
         assert_eq!(plan["commits"].as_array().unwrap().len(), 1);
-        assert_eq!(plan["execution_supported"], false);
+        assert_eq!(plan["execution_supported"], cfg!(target_os="linux"));
         assert_eq!(snapshot(&root).unwrap(), before);
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(target_os="linux")]
+    #[test]
+    fn interactive_plan_reorders_and_rewords_without_interpreting_message_as_shell() {
+        let root=fixture();
+        let initial=oid(&root,"HEAD").unwrap();
+        fs::write(root.join("a.txt"),"first\n").unwrap();
+        git(&root,&["add","--","a.txt"]).unwrap();
+        git(&root,&["commit","-m","first"]).unwrap();
+        let first=oid(&root,"HEAD").unwrap();
+        fs::write(root.join("b.txt"),"second\n").unwrap();
+        git(&root,&["add","--","b.txt"]).unwrap();
+        git(&root,&["commit","-m","second"]).unwrap();
+        let second=oid(&root,"HEAD").unwrap();
+        let plan=rebase_read_plan(&root,&initial).unwrap();
+        let message="literal $(touch browseros-injected) ' quote\nsecond line";
+        let content=json!({"source_ref":plan["source_ref"],"source_oid":plan["source_oid"],"target_oid":plan["target_oid"],
+            "rows":[{"oid":second,"action":"pick"},{"oid":first,"action":"reword","description":message}]});
+        let input=StudioInput{action:"rebase_interactive".into(),target:Some(initial.clone()),content:Some(content.to_string()),..Default::default()};
+        let pinned=validate(&root,&input).unwrap();
+        assert_eq!(oid(&root,"HEAD").unwrap(),second);
+        let todo=interactive_rebase_todo(&serde_json::from_str(pinned.as_deref().unwrap()).unwrap()).unwrap();
+        assert!(!todo.contains("browseros-injected"));
+        let result=execute(&root,&input,pinned.as_deref(),&AtomicBool::new(false)).unwrap();
+        assert_eq!(result["success"],true);
+        assert_eq!(git(&root,&["log","-1","--format=%B"]).unwrap().trim(),message);
+        assert!(!root.join("browseros-injected").exists());
+        assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(),"first\n");
+        assert_eq!(fs::read_to_string(root.join("b.txt")).unwrap(),"second\n");
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn branch_creation_pins_selected_commit_without_switching_head() {
         let root = fixture();
