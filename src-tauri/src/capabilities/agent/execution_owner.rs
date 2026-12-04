@@ -762,6 +762,7 @@ pub(crate) struct ProductionExecution {
 }
 
 impl ProductionExecution {
+    #[cfg(test)]
     pub(crate) fn begin(kind: &'static str) -> Result<Self, String> {
         Self::begin_scoped(kind, Uuid::nil(), Uuid::new_v4(), vec![])
     }
@@ -1266,7 +1267,7 @@ impl ProductionExecution {
 
     /// Keep bounded, encrypted evidence for manual MCP. The receipt records
     /// what the transport reported, not a claim of exactly-once remote effects.
-    pub(crate) fn checkpoint_manual_mcp(
+    pub(super) fn checkpoint_manual_mcp(
         &mut self,
         root: &Path,
         digest: String,
@@ -1362,7 +1363,10 @@ impl ProductionExecution {
         result: &Result<serde_json::Value, String>,
         reported_success: bool,
     ) -> Result<bool, String> {
-        let mut transport_terminal = reported_success;
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        let transport_terminal;
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        let transport_terminal = reported_success;
         #[cfg(any(target_os = "linux", target_os = "windows"))]
         {
             let run = self
