@@ -76,3 +76,10 @@ for(let limit=32;limit<200;limit++)for(const keepTail of [false,true]){
   assert.ok(keepTail?bounded.endsWith('😀é'):bounded.startsWith('A中😀'));
 }
 console.log('PASS coding workbench buffer protection, native relative paths, hash proposals, conversation and resize boundaries');
+
+import {appendCodingPreview} from '../src/capabilities/agent/model/codingWorkbench.mjs';
+const initialPreview={text:'',bytes:0,truncated:false};
+const firstPreview=appendCodingPreview(initialPreview,'abc中',10);assert.deepEqual(firstPreview,{text:'abc中',bytes:6,truncated:false});
+const cappedPreview=appendCodingPreview(firstPreview,'😀字more',10);assert.deepEqual(cappedPreview,{text:'abc中😀',bytes:10,truncated:true});
+assert.equal(appendCodingPreview(cappedPreview,'ignored',10),cappedPreview);assert.equal(initialPreview.bytes,0);
+assert.deepEqual(appendCodingPreview(initialPreview,'a😀',3),{text:'a',bytes:1,truncated:true});

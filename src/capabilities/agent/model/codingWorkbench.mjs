@@ -140,3 +140,13 @@ export function sessionNotice(session) {
   if(session.changes?.length)return '变更已生成，请查看差异后应用';
   return session.status==='complete'?'本轮已完成':'本轮状态已同步，请核对会话结果';
 }
+
+/** Bound provisional UI output by UTF-8 bytes; the persisted native result is untouched. */
+export function appendCodingPreview(current,delta,limit=65536){
+  if(current.truncated||typeof delta!=='string'||!delta)return current;
+  const encoder=new TextEncoder(),bytes=encoder.encode(delta),remaining=Math.max(0,limit-current.bytes);
+  if(bytes.length<=remaining)return {text:current.text+delta,bytes:current.bytes+bytes.length,truncated:false};
+  let end=Math.min(remaining,bytes.length);
+  while(end>0&&(bytes[end]&0xc0)===0x80)end--;
+  return {text:current.text+new TextDecoder().decode(bytes.subarray(0,end)),bytes:current.bytes+end,truncated:true};
+}

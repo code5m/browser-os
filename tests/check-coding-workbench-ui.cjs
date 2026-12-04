@@ -340,14 +340,21 @@ const base=process.env.CODING_UI_URL||'http://127.0.0.1:1433';
   await page.getByRole('button',{name:'根据审批结果继续',exact:true}).click();await page.getByText('Continued after reviewed operation',{exact:true}).waitFor();
   await page.evaluate(()=>{
     const original=window.fixture.bridge.codingService;let finish;
-    window.fixture.bridge.codingService=async request=>{
-      if(request.action==='chat'){window.fixture.calls.push(request);return new Promise(resolve=>{finish=resolve;});}
-      if(request.action==='cancel'){window.fixture.calls.push(request);finish({session_id:'fixture-session',root:'/fixture',messages:[],changes:[],tool_events:[],status:'cancelled'});return {cancel_requested:true};}
+    window.fixture.bridge.codingService=async (request,channel)=>{
+      if(request.action==='chat'){window.fixture.calls.push(request);window.fixture.lastRunChannel=channel;return new Promise(resolve=>{finish=resolve;});}
+      if(request.action==='cancel'){window.fixture.calls.push(request);finish({session_id:'fixture-session',root:'/fixture',messages:[],changes:[],tool_events:[],status:'cancelled'});await new Promise(resolve=>setTimeout(resolve,50));return {cancel_requested:true};}
       return original(request);
     };
   });
   await page.getByLabel('智能体指令',{exact:true}).fill('cancel fixture');await page.getByRole('button',{name:'发送 ↑',exact:true}).click();
+  await page.evaluate(()=>window.fixture.lastRunChannel?.onmessage?.({type:'delta',text:'A'.repeat(70000)}));
+  await page.getByText('实时预览达到 64 KiB 上限；最终内容以原生会话回执为准。',{exact:true}).waitFor();
   await page.getByRole('button',{name:'停止本轮请求',exact:true}).click();
+  await page.getByRole('status').filter({hasText:'本轮已停止'}).waitFor();
+  await page.evaluate(()=>{window.fixture.lastRunChannel?.onmessage?.({type:'delta',text:'STALE_RUN_DELTA'});window.fixture.lastRunChannel?.onmessage?.({type:'error',message:'STALE_RUN_ERROR'});});
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator('.message.streaming').count(),0,'terminal run must ignore all late stream deltas');
+  assert.equal(await page.getByText('STALE_RUN_ERROR',{exact:false}).count(),0);
   await page.getByRole('status').filter({hasText:'本轮已停止'}).waitFor();
   assert.equal(await page.getByRole('button',{name:'停止本轮请求',exact:true}).count(),0);
   const chatsBeforeUnmount=await page.evaluate(()=>window.fixture.calls.filter(request=>request.action==='chat').length);
