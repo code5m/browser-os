@@ -21,7 +21,7 @@
 | ID | 已有实现或当前证据 | 剩余范围（全部未结案） |
 |---|---|---|
 | PERF-01 | 当前 `src-tauri/src/bridge/grid_runtime.rs` 已有 create_grid/close_grid/grid_open/grid_position 异步入口 | 核对阻塞隔离、跨平台调度与真机响应 |
-| PERF-02 | 历史 O(N) 聚合及 750ms 缓存记录；当前完整实现链未逐函数核实 | 定点复审现行资源 owner/缓存有效期/PID 复用；比对 RSS/PSS，禁止先重写 |
+| PERF-02 | 当前 tab_runtime.rs O(N) 聚合、750ms renderer 身份缓存；补充未知 RSS 与 owner 变化保护、状态栏旧值标记 | 真机 RSS/工作集与系统工具比对；PID 复用与采样误差仍待验收，RSS 不等于 PSS |
 | PERF-03 | 当前 `src/capabilities/grid/composables/useGridHost.ts` pending Map、latest-only、单飞、requestAnimationFrame 和代次 | 跨布局重启、缩放、错误及 p95 |
 | PERF-04 | 当前 `grid_runtime.rs` affordable_grid_count 与 URL 导航判定；生命周期历史已有记录 | 冻结已有复用，复核关闭/休眠恢复/进程组回收真实结果 |
 | PERF-05 | 当前 `src-tauri/src/capabilities/agent/coding_lsp.rs` MAX_CACHED_SESSIONS=2、TTL=300s、后台回收 | Linux/Windows 隔离语义、跨工作区、失败驱逐、诊断与真实客户端回归 |
@@ -77,3 +77,7 @@ PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白
 ## GITUX-07 原生逐 Hook 回执补充（2026-12-04）
 
 基线 `4e9413ef3b44c18d5db441bd9bdb56f9a71b41ea`。复用既有 Git commit/amend 进程，显式收集 Git Trace2 直接子进程事件；以 sid、child_id 和固定 Hook 名称关联 start/exit，实际退出码 0 / 非 0 分别展示；本次未观察到、配置未配置/不可执行、遥测不完整分别展示。仅返回有限状态与观察次数，禁止回传原始事件、路径、argv 或脚本内容，不写遥测文件，不额外运行 Hook，不改变原提交权限/门禁。stderr 达容量后继续排空，避免关闭管道影响真实结果。未观察到不能认定为确实跳过；不把不完整事件或整体提交结果冒充单 Hook PASS。新增合成事件回归（含嵌套 SID、丢失 exit、截断），NOT_RUN。实际 Windows/Linux Git Trace2 兼容、真实失败保留选区和安装版 GUI 待验收，不再重复实施本次已提交范围。
+
+## PERF-02 资源采样准确性补充（2026-12-04）
+
+基线 `5e926a8b93fd21663d89191ad6ebe0aeb7f0ba44`。当前 tab_runtime.rs 已有 O(N) 进程树汇总、阻塞线程池、750ms 缓存及 RendererProcess 身份（含 spawn_epoch）。此次修正 Linux/Windows RSS 读取失败被当作 0 的语义：未知子树不返回已知总量，确实测得的 0 与缺失区分；不完整循环不冒充完成树。扫描期间原生 owner 变化时有限重试一次，再失败返回错误，不把旧拓扑统计冒充当前；blocking 路径变化时标为未知。状态栏保留最后样本但醒目标记旧值和收到时间，隐藏/失败不显示实时低内存预警。增加合成缺失值/循环回归，NOT_RUN。未改变休眠、WebView/GTK 或进程终止策略。RSS 仍非 PSS，系统进程采样仍非原子快照，无法保证任意外部 PID 重用识别；需真实 Windows/Linux 与系统工具比对。本次已提交范围不重复实施。

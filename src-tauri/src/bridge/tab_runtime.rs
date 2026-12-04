@@ -478,9 +478,11 @@ pub struct ResourceStats {
 }
 
 /// Linux: /proc process inventory. Windows: Toolhelp + process working
-/// set. Both produce (ppid, name, resident_kb) for identical UI grouping.
+/// set. Missing RSS is not a measurement of zero. Both platforms retain
+/// process topology even when a particular working-set read is denied.
+type ProcInventory = HashMap<u32, (u32, String, Option<u64>)>;
 #[cfg(target_os = "linux")]
-fn read_proc_table() -> HashMap<u32, (u32, String, u64)> {
+fn read_proc_table() -> ProcInventory {
     let mut procs = HashMap::new();
     let Ok(rd) = std::fs::read_dir("/proc") else {
         return procs;
@@ -497,26 +499,22 @@ fn read_proc_table() -> HashMap<u32, (u32, String, u64)> {
         let Some(lp) = stat.find('(') else { continue };
         let Some(rp) = stat.rfind(')') else { continue };
         let comm = stat[lp + 1..rp].to_string();
-        let ppid: u32 = stat[rp + 2..]
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0);
+        let Some(ppid) = stat.get(rp + 1..).and_then(|suffix|suffix.split_whitespace().nth(1))
+            .and_then(|value|value.parse::<u32>().ok()) else {continue;};
         let rss_kb = std::fs::read_to_string(format!("/proc/{pid}/status"))
             .ok()
             .and_then(|s| {
                 s.lines()
                     .find_map(|l| l.strip_prefix("VmRSS:"))
                     .and_then(|r| r.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
-            })
-            .unwrap_or(0);
+            });
         procs.insert(pid, (ppid, comm, rss_kb));
     }
     procs
 }
 
 #[cfg(target_os = "windows")]
-fn read_proc_table() -> HashMap<u32, (u32, String, u64)> {
+fn read_proc_table() -> ProcInventory {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -546,7 +544,7 @@ fn read_proc_table() -> HashMap<u32, (u32, String, u64)> {
             .position(|value| *value == 0)
             .unwrap_or(entry.szExeFile.len());
         let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
-        let mut rss_kb = 0u64;
+        let mut rss_kb = None;
         let handle =
             unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid) };
         if !handle.is_null() {
@@ -560,7 +558,7 @@ fn read_proc_table() -> HashMap<u32, (u32, String, u64)> {
                 )
             } != 0
             {
-                rss_kb = mem.WorkingSetSize as u64 / 1024;
+                rss_kb = Some(mem.WorkingSetSize as u64 / 1024);
             }
             unsafe { CloseHandle(handle) };
         }
@@ -574,44 +572,38 @@ fn read_proc_table() -> HashMap<u32, (u32, String, u64)> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-fn read_proc_table() -> HashMap<u32, (u32, String, u64)> {
+fn read_proc_table() -> ProcInventory {
     HashMap::new()
 }
 
 /// 由叶到根汇总所有子树的 RSS：一次建立父子关系，每个 PID 至多出队一次。
 /// 内存数据仍是 RSS（共享页会重复计入），不得误认为 PSS。
-fn process_tree_rss_kb(procs: &HashMap<u32, (u32, String, u64)>) -> HashMap<u32, u64> {
-    let mut totals: HashMap<u32, u64> = procs
-        .iter()
-        .map(|(&pid, (_, _, rss))| (pid, *rss))
-        .collect();
-    let mut remaining_children: HashMap<u32, usize> = HashMap::new();
-    for (&pid, (ppid, _, _)) in procs {
-        if pid != *ppid && procs.contains_key(ppid) {
-            *remaining_children.entry(*ppid).or_default() += 1;
+fn process_tree_rss_kb(procs: &ProcInventory) -> HashMap<u32, u64> {
+    let mut totals: HashMap<u32,Option<u64>> = procs.iter().map(|(&pid, (_,_,rss))|(pid,*rss)).collect();
+    let mut remaining_children: HashMap<u32,usize> = HashMap::new();
+    for (&pid,(ppid,_,_)) in procs {
+        if pid!=*ppid && procs.contains_key(ppid) {
+            *remaining_children.entry(*ppid).or_default()+=1;
         }
     }
-    let mut ready: std::collections::VecDeque<u32> = procs
-        .keys()
-        .filter(|pid| !remaining_children.contains_key(pid))
-        .copied()
-        .collect();
-    while let Some(pid) = ready.pop_front() {
-        let parent = procs[&pid].0;
-        if parent == pid || !procs.contains_key(&parent) {
-            continue;
+    let mut ready:std::collections::VecDeque<u32>=procs.keys().filter(|pid|!remaining_children.contains_key(pid)).copied().collect();
+    // Only finalized acyclic subtrees with a measurement for every observed
+    // process are published. A missing child poisons the containing total,
+    // but never converts that child or ancestor to an apparently known zero.
+    let mut known=HashMap::new();
+    while let Some(pid)=ready.pop_front(){
+        let rss=totals[&pid];
+        if let Some(value)=rss{known.insert(pid,value);}
+        let parent=procs[&pid].0;
+        if parent==pid||!procs.contains_key(&parent){continue;}
+        if let Some(total)=totals.get_mut(&parent){
+            *total=match (*total,rss){(Some(a),Some(b))=>a.checked_add(b),_=>None};
         }
-        let rss = totals[&pid];
-        *totals.get_mut(&parent).expect("parent is in proc table") += rss;
-        let outstanding = remaining_children
-            .get_mut(&parent)
-            .expect("parent must have a child count");
-        *outstanding -= 1;
-        if *outstanding == 0 {
-            ready.push_back(parent);
-        }
+        let outstanding=remaining_children.get_mut(&parent).expect("parent must have a child count");
+        *outstanding-=1;
+        if *outstanding==0{ready.push_back(parent);}
     }
-    totals
+    known
 }
 
 #[cfg(test)]
@@ -622,12 +614,12 @@ mod resource_tree_tests {
     #[test]
     fn isolated_tab_rss_is_not_charged_to_grid_or_main_twice() {
         let procs = HashMap::from([
-            (1, (0, "main".into(), 100)),
-            (2, (1, "grid".into(), 40)),
-            (3, (2, "engine".into(), 30)),
-            (4, (1, "tab".into(), 20)),
-            (5, (4, "engine".into(), 60)),
-            (9, (0, "foreign".into(), 900)),
+            (1, (0, "main".into(), Some(100))),
+            (2, (1, "grid".into(), Some(40))),
+            (3, (2, "engine".into(), Some(30))),
+            (4, (1, "tab".into(), Some(20))),
+            (5, (4, "engine".into(), Some(60))),
+            (9, (0, "foreign".into(), Some(900))),
         ]);
         let owners = [
             RendererProcess {
@@ -665,13 +657,31 @@ mod resource_tree_tests {
     use std::collections::HashMap;
 
     #[test]
+    fn missing_samples_and_cycles_are_not_known_zero() {
+        let procs=HashMap::from([
+            (1,(0,"main".into(),Some(100))),
+            (2,(1,"unreadable".into(),None)),
+            (3,(1,"measured zero".into(),Some(0))),
+            (4,(5,"cycle".into(),Some(20))),
+            (5,(4,"cycle".into(),Some(30))),
+        ]);
+        let totals=process_tree_rss_kb(&procs);
+        assert!(!totals.contains_key(&1));
+        assert!(!totals.contains_key(&2));
+        assert_eq!(totals.get(&3),Some(&0));
+        assert!(!totals.contains_key(&4));
+        assert!(!totals.contains_key(&5));
+    }
+
+
+    #[test]
     fn nested_grid_and_independent_processes_are_counted_once() {
         let processes = HashMap::from([
-            (1, (0, "main".to_string(), 100)),
-            (2, (1, "grid".to_string(), 40)),
-            (3, (2, "webkit".to_string(), 30)),
-            (4, (1, "tab".to_string(), 20)),
-            (9, (0, "other".to_string(), 300)),
+            (1, (0, "main".to_string(), Some(100))),
+            (2, (1, "grid".to_string(), Some(40))),
+            (3, (2, "webkit".to_string(), Some(30))),
+            (4, (1, "tab".to_string(), Some(20))),
+            (9, (0, "other".to_string(), Some(300))),
         ]);
         let totals = process_tree_rss_kb(&processes);
         assert_eq!(totals.get(&1), Some(&190));
@@ -713,31 +723,43 @@ pub async fn resource_stats(
                 refreshed.hibernated_count = state.hibernated_tabs.lock().unwrap().len();
                 refreshed.hibernated_grid_count = state.grid_manager.hibernated_count();
                 refreshed.grid_routes = state.grid_manager.grid_route_statuses();
-                return refreshed;
+                if state.grid_manager.renderer_processes()==owners{return Ok(refreshed);}
             }
         }
-        let stats = resource_stats_for_owners(&app, &owners);
-        // A spawn/retirement during the OS inventory cannot populate the
-        // cache under the identity of a different native owner.
-        if app.state::<AppState>().grid_manager.renderer_processes() == owners {
-            *stored = Some((std::time::Instant::now(), owners, stats.clone()));
-        } else {
-            *stored = None;
+        // Bounded retry; never return an old PID/topology sample as current.
+        // The UI explicitly labels its previous sample stale on this error.
+        for _ in 0..2 {
+            let owners=app.state::<AppState>().grid_manager.renderer_processes();
+            let stats=resource_stats_for_owners(&app,&owners);
+            if app.state::<AppState>().grid_manager.renderer_processes()==owners {
+                *stored=Some((std::time::Instant::now(),owners,stats.clone()));
+                return Ok(stats);
+            }
+            *stored=None;
         }
-        stats
+        Err("RESOURCE_STATS_OWNER_CHANGED".to_string())
     })
     .await
-    .map_err(|_| "RESOURCE_STATS_WORKER_FAILED".to_string())
+    .map_err(|_| "RESOURCE_STATS_WORKER_FAILED".to_string())?
 }
 
 pub fn resource_stats_blocking(app: AppHandle) -> ResourceStats {
     let owners = app.state::<AppState>().grid_manager.renderer_processes();
-    resource_stats_for_owners(&app, &owners)
+    let mut stats=resource_stats_for_owners(&app,&owners);
+    if app.state::<AppState>().grid_manager.renderer_processes()!=owners {
+        stats.main.rss_known=false;
+        stats.app_total_mb=0.0;
+        stats.main.rss_mb=0.0;
+        for row in stats.grids.iter_mut().chain(stats.isolated_tabs.iter_mut()) {
+            row.rss_known=false;row.rss_mb=0.0;
+        }
+    }
+    stats
 }
 
 fn renderer_rss(
     owners: &[crate::grid_ipc::RendererProcess],
-    procs: &HashMap<u32, (u32, String, u64)>,
+    procs: &ProcInventory,
     tree_rss: &HashMap<u32, u64>,
     main_pid: u32,
 ) -> (Vec<ProcStat>, Vec<ProcStat>, u64) {

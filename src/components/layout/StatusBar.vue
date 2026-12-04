@@ -31,6 +31,8 @@ const tabCount = computed(() => browser.tabs.length + layout.modTabs.length);
 const nativeReady = computed(() => Boolean((window as any).__TAURI_INTERNALS__));
 
 const stats = ref<ResourceStats | null>(null);
+const sampleState=ref<'waiting'|'fresh'|'stale'|'unavailable'>('waiting');
+const sampledAt=ref<number|null>(null);
 const detailOpen = ref(false);
 
 // 普通浏览降至 15s，宫格/查看详情采用 3s；不可见窗口暂停轮询。
@@ -47,9 +49,12 @@ async function refresh() {
   pending = true;
   try {
     const result = await bridge.resourceStats();
-    if (!disposed) stats.value = result;
+    if (!disposed) {
+      stats.value=result;sampledAt.value=Date.now();sampleState.value=document.hidden?'stale':'fresh';
+    }
   } catch {
-    // 暂态失败保留上一次可信统计；不制造持续错误 Toast。
+    // Retain the last measured values but never present a failed refresh as live.
+    if(!disposed)sampleState.value=stats.value?'stale':'unavailable';
   } finally {
     pending = false;
   }
@@ -67,6 +72,7 @@ function schedulePoll() {
 }
 
 function onVisibilityChange() {
+  if (stats.value) sampleState.value='stale';
   if (!document.hidden) void refresh();
   schedulePoll();
 }
@@ -103,7 +109,7 @@ function rssLabel(process: ProcStat): string {
   return process.rss_known === false ? "未采样" : fmtMb(process.rss_mb);
 }
 const memLow = computed(() => {
-  if (!stats.value || stats.value.memory_sample_known === false || !stats.value.mem_total_mb) return false;
+  if (sampleState.value!=='fresh'||!stats.value || stats.value.memory_sample_known === false || !stats.value.mem_total_mb) return false;
   return stats.value.mem_available_mb / stats.value.mem_total_mb < 0.1;
 });
 </script>
@@ -114,10 +120,11 @@ const memLow = computed(() => {
     <div class="rd-header">
       <div>
         <strong>资源使用情况</strong>
-        <span class="rd-subtitle">查看详情时每 3 秒刷新；窗口隐藏后暂停</span>
+        <span class="rd-subtitle">查看详情时每 3 秒刷新；窗口隐藏后暂停</span><span v-if="sampledAt!==null" class="rd-subtitle">最近收到采样：{{new Date(sampledAt).toLocaleTimeString()}}{{sampleState==='stale'?'（旧值，当前状态未核实）':''}}</span>
       </div>
       <button type="button" class="rd-close" aria-label="收起资源详情" @click="toggleResourceDetails">收起 ✕</button>
     </div>
+    <p v-if="sampleState==='stale'" class="rd-note" role="status">采样已暂停或最新刷新失败。以下是上次收到的数据，不代表当前资源占用或休眠状态。</p>
     <div class="rd-grid">
       <div><span class="rd-label">系统可用内存</span><strong>{{ stats.memory_sample_known === false ? "未采样" : fmtMb(stats.mem_available_mb) + " / " + fmtMb(stats.mem_total_mb) }}</strong></div>
       <div><span class="rd-label">BrowserOS 合计</span><strong>{{ stats.main.rss_known === false ? "未采样" : fmtMb(stats.app_total_mb) }}</strong></div>
@@ -163,10 +170,11 @@ const memLow = computed(() => {
       title="展开或收起资源详情"
       @click="toggleResourceDetails"
     >
-      <span>应用 {{ stats.main.rss_known === false ? "未采样" : fmtMb(stats.app_total_mb) }}</span>
+      <span v-if="sampleState==='stale'" class="res-secondary">旧值</span><span>应用 {{ stats.main.rss_known === false ? "未采样" : fmtMb(stats.app_total_mb) }}</span>
       <span class="res-secondary">系统剩余 {{ stats.memory_sample_known === false ? "未采样" : fmtMb(stats.mem_available_mb) }}</span>
       <span aria-hidden="true">{{ detailOpen ? "⌄" : "⌃" }}</span>
     </button>
+    <span v-else-if="nativeReady" class="res-secondary" role="status">{{sampleState==='unavailable'?'资源采样未取得':'资源采样中'}}</span>
   </footer>
   <!-- 操作消息仅在状态栏；资源详情是正常 flex 流中的可收起面板，不在 WebView 上方。 -->
 </template>
