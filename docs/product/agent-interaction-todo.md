@@ -13,3 +13,9 @@
 ## 2026-12-04 23:10 北京 · 证据补充（dot）
 
 - **AGUX-02 审批定位补验收。** 参考 [Codex 对审批范围的呈现](https://developers.openai.com/blog/mastering-codex-remote-for-engineering)。[BrowserOS 对话](https://github.com/code5m/browser-os/blob/bfaf44351a2a23afc06a1997720735b3b7c2b4b6/src/capabilities/agent/ui/CodingWorkbench.vue#L735-L743)当前分屏展示工具消息、独立审批卡及会话状态；[审批卡](https://github.com/code5m/browser-os/blob/bfaf44351a2a23afc06a1997720735b3b7c2b4b6/src/capabilities/agent/ui/CodingOperationReview.vue#L104-L113)已有实际请求参数、未知结果和原生回执等保护。补验收：同一 Run 有两笔同类型操作时，焦点从状态条或工具消息应能定位唯一对应卡和回执；有权限的真实成功、拒绝、结果待核对均不串到另一项。定位只读，绝不批准、扩大授权或重放；复用已有原生操作 ID。NOT_RUN。
+
+## 2026-12-05 02:10 北京 · 恢复后审阅基线（dot）
+
+- [ ] **AGUX-01 补验收 · P1 · 交互 / UI · 重要性高 · 难度中：磁盘已变更时不要把旧提案显示成可直接审核的最新 Diff。** [Codex 改动审阅](https://developers.openai.com/blog/mastering-codex-remote-for-engineering)与 [Cursor 审阅上下文](https://cursor.com/guides/ai-code-review)供呈现参考，不推断其会话恢复和文件冲突语义。
+  - **现状：** [工作台预览](https://github.com/code5m/browser-os/blob/cbd23e48227820f35101b8545d9b98aa37b38c5f/src/capabilities/agent/ui/CodingWorkbench.vue#L598-L600)用提案中的 `expected_hash` 判断是否已有文件，却读取当前磁盘内容作为 Diff 左侧，没有在显示前核对原基线；对新文件提案，左侧直接为空，未区分恢复后同名文件已存在。原生 [应用前校验](https://github.com/code5m/browser-os/blob/cbd23e48227820f35101b8545d9b98aa37b38c5f/src-tauri/src/capabilities/agent/coding.rs#L1687-L1700)已拒绝哈希不符，不能说已存在写入绕过；[前端应用回执](https://github.com/code5m/browser-os/blob/cbd23e48227820f35101b8545d9b98aa37b38c5f/src/capabilities/agent/ui/CodingWorkbench.vue#L619-L628)把确认识别的路径失效单列，内容冲突则落入通用状态未知提示。
+  - **验收：** 隔离样稿分别准备「已恢复提案的同路径内容变了」「新文件提案但同名文件现已存在」「原基线未变」。前两种在当前文件卡明确标「基线已变，需重新检查」，不计入审阅进度、不自动应用；第三种仍可只读正常预览。首次预览后才更改磁盘，若确有原生冲突回执，显示明确冲突，不混同传输中断或真实结果未知；保留原提案和草稿，不自动重试、覆盖或放宽权限。源码核对，安装版及独立实机 NOT_RUN；执行／复核待登记。
