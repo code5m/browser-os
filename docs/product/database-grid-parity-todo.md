@@ -129,3 +129,8 @@
 ## DBUX-03 / DBUX-08 宽表交互成本补充（2026-12-04）
 
 基线 `f83ea297008edd44cc52354190ae9e4da83a6895`。静态复核确认原方向键每次扫描整个 tbody 所有数据格，focusin 又扫描全部数据格，宽表布局归一化使用重复线性 includes，折叠 Tree 仍创建所有字段 DOM。此次方向键仅查当前行和目标行（空行才继续查找），focusin 只更新前后两个 Tab 停靠格；布局查重及可见列判断改 Set；查询结果和表数据树形记录展开时才创建字段 DOM，分页/筛选/换结果清空展开态，查询表行以原始行索引标识。保留现有列顺序、固定列、草稿、导出与原生查询/权限语义。新增 50×128 导航访问次数、4096 列布局及展开态测试候选（NOT_RUN）。不是二维虚拟滚动或实际帧率证据；真实宽表性能和辅助技术验收仍未运行。已交付范围禁止重复实施。
+
+## 2026-12-04 22:22（北京时间）· 每日竞品增补（dot）
+
+- [ ] **DBUX-12 · P1 · 重要性高 · 难度中：结果区最大化时仍可取消当前查询，并显示真实停止状态。** 新提案，未批准、未实施。IDEA 在 [Database Output 工具栏](https://www.jetbrains.com/help/idea/database-output-tool-window.html)提供停止运行语句；[DBX Query Editor](https://dbxio.com/en/docs/query-editor)把执行进度和结果放在同一工作区，本文不据此断言其取消等同终止服务器会话。BrowserOS 已有取消能力和取消请求提示：[Workspace](https://github.com/code5m/browser-os/blob/7a54d2ea33e13439520c1397ae20428edd2be8fa/src/capabilities/database/ui/DatabaseWorkspace.vue#L40-L49) 最大化时隐藏了含「取消查询」的工具栏，[Output](https://github.com/code5m/browser-os/blob/7a54d2ea33e13439520c1397ae20428edd2be8fa/src/capabilities/database/ui/DatabaseOutput.vue#L185-L222) 不提供同一入口；[store](https://github.com/code5m/browser-os/blob/7a54d2ea33e13439520c1397ae20428edd2be8fa/src/capabilities/database/state/useDatabaseStore.ts#L233-L243) 已按当前文档选择会话或查询取消。仅提议补齐结果区入口与回执，不重做取消后端；“已请求”不等于“已停止”，不把关闭会话或事务回滚混入普通停止按钮。
+  - 独立验收（NOT_RUN）：在隔离库开启 A/B 两个只读查询，最大化 A 的结果区；键盘可聚焦并取消 A，B 不受影响。不重复提交取消请求；验证启动中、运行完成与取消交错、后端不确认三种分支，界面不提前报成功，不误清上一份结果。缩回后保持同一状态。执行人、验收人、完成时间：待认领/待验收。

@@ -119,3 +119,8 @@
 ## GITUX-02 变基计划写入及恢复票据补充（2026-12-04）
 
 基线 `3f5705acf623bce8dd827ec6813dc41116603f7e`。Linux 交互式 Rebase 增加 sequence editor 成功写入的单次观察回执；仅 Git 退出 0、无真实计划观察时不宣称完成（该回执非安全认证）。继续/中止预览和执行额外绑定当前 Git owner 的固定 rebase-merge / rebase-apply 元数据摘要；使用共享受限读取，不返回 todo/消息原文。外部 edit-todo 等变化会使旧票据失效，继续/中止还须核对 Clean 状态才能报成功。新增真实临时仓库冲突、禁止未解决继续、外部改 todo 失效、中止恢复 HEAD、解决后继续测试候选（NOT_RUN）。普通 rebase apply 后端不变；仍不启用 Windows 已知 merge 兼容故障路径、不把 macOS 预适配当已支持；这些平台需要真实 Git 和客户端证据。本次源码范围不重复实施。
+
+## 2026-12-04 22:22（北京时间）· 每日竞品增补（dot）
+
+- [ ] **GITUX-12 · P1 · 重要性高 · 难度中：文件改名历史跨页不断链。** 新提案，未批准、未实施。[IDEA Git Log 设置](https://www.jetbrains.com/help/idea/settings-version-control-log.html)将文件改名名称作为文件历史线索；[Rebased 1.1.24](https://github.com/DetachHead/rebased/releases/tag/1.1.24)为对照版本，其改名跨页行为尚无真机证据，不假定与 IDEA 一致。BrowserOS 已有「文件历史」入口，首次使用 `follow`；[界面入口](https://github.com/code5m/browser-os/blob/7a54d2ea33e13439520c1397ae20428edd2be8fa/src/capabilities/git/ui/GitStudio.vue#L598-L599)保留文件上下文，但[分页入口](https://github.com/code5m/browser-os/blob/7a54d2ea33e13439520c1397ae20428edd2be8fa/src/capabilities/git/ui/GitStudio.vue#L954-L961)走[通用 loadLog](https://github.com/code5m/browser-os/blob/7a54d2ea33e13439520c1397ae20428edd2be8fa/src/capabilities/git/ui/GitStudio.vue#L363-L376)，请求变成 `log`；[原生分支](https://github.com/code5m/browser-os/blob/7a54d2ea33e13439520c1397ae20428edd2be8fa/src-tauri/src/capabilities/git/studio.rs#L1081-L1113)仅对 `follow` 加 `--follow`。因此不能保证第二页继续追踪改名前的路径，且界面仍标「文件历史」。不是重做已有的哈希定位、分支筛选或跨页提交比较。
+  - 独立验收（NOT_RUN）：用临时仓库准备至少 52 笔相关提交，让改名卡在第 50/51 笔边界；打开文件历史并切前后页，核对改名前后的提交均可见、无重复，标明所用范围；切文件或退出回仓库 Log 后不串旧列表。仅只读，不改工作树、暂存或引用。执行人、验收人、完成时间：待认领/待验收。
