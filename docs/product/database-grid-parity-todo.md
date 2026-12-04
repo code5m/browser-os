@@ -181,3 +181,9 @@
 - [ ] DBUX-13/14 独立回归、真实数据库与安装版 GUI：NOT_RUN。
 
 仅上述提交覆盖范围禁止重复实施；保留未完成条目。未运行编译、测试、CI 或安装。
+
+## 2026-12-05 01:40 北京 · 未知事务的工具栏与恢复（dot）
+
+- [ ] **DBUX-04 补验收 · P1 · 交互 / UI · 重要性高 · 难度低：结果未知时，回滚按钮与实际可做操作一致。** [IDEA 手动事务工具栏](https://www.jetbrains.com/help/idea/data-editor-and-viewer.html)将提交和回滚与当前事务关联；[DBX Data Grid](https://dbxio.com/en/docs/data-grid)区分待保存和撤销。不据此断言竞品如何处理断线或提交回执丢失。
+  - **BrowserOS 源码：** [事务工具栏](https://github.com/code5m/browser-os/blob/dc3d9ba3ad41b06db5f006243cb29329b683ff91/src/capabilities/database/ui/DatabaseWorkspace.vue#L39-L42)对 `unknown` 禁用提交，却仍在会话 ID 存在、未忙时显示可回滚；确认后 [sessionAction / ensureSession](https://github.com/code5m/browser-os/blob/dc3d9ba3ad41b06db5f006243cb29329b683ff91/src/capabilities/database/state/useDatabaseStore.ts#L626-L641)经 [保守保护](https://github.com/code5m/browser-os/blob/dc3d9ba3ad41b06db5f006243cb29329b683ff91/src/capabilities/database/state/useDatabaseStore.ts#L546-L574)拒绝未知结果会话。这不是原生绕过，也未证实发生了数据库写入。[关会话](https://github.com/code5m/browser-os/blob/dc3d9ba3ad41b06db5f006243cb29329b683ff91/src/capabilities/database/state/useDatabaseStore.ts#L590-L606)保留 `unknown`，不会冒充回滚成功。
+  - **验收：** 对比三种独立夹具：①正常未提交事务允许显式回滚并显示真实回执；②可回滚的 `failed` 保留合法恢复入口；③提交回执无法判断的 `unknown`（分别有/无会话 ID）不出现误导性的可点击回滚、重提或自动重连写操作；短文案指向关闭旧会话并在独立只读会话核对。关闭、切页、回原页和最大化结果时不得把未知改为成功；状态和可用操作能用键盘/读屏发现。纯源码核对，未运行数据库、GUI、测试，NOT_RUN；不新增提交重试或权限，执行与复核人待登记。
