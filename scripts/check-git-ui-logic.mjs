@@ -293,6 +293,9 @@ ok(parseUnifiedPatch(patch, 3).truncated, "large patch bounded by row cap");
 ok(studioSource.includes('v-for="group in groups"') && studioSource.includes("selected.length"), "Git Studio grouped changes and explicit commit scope are visible");
 ok(studioSource.includes('preview.start_oid') && studioSource.includes('分支起点'), "branch creation preview displays the native pinned commit");
 ok(studioSource.includes('v-for="op in operationActions"') && studioSource.includes('unresolvedConflicts.length'), "only active operation actions and unresolved conflict count are displayed");
+ok(studioSource.includes('comparisonPins') && studioSource.includes('comparePinnedCommits') && studioSource.includes('clearComparisonPins()'),"cross-page comparison pins are separate from row selection and reset on repository change");
+ok(studioSource.includes("other:dateFilter.value?'date:'") && studioSource.includes('request!==logGeneration'),"history date is sent to native pagination and stale query results are ignored");
+ok(studioSource.includes("resizeHistoryByKey") && studioSource.includes("恢复布局尺寸"),"splitters expose keyboard resize and reset");
 ok(studioSource.includes('Stash 整仓') && studioSource.includes('不局限于已勾选文件'), "whole worktree stash scope is explicit before preview");
 ok(studioSource.includes('writeIdeaMetadata" type="checkbox" disabled') && studioSource.includes('indexEnabled" type="checkbox" disabled'), "not connected preferences cannot be mistaken for enabled functionality");
 

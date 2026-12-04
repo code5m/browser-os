@@ -45,6 +45,20 @@
 
 图解交付已完成（[4bc9dd8](https://github.com/code5m/browser-os/commit/4bc9dd81eed669eff891085fb99cf424f29063f7)），包括两张 SVG 与 22 项中文说明；不重绘、不重复立项。原始高保真 PNG 尚未补录。编译、测试、桌面、安装验证 NOT_RUN。
 
+
+## 增量实施记录：GITUX-04 / 05 / 08 / 10（2026-12-04）
+
+基线 `a7a4e0da14f754f1f37ff71fccf1d59891519615`，执行人 ChatGPT。原生读取仍经原有授权源与 git_studio_read；未新增命令、未扩大 ACL、未执行 Git 写操作测试、编译和 GUI（NOT_RUN）。
+
+| 编号 | 新增交付（禁止重复实施） | 剩余范围 |
+| --- | --- | --- |
+| GITUX-04 | 原生精确解析完整/唯一短哈希，区分歧义、未找到、非提交；与文本检索分流，其他筛选存在时明确要求清除 | 临时仓库短哈希、旧页、歧义和换仓验收 |
+| GITUX-05 | 作者包含条件、UTC 提交日期在原生分页前筛选；日期遍历不提前截断；增加请求代次防迟到回执 | 不同日期/作者、后页和 Git 版本兼容的原生与 GUI 验收 |
+| GITUX-08 | 既有四个分隔条键盘操作及恢复布局尺寸 | 窄窗口、折叠焦点与主题实测；不改原生 WebView 层级 |
+| GITUX-10 | 比较端点 A/B 独立于当前页和普通选行、右键固定，换仓清空；比较请求防迟到结果 | 51 笔以上的临时仓库及 GUI 验收 |
+
+源文件 GitStudio.vue、studio.rs、回归脚本 check-git-ui-logic.mjs。原生日期语义明确为 committer UTC；使用已有 StudioInput.other 的 log 分支专用 date: 参数，不改变 Tauri 命令签名。未承诺老版本 Git 支持 --since-as-filter；不支持时返回明确错误。
+
 ## 谁提出、谁完成
 
 时间统一为北京时间。历史条目的添加时间取该条目首次进入此文档的提交时间；「提出／整理人」标记本清单的提议整理者，不等同 Git 提交账号。后续按同一条目编号更新：代码已提交但未验收时，记录实际处理人和提交，不勾完成；验收通过后，再填写实际完成人、完成时间及验收证据。 优先级沿用清单定义：P0 先处理，P1 下一批，P2 后续。难度按改动和验收范围估为低／中／高；重要性按用户任务、数据准确性或合规影响估为低／中／高，是初评，不是排期承诺。
@@ -54,11 +68,11 @@
 | GITUX-01 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P0 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
 | GITUX-02 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 待完成 | — | — | — |
 | GITUX-03 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
-| GITUX-04 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 待完成 | — | — | — |
-| GITUX-05 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 待完成 | — | — | — |
+| GITUX-04 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
+| GITUX-05 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 高 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | GITUX-06 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |
 | GITUX-07 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 待完成 | — | — | — |
-| GITUX-08 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 待完成 | — | — | — |
+| GITUX-08 | dot | [2026-12-03 12:50:12](https://github.com/code5m/browser-os/commit/91c501eb9aaaa96aee708aabe951bfa76f112a2c) | P2 | 中 | 中 | 部分源码候选已提交；剩余范围见增量记录，禁止重复实施 | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | GITUX-09 | dot | [2026-12-03 13:12:13](https://github.com/code5m/browser-os/commit/7663509e5b27b386111694b3a74b4bf08c57badf) | P1 | 中 | 高 | 待完成 | — | — | — |
-| GITUX-10 | dot | [2026-12-03 13:39:29](https://github.com/code5m/browser-os/commit/ea8591b9daae42725a80319b336361dc0a9b6b90) | P2 | 中 | 中 | 待完成 | — | — | — |
+| GITUX-10 | dot | [2026-12-03 13:39:29](https://github.com/code5m/browser-os/commit/ea8591b9daae42725a80319b336361dc0a9b6b90) | P2 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT；本轮增量记录及同提交源码；验收 NOT_RUN |
 | GITUX-11 | dot | [2026-12-03 14:11:02](https://github.com/code5m/browser-os/commit/46c914326a39be124dc7703c1f2c6d4ea5fea36b) | P2 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | — | — | ChatGPT 源码候选 [8d40a12](https://github.com/code5m/browser-os/commit/8d40a12091455e8b6212ce8f7dee72e8e5569749)；验收 NOT_RUN |

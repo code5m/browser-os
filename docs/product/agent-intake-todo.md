@@ -29,7 +29,7 @@
 | GITUX-11 | 未接通的 .idea 元数据、Git 索引偏好禁用并说明，不影响现有暂存 | 验证 Log 位置及未发生 .idea 写入/后台索引；原生能力另行决策 | 仅审核/验收 |
 | DBUX-01 / 05 子项 | 查询失败保留原生效条件与旧结果（[1c23dc4](https://github.com/code5m/browser-os/commit/1c23dc4b1ae71b0c073c8102ba3fd6b578e1b55e)） | 独立审核、回归及 GUI 验收 | 仅审核/验收 |
 
-除已冻结范围和下方增量记录外，其余主项尚无本轮新增源码交付证据：DBUX-06；GITUX-02/04/05/07/08/09/10。保留原编号和待决策状态，已有基础能力不得重复建设。
+除已冻结范围和下方增量记录外，其余主项尚无本轮新增源码交付证据：DBUX-06；GITUX-02/07/09。保留原编号和待决策状态，已有基础能力不得重复建设。
 
 认领前读取最新固定分支 HEAD、本表、专项 TODO 和实现提交；禁止仅凭未勾选框重复派发。已提交范围只有在独立审核/验收发现真实缺陷，且登记复现、证据、影响、决定及限定修复范围后才可重新开放。部分交付父项只允许认领表列剩余范围，不重写已有实现。状态与专项责任表同步；主项最终结案仍须由维护者依据独立验收记录更新。
 
@@ -54,13 +54,13 @@
 | DBUX-10 | [新行单格恢复 DEFAULT；桌面及数据库结果待验收](database-grid-parity-todo.md) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本次源码候选） | 待指定 | 待指定 |
 | DBUX-11 | [对象树键盘导航](database-grid-parity-todo.md) | P1 | 中 | 中 | 源码候选已提交；已提交范围禁止重复实施，剩余范围见增量记录 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | GITUX-02 | [交互式 Rebase](git-ui-parity-todo.md) | P1 | 高 | 中 | 待决策 | — | 待指定 | 待指定 |
-| GITUX-04 | [哈希定位](git-ui-parity-todo.md) | P1 | 中 | 高 | 待决策 | — | 待指定 | 待指定 |
-| GITUX-05 | [跨页历史筛选](git-ui-parity-todo.md) | P1 | 中 | 高 | 待决策 | — | 待指定 | 待指定 |
+| GITUX-04 | [哈希定位](git-ui-parity-todo.md) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
+| GITUX-05 | [跨页历史筛选](git-ui-parity-todo.md) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | GITUX-06 | [Stash 整仓范围](git-ui-parity-todo.md) | P1 | 中 | 高 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本次源码候选） | 待指定 | 待指定 |
 | GITUX-07 | [提交检查](git-ui-parity-todo.md) | P2 | 中 | 中 | 待决策 | — | 待指定 | 待指定 |
-| GITUX-08 | [窄窗／键盘布局](git-ui-parity-todo.md) | P2 | 中 | 中 | 待决策 | — | 待指定 | 待指定 |
+| GITUX-08 | [窄窗／键盘布局](git-ui-parity-todo.md) | P2 | 中 | 中 | 部分源码候选已提交；剩余范围见增量记录，禁止重复实施 | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | GITUX-09 | [Push 提交明细](git-ui-parity-todo.md) | P1 | 中 | 高 | 待决策 | — | 待指定 | 待指定 |
-| GITUX-10 | [跨页比较端点](git-ui-parity-todo.md) | P2 | 中 | 中 | 待决策 | — | 待指定 | 待指定 |
+| GITUX-10 | [跨页比较端点](git-ui-parity-todo.md) | P2 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本轮源码候选） | 待指定 | 待指定 |
 | GITUX-11 | [未接通偏好禁用](git-ui-parity-todo.md) | P2 | 中 | 中 | 源码候选已提交；仅审核/验收（禁止重复实施） | ChatGPT（本次源码候选） | 待指定 | 待指定 |
 
 ## 界面专项实施说明（2026-12-04）
@@ -100,6 +100,20 @@
 | DBUX-11 | 当前连接对象树方向键、分组展开收起、Enter 打开数据、Space 查看结构；切换连接清筛选 | 完整 WAI-ARIA tree 焦点模型、两个同名对象和筛选清除的 GUI 验收 |
 
 实现：resultGrid.mjs、DatabaseOutput.vue、TableDataEditor.vue、useDatabaseStore.ts、DatabasePanel.vue，补充纯逻辑回归；不新增 Tauri 命令或扩大连接权限。父项保持开放；仅派发剩余范围或审核验收。
+
+
+## 增量实施记录：GITUX-04 / 05 / 08 / 10（2026-12-04）
+
+基线 `a7a4e0da14f754f1f37ff71fccf1d59891519615`，执行人 ChatGPT。原生读取仍经原有授权源与 git_studio_read；未新增命令、未扩大 ACL、未执行 Git 写操作测试、编译和 GUI（NOT_RUN）。
+
+| 编号 | 新增交付（禁止重复实施） | 剩余范围 |
+| --- | --- | --- |
+| GITUX-04 | 原生精确解析完整/唯一短哈希，区分歧义、未找到、非提交；与文本检索分流，其他筛选存在时明确要求清除 | 临时仓库短哈希、旧页、歧义和换仓验收 |
+| GITUX-05 | 作者包含条件、UTC 提交日期在原生分页前筛选；日期遍历不提前截断；增加请求代次防迟到回执 | 不同日期/作者、后页和 Git 版本兼容的原生与 GUI 验收 |
+| GITUX-08 | 既有四个分隔条键盘操作及恢复布局尺寸 | 窄窗口、折叠焦点与主题实测；不改原生 WebView 层级 |
+| GITUX-10 | 比较端点 A/B 独立于当前页和普通选行、右键固定，换仓清空；比较请求防迟到结果 | 51 笔以上的临时仓库及 GUI 验收 |
+
+源文件 GitStudio.vue、studio.rs、回归脚本 check-git-ui-logic.mjs。原生日期语义明确为 committer UTC；使用已有 StudioInput.other 的 log 分支专用 date: 参数，不改变 Tauri 命令签名。未承诺老版本 Git 支持 --since-as-filter；不支持时返回明确错误。
 
 ## 统筹与分派
 

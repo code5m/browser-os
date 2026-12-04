@@ -334,6 +334,36 @@ fn oid(root: &Path, revision: &str) -> Result<String, String> {
     }
     Ok(resolved.into())
 }
+// Distinguish object identity from free-text grep. Never resolve a short
+// hash through a potentially same-named ref or peel a tag to a different hash.
+fn exact_history_hash(root: &Path, prefix: &str) -> Result<String, String> {
+    if !(4..=64).contains(&prefix.len()) || !prefix.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("GIT_STUDIO_HASH_INVALID".into());
+    }
+    let prefix = prefix.to_ascii_lowercase();
+    let result = git(root, &["rev-parse", &format!("--disambiguate={prefix}")])?;
+    let objects = result.lines().filter(|v| !v.is_empty()).collect::<Vec<_>>();
+    let sha = match objects.as_slice() {
+        [] => return Err("GIT_STUDIO_HASH_NOT_FOUND".into()),
+        [sha] => *sha,
+        _ => return Err("GIT_STUDIO_HASH_AMBIGUOUS".into()),
+    };
+    if ![40,64].contains(&sha.len()) || !sha.starts_with(&prefix) ||
+        !sha.bytes().all(|b| b.is_ascii_hexdigit()) || git(root,&["cat-file","-t",sha])?.trim() != "commit" {
+        return Err("GIT_STUDIO_HASH_NOT_COMMIT".into());
+    }
+    Ok(sha.to_string())
+}
+fn history_date_bounds(value: &str) -> Result<(i64,i64), String> {
+    let raw = value.strip_prefix("date:").ok_or("GIT_STUDIO_DATE_INVALID")?;
+    if raw.len() != 10 || !raw.bytes().enumerate().all(|(i,b)| if i==4 || i==7 { b==b'-' } else { b.is_ascii_digit() }) {
+        return Err("GIT_STUDIO_DATE_INVALID".into());
+    }
+    let date=chrono::NaiveDate::parse_from_str(raw,"%Y-%m-%d").map_err(|_|"GIT_STUDIO_DATE_INVALID")?;
+    let start=date.and_hms_opt(0,0,0).ok_or("GIT_STUDIO_DATE_INVALID")?.and_utc().timestamp();
+    let end=date.and_hms_opt(23,59,59).ok_or("GIT_STUDIO_DATE_INVALID")?.and_utc().timestamp();
+    Ok((start,end))
+}
 fn status(root: &Path) -> Result<Vec<Value>, String> {
     let raw = git(
         root,
@@ -666,33 +696,55 @@ fn read(root: &Path, input: &StudioInput) -> Result<Value, String> {
             if skip > 50000 {
                 return Err("GIT_STUDIO_HISTORY_LIMIT".into());
             }
+            let search = input.search.as_deref().unwrap_or("");
+            if search.len()>200 || search.chars().any(|c| c.is_control()) { return Err("GIT_STUDIO_FILTER_INVALID".into()); }
+            let hash_prefix = if let Some(prefix)=search.strip_prefix("hash:") { Some(prefix) }
+                else if (7..=64).contains(&search.len()) && search.bytes().all(|b|b.is_ascii_hexdigit()) { Some(search) }
+                else { None };
+            let hash = if let Some(prefix)=hash_prefix {
+                if input.action!="log" || selected.is_some() || input.revision.is_some() || input.author.is_some() || input.other.is_some() || skip!=0 {
+                    return Err("GIT_STUDIO_HASH_CLEAR_FILTERS".into());
+                }
+                Some(exact_history_hash(root,prefix)?)
+            } else { None };
             let mut args = vec![
                 "log".into(),
                 "--topo-order".into(),
-                "--max-count=51".into(),
+                if hash.is_some() {"--max-count=1".into()}else{"--max-count=51".into()},
                 format!("--skip={skip}"),
-                "--format=%H%x1f%P%x1f%an%x1f%at%x1f%s%x1e".into(),
+                "--format=%H%x1f%P%x1f%an%x1f%at%x1f%ct%x1f%s%x1e".into(),
             ];
             if input.action == "follow" {
                 if selected.is_none() {
                     return Err("GIT_STUDIO_SELECT_FILE".into());
                 }
                 args.push("--follow".into());
-            } else if input.revision.is_none() {
+            } else if input.revision.is_none() && hash.is_none() {
                 // An explicit branch must restrict git log to that ref.
                 // --all combined with a revision unions other branch histories.
                 args.push("--all".into());
             }
-            for (flag, value) in [("--grep", &input.search), ("--author", &input.author)] {
-                if let Some(value) = value {
-                    if value.len() > 200 || value.chars().any(|c| c.is_control()) {
-                        return Err("GIT_STUDIO_FILTER_INVALID".into());
+            if hash.is_none() {
+                let text=search.strip_prefix("text:").unwrap_or(search);
+                for (flag, value) in [("--grep", Some(text).filter(|s|!s.is_empty())), ("--author", input.author.as_deref())] {
+                    if let Some(value) = value {
+                        if value.len() > 200 || value.chars().any(|c| c.is_control()) {
+                            return Err("GIT_STUDIO_FILTER_INVALID".into());
+                        }
+                        args.push("--fixed-strings".into());
+                        args.push(format!("{flag}={value}"));
                     }
-                    args.push("--fixed-strings".into());
-                    args.push(format!("{flag}={value}"));
+                }
+                if let Some(date) = input.other.as_deref() {
+                    let (start,end)=history_date_bounds(date)?;
+                    // --since-as-filter walks the whole reachable history, unlike
+                    // --since's traversal cutoff on non-monotonic commit dates.
+                    args.push(format!("--since-as-filter=@{start}"));
+                    args.push(format!("--until=@{end}"));
                 }
             }
-            if let Some(revision) = &input.revision {
+            if let Some(sha)=&hash { args.push(sha.clone()); }
+            else if let Some(revision) = &input.revision {
                 args.push(oid(root, revision)?);
             }
             args.push("--".into());
@@ -703,7 +755,7 @@ fn read(root: &Path, input: &StudioInput) -> Result<Value, String> {
             if out.code != 0 {
                 return Err("GIT_STUDIO_LOG_FAILED".into());
             }
-            let mut entries=out.text.split('\x1e').filter(|r|!r.trim().is_empty()).map(|r|{let parts=r.trim_start_matches('\n').splitn(5,'\x1f').collect::<Vec<_>>();if parts.len()!=5{return Err("GIT_STUDIO_LOG_FORMAT".to_string());}Ok(json!({"oid":parts[0],"parents":parts[1].split_whitespace().collect::<Vec<_>>(),"author":parts[2],"time":parts[3].parse::<i64>().unwrap_or(0),"summary":parts[4]}))}).collect::<Result<Vec<_>,String>>()?;
+            let mut entries=out.text.split('\x1e').filter(|r|!r.trim().is_empty()).map(|r|{let parts=r.trim_start_matches('\n').splitn(6,'\x1f').collect::<Vec<_>>();if parts.len()!=6{return Err("GIT_STUDIO_LOG_FORMAT".to_string());}Ok(json!({"oid":parts[0],"parents":parts[1].split_whitespace().collect::<Vec<_>>(),"author":parts[2],"time":parts[3].parse::<i64>().unwrap_or(0),"committer_time":parts[4].parse::<i64>().unwrap_or(0),"summary":parts[5]}))}).collect::<Result<Vec<_>,String>>()?;
             let ref_output = git(
                 root,
                 &[
@@ -728,9 +780,12 @@ fn read(root: &Path, input: &StudioInput) -> Result<Value, String> {
                     entry["refs"] = json!(refs_by_oid.get(oid).cloned().unwrap_or_default());
                 }
             }
+            if let Some(sha)=hash.as_deref() {
+                if entries.len()!=1 || entries[0]["oid"].as_str()!=Some(sha) { return Err("GIT_STUDIO_HASH_NOT_FOUND".into()); }
+            }
             let more = entries.len() > 50;
             entries.truncate(50);
-            Ok(json!({"commits":entries,"has_more":more}))
+            Ok(json!({"commits":entries,"has_more":more,"exact_hash":hash.is_some()}))
         }
         "compare" => {
             let before = oid(root, input.revision.as_deref().unwrap_or("HEAD"))?;
@@ -1788,6 +1843,27 @@ mod tests {
         .unwrap();
         assert_ne!(output.code, 0);
         assert!(!output.stderr.is_empty());
+    }
+    #[test]
+    fn history_hash_targets_commit_identity_and_rejects_invalid_or_filtered_lookup() {
+        let root=fixture();
+        let head=oid(&root,"HEAD").unwrap();
+        assert_eq!(exact_history_hash(&root,&head[..8]).unwrap(),head);
+        assert_eq!(exact_history_hash(&root,"-option").unwrap_err(),"GIT_STUDIO_HASH_INVALID");
+        let input=StudioInput {action:"log".into(),search:Some(format!("hash:{}",head)),..Default::default()};
+        let result=read(&root,&input).unwrap();
+        assert_eq!(result["commits"][0]["oid"].as_str(),Some(head.as_str()));
+        assert_eq!(result["has_more"],false);
+        let restricted=StudioInput {revision:Some("HEAD".into()),..input};
+        assert_eq!(read(&root,&restricted).unwrap_err(),"GIT_STUDIO_HASH_CLEAR_FILTERS");
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn history_date_validation_is_strict_and_utc_bounded() {
+        let (start,end)=history_date_bounds("date:2026-12-04").unwrap();
+        assert_eq!(end-start,86399);
+        assert!(history_date_bounds("date:2026-02-30").is_err());
+        assert!(history_date_bounds("--all").is_err());
     }
     #[test]
     fn reset_requires_valid_mode_and_explicit_hard_ack() {

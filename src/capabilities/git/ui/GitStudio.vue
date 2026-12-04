@@ -34,6 +34,9 @@ const conflictLine = ref(0);
 const diffMode = ref('split'), selectedLines = ref<number[]>([]);
 const commits = ref<any[]>([]), offset = ref(0), hasMore = ref(false), search = ref(''), author = ref(''), pathFilter = ref(''), revision = ref('');
 const dateFilter = ref('');
+const exactHashResult=ref(false);
+let logGeneration=0;
+const comparisonPins=ref<[string,string]>(['','']);
 const logSelection = ref(''), blame = ref<any[]>([]), rawDetail = ref('');
 const commitActionMenu = ref<{commit:any;x:number;y:number}|null>(null);
 const menuTrigger = ref<HTMLElement|null>(null);
@@ -81,8 +84,7 @@ const historyLayoutStyle = computed(() => ({
 }));
 const selectedCommit = computed(() => commits.value.find(commit => commit.oid === logSelection.value));
 const historyAuthors = computed(() => [...new Set(commits.value.map(commit => String(commit.author || '')).filter(Boolean))].sort());
-const historyDates = computed(() => [...new Set(commits.value.map(commit => new Date(commit.time * 1000).toLocaleDateString()).filter(Boolean))]);
-const visibleCommits = computed(() => dateFilter.value ? commits.value.filter(commit => new Date(commit.time * 1000).toLocaleDateString() === dateFilter.value) : commits.value);
+const visibleCommits = computed(() => commits.value);
 function graphIndex(oid:string) { return Math.max(0,commits.value.findIndex(commit => commit.oid === oid)); }
 const visibleCommitFiles = computed(() => {
   const needle = commitFileFilter.value.trim().toLowerCase();
@@ -243,7 +245,7 @@ const labels:Record<string,string> = {init:'创建 Git 仓库',stage:'暂存',un
 const friendly = (value:unknown) => {
   const text=redactSecrets(value).slice(0,300);
   errorCode.value=text;
-  const hints:Record<string,string>={GIT_STUDIO_OPERATION_IN_PROGRESS_USE_CONTINUE:'仓库正在合并、变基或挑选提交；请使用对应的继续操作，不能部分提交。',GIT_STUDIO_CHANGED_SINCE_PREVIEW:'预览后仓库已变化，请刷新并重新预览。',GIT_STUDIO_READ_BASIS_CHANGED:'文件自读取后已变化，请重新读取，不能覆盖较新的改动。',GIT_STUDIO_CLEAN_WORKTREE_REQUIRED:'工作区有改动或未完成操作，请先提交、保存暂存架或解决冲突。',GIT_STUDIO_SELECT_STAGED_FILES:'请勾选已暂存的文件；提交不会自动包含未暂存改动。',GIT_STUDIO_SELECT_PATHS:'请明确勾选需要操作的文件。',GIT_STUDIO_PREMERGE_NOT_EXECUTED:'完整验收未实际执行，不能合并。',GIT_STUDIO_CI_NOT_PASSED:'CI 缺失、运行中或未全部通过，不能合并。',GIT_STUDIO_GITHUB_AUTH_OR_API_FAILED:'请先在系统中完成 gh 登录，并确认有仓库权限。',GIT_STUDIO_BINARY_FILE:'二进制文件不支持文本编辑。',GIT_STUDIO_REPOSITORY_BUSY:'同一仓库已有操作在运行。'};
+  const hints:Record<string,string>={GIT_STUDIO_OPERATION_IN_PROGRESS_USE_CONTINUE:'仓库正在合并、变基或挑选提交；请使用对应的继续操作，不能部分提交。',GIT_STUDIO_CHANGED_SINCE_PREVIEW:'预览后仓库已变化，请刷新并重新预览。',GIT_STUDIO_READ_BASIS_CHANGED:'文件自读取后已变化，请重新读取，不能覆盖较新的改动。',GIT_STUDIO_CLEAN_WORKTREE_REQUIRED:'工作区有改动或未完成操作，请先提交、保存暂存架或解决冲突。',GIT_STUDIO_SELECT_STAGED_FILES:'请勾选已暂存的文件；提交不会自动包含未暂存改动。',GIT_STUDIO_SELECT_PATHS:'请明确勾选需要操作的文件。',GIT_STUDIO_PREMERGE_NOT_EXECUTED:'完整验收未实际执行，不能合并。',GIT_STUDIO_CI_NOT_PASSED:'CI 缺失、运行中或未全部通过，不能合并。',GIT_STUDIO_GITHUB_AUTH_OR_API_FAILED:'请先在系统中完成 gh 登录，并确认有仓库权限。',GIT_STUDIO_BINARY_FILE:'二进制文件不支持文本编辑。',GIT_STUDIO_REPOSITORY_BUSY:'同一仓库已有操作在运行。',GIT_STUDIO_HASH_INVALID:'哈希必须为 4–64 位十六进制。',GIT_STUDIO_HASH_NOT_FOUND:'当前授权仓库未找到该提交。',GIT_STUDIO_HASH_AMBIGUOUS:'短哈希不唯一，请输入更长的哈希。',GIT_STUDIO_HASH_NOT_COMMIT:'该哈希不是提交对象。',GIT_STUDIO_HASH_CLEAR_FILTERS:'精确哈希定位作用于当前授权仓库；请先清除分支、作者、日期和路径筛选。文件历史请先返回仓库 Log。',GIT_STUDIO_DATE_INVALID:'请输入有效的 UTC 日期。'};
   return hints[text] || ({GIT_STUDIO_REPOSITORY_MISSING:'当前路径不是 Git 仓库。',GIT_STUDIO_PATH_INVALID:'仓库路径无效。',GIT_STUDIO_ROOT_MISSING:'仓库目录不存在。'} as Record<string,string>)[text] || text;
 };
 function currentSource() {
@@ -296,8 +298,19 @@ async function openRebasedShelf() {
   try { const data=await read({action:'stash'});if(data)stashes.value=data.text.trim().split('\n').filter(Boolean).map((row:string)=>row.split('\t')); }
   catch(e) { error.value=friendly(e); }
 }
-async function loadLog(next=offset.value){if(!source.value)return;offset.value=next;selectedCommitOids.value=[];logSelection.value='';commitFiles.value=[];commitFileFilter.value='';commitFilePath.value='';rawDetail.value='';historicalContent.value='';historicalContentLoading.value=false;selectedParent.value='';compareFiles.value=[];compareFilePath.value='';detailGeneration++;try{const paths=pathFilter.value.trim()?[pathFilter.value.trim()]:scope.value?[scope.value]:[];const data=await read({action:'log',offset:next,search:search.value||null,author:author.value||null,revision:revision.value||null,paths});if(data){commits.value=data.commits;hasMore.value=data.has_more;}}catch(e){error.value=friendly(e);}}
-function clearHistoryFilters(){search.value='';author.value='';if(!fileHistoryContext.value)pathFilter.value='';void loadLog(0);}
+async function loadLog(next=offset.value){
+  if(!source.value)return;
+  const request=++logGeneration;
+  selectedCommitOids.value=[];logSelection.value='';commitFiles.value=[];commitFileFilter.value='';commitFilePath.value='';rawDetail.value='';historicalContent.value='';historicalContentLoading.value=false;selectedParent.value='';compareFiles.value=[];compareFilePath.value='';detailGeneration++;
+  commits.value=[];hasMore.value=false;exactHashResult.value=false;error.value='';
+  try{
+    const paths=pathFilter.value.trim()?[pathFilter.value.trim()]:scope.value?[scope.value]:[];
+    const data=await read({action:'log',offset:next,search:search.value.trim()||null,author:author.value.trim()||null,revision:revision.value||null,other:dateFilter.value?'date:'+dateFilter.value:null,paths});
+    if(request!==logGeneration||!data)return;
+    offset.value=next;commits.value=data.commits;hasMore.value=data.has_more;exactHashResult.value=data.exact_hash===true;
+  }catch(e){if(request===logGeneration)error.value=friendly(e);}
+}
+function clearHistoryFilters(){search.value='';author.value='';dateFilter.value='';if(!fileHistoryContext.value)pathFilter.value='';void loadLog(0);}
 function clearAllHistoryFilters(){search.value='';author.value='';dateFilter.value='';revision.value='';if(!fileHistoryContext.value)pathFilter.value='';void loadLog(0);}
 async function selectBranchFromTree(name:string) {
   if(blocked.value)return;
@@ -342,6 +355,16 @@ function handleCommitSelection(event: MouseEvent, commit:any, index:number) {
   }
   void selectCommit(commit.oid, false, true);
 }
+function pinComparison(side:0|1,oid:string){
+  if(!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(oid))return;
+  const next:[string,string]=[...comparisonPins.value];next[side]=oid;comparisonPins.value=next;closeCommitActionMenu();
+}
+function clearComparisonPins(){comparisonPins.value=['',''];}
+async function comparePinnedCommits(){
+  const [left,right]=comparisonPins.value;
+  if(blocked.value||!left||!right||left===right)return;
+  compareLeft.value=left;compareRight.value=right;await loadComparison();
+}
 async function compareSelectedCommits() {
   if (selectedCommitOids.value.length !== 2 || blocked.value) return;
   compareLeft.value = selectedCommitOids.value[0];
@@ -381,6 +404,22 @@ async function selectCommitParent(parent:string) {
   await selectCommit(logSelection.value, false, true);
   if (selectedPath && commitFiles.value.some(item => item.path === selectedPath)) await selectCommitFile(selectedPath);
 }
+function resizeHistoryByKey(kind:'inspector'|'bottom'|'left'|'right',event:KeyboardEvent){
+  const vertical=kind==='bottom';
+  if(!['Home','End',...(vertical?['ArrowUp','ArrowDown']:['ArrowLeft','ArrowRight'])].includes(event.key))return;
+  event.preventDefault();event.stopPropagation();
+  const delta=(event.key==='ArrowRight'||event.key==='ArrowUp'?16:-16)*(kind==='right'?-1:1);
+  const clamp=(value:number,min:number,max:number)=>Math.max(min,Math.min(max,value));
+  if(kind==='inspector'){historyInspectorWidth.value=event.key==='Home'?260:event.key==='End'?520:clamp(historyInspectorWidth.value+delta,260,520);return;}
+  if(kind==='bottom'){historyBottomHeight.value=event.key==='Home'?180:event.key==='End'?620:clamp(historyBottomHeight.value+delta,180,620);return;}
+  const container=(event.currentTarget as HTMLElement).closest('.history-layout') as HTMLElement|null;
+  const width=container?.getBoundingClientRect().width||1200;
+  const other=kind==='left'?(gitInspectorOpen.value?rebasedRightWidth.value:0):(gitFilesOpen.value?rebasedLeftWidth.value:0);
+  const control=kind==='left'?rebasedLeftWidth:rebasedRightWidth;
+  const max=Math.max(240,width-other-390);
+  control.value=event.key==='Home'?240:event.key==='End'?max:clamp(control.value+delta,240,max);
+}
+function resetHistorySizes(){historyInspectorWidth.value=330;historyBottomHeight.value=260;rebasedLeftWidth.value=300;rebasedRightWidth.value=350;}
 function beginHistoryResize(kind:'inspector'|'bottom', event:PointerEvent) {
   if (event.button !== 0) return;
   event.preventDefault();
@@ -470,7 +509,16 @@ function prepareReset(commit:any) {
   const acknowledgement = resetMode.value === 'hard' ? 'I_UNDERSTAND_HARD_RESET' : undefined;
   void prepare('reset', {revision: commit.oid, target: commit.oid, other: resetMode.value, message: acknowledgement});
 }
-async function loadComparison(path=''){if(!compareLeft.value.trim()||!compareRight.value.trim())return;try{const data=await read({action:'compare',revision:compareLeft.value.trim(),other:compareRight.value.trim(),paths:path?[path]:[]});if(data){commitFilePath.value='';logSelection.value='';compareFilePath.value=path;compareFiles.value=path?compareFiles.value:(data.files||[]);rawDetail.value=data.patch;}}catch(e){error.value=friendly(e);}}
+async function loadComparison(path=''){
+  const left=compareLeft.value.trim(),right=compareRight.value.trim(),gen=++detailGeneration;
+  if(!left||!right)return;
+  try{
+    const data=await read({action:'compare',revision:left,other:right,paths:path?[path]:[]});
+    if(data&&gen===detailGeneration&&left===compareLeft.value.trim()&&right===compareRight.value.trim()){
+      commitFilePath.value='';logSelection.value='';compareFilePath.value=path;compareFiles.value=path?compareFiles.value:(data.files||[]);rawDetail.value=data.patch;
+    }
+  }catch(e){if(gen===detailGeneration)error.value=friendly(e);}
+}
 async function compare(){compareLeft.value='HEAD';compareRight.value=branchTarget.value;await loadComparison();}
 async function compareCommits(){await loadComparison();}
 function applyConflictLine(side:'ours'|'theirs', index:number) {
@@ -571,7 +619,8 @@ function handleCommitMenuPointer(event: PointerEvent) {
 // Repository-bound targets and displayed results must never follow a new source.
 // Invalidate synchronously so an action in the same event cannot reuse old state.
 function resetSourceContext() {
-  generation++; detailGeneration++;
+  generation++; detailGeneration++; logGeneration++;
+  clearComparisonPins();search.value='';author.value='';dateFilter.value='';exactHashResult.value=false;
   void cancelPreview(); previewSource='';
   pane.value=defaultPane();
   info.value=null; selected.value=[]; activeFile.value=''; patch.value=''; selectedParent.value=''; remoteOperation.value={action:'',phase:'idle',message:''};
@@ -654,6 +703,7 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
   <template v-else-if="pane==='log'">
     <div v-if="commitActionMenu" class="commit-action-menu" role="menu" aria-label="提交操作" :style="{left:`${commitActionMenu.x}px`,top:`${commitActionMenu.y}px`}">
       <button role="menuitem" @click="compareCommitToLocal(commitActionMenu.commit)">与工作区比较</button>
+      <button role="menuitem" @click="pinComparison(0,commitActionMenu.commit.oid)">固定为比较端点 A</button><button role="menuitem" @click="pinComparison(1,commitActionMenu.commit.oid)">固定为比较端点 B</button>
       <button role="menuitem" :disabled="blocked||preview" @click="prepareCommitAction('cherry_pick',commitActionMenu.commit)">挑选此提交</button>
       <button role="menuitem" :disabled="blocked||preview" @click="prepareCommitAction('revert',commitActionMenu.commit)">撤销此提交</button>
       <button role="menuitem" :disabled="blocked||preview" @click="prepareReset(commitActionMenu.commit)">Reset 到此提交（{{resetMode}}）</button>
@@ -698,9 +748,9 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
         </template>
         <template v-else><p class="hint">从下方历史选择提交；提交详情和变更文件会固定显示在这里。</p></template>
       </aside>
-      <div v-if="rebasedLayout && gitFilesOpen" class="rebased-column-splitter rebased-left-splitter" role="separator" aria-label="调整 Commit 与 Log 宽度" aria-orientation="vertical" @pointerdown="beginRebasedResize('left',$event)"/>
-      <div v-if="rebasedLayout && gitInspectorOpen" class="rebased-column-splitter rebased-right-splitter" role="separator" aria-label="调整 Log 与文件树宽度" aria-orientation="vertical" @pointerdown="beginRebasedResize('right',$event)"/>
-      <div v-show="gitInspectorOpen" class="history-vertical-splitter" role="separator" aria-label="调整提交详情宽度" aria-orientation="vertical" @pointerdown="beginHistoryResize('inspector',$event)"/>
+      <div v-if="rebasedLayout && gitFilesOpen" class="rebased-column-splitter rebased-left-splitter" role="separator" tabindex="0" aria-label="调整 Commit 与 Log 宽度" aria-orientation="vertical" :aria-valuenow="rebasedLeftWidth" @keydown="resizeHistoryByKey('left',$event)" @pointerdown="beginRebasedResize('left',$event)"/>
+      <div v-if="rebasedLayout && gitInspectorOpen" class="rebased-column-splitter rebased-right-splitter" role="separator" tabindex="0" aria-label="调整 Log 与文件树宽度" aria-orientation="vertical" :aria-valuenow="rebasedRightWidth" @keydown="resizeHistoryByKey('right',$event)" @pointerdown="beginRebasedResize('right',$event)"/>
+      <div v-show="gitInspectorOpen" class="history-vertical-splitter" role="separator" tabindex="0" aria-label="调整提交详情宽度" aria-orientation="vertical" :aria-valuenow="historyInspectorWidth" @keydown="resizeHistoryByKey('inspector',$event)" @pointerdown="beginHistoryResize('inspector',$event)"/>
       <main class="detail history-editor-pane" aria-label="文件编辑和差异预览">
         <header class="history-editor-toolbar"><button v-if="commitFilePath||rebasedWorktreePath||rebasedShelf&&stashTarget" @click="commitFilePath='';rebasedWorktreePath='';stashTarget=''">← 返回 Log</button><strong>{{rebasedWorktreePath||commitFilePath||rebasedShelf&&stashTarget||'选择提交和文件'}}</strong><span class="grow"/><template v-if="commitFilePath"><button @click="historyEditorCollapsed=!historyEditorCollapsed">{{historyEditorCollapsed?'展开编辑器':'折叠编辑器'}}</button><button :disabled="historicalDiffMode==='file'" :title="historicalDiffMode==='file'?'切换到并排 Diff 后可筛选变更区域':''" @click="historyOnlyChanges=!historyOnlyChanges">{{historyOnlyChanges?'显示全部内容':'只显示变更区域'}}</button><select v-model="historicalDiffMode" aria-label="历史文件预览方式"><option value="file">文件编辑器</option><option value="split">并排 Diff</option><option value="patch">统一 Patch</option></select></template></header>
         <section v-if="rebasedWorktreePath" class="history-editor" aria-label="工作区文件差异"><GitHistoryDiff :patch="patch" :after-content="(staged ? file?.index : file?.worktree) || ''" :only-changes="historyOnlyChanges" :before-label="staged ? 'HEAD' : '暂存区'" :after-label="staged ? '暂存区' : '工作区'"/></section>
@@ -716,7 +766,7 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
           </template>
         </section>
       </main>
-      <div class="history-horizontal-splitter" role="separator" aria-label="调整分支和历史高度" aria-orientation="horizontal" @pointerdown="beginHistoryResize('bottom',$event)"/>
+      <div class="history-horizontal-splitter" role="separator" tabindex="0" aria-label="调整分支和历史高度" aria-orientation="horizontal" :aria-valuenow="historyBottomHeight" @keydown="resizeHistoryByKey('bottom',$event)" @pointerdown="beginHistoryResize('bottom',$event)"/>
       <section class="history-bottom" :class="{'rebased-history':rebasedLayout}" aria-label="分支和提交历史">
         <aside v-if="rebasedLayout" v-show="gitFilesOpen" id="git-file-pane" class="rebased-commit-panel" aria-label="提交与暂存架">
           <div class="rebased-panel-tabs"><button :aria-pressed="!rebasedShelf" @click="rebasedShelf=false">Commit</button><button :aria-pressed="rebasedShelf" @click="openRebasedShelf">Stash 整仓</button></div>
@@ -739,16 +789,18 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
           <main class="history-log" aria-label="分支提交历史">
           <div class="rebased-log-tabs" role="tablist" aria-label="历史编辑区"><button role="tab" aria-selected="true">⑂ Log: {{revision||'HEAD'}}</button><span class="grow"/><button class="rebased-log-menu" aria-label="历史选项" @click="settingsOpen=!settingsOpen">⋮</button></div>
           <form class="filters rebased-history-filters" @submit.prevent="loadLog(0)">
-            <input ref="historySearchInput" v-model="search" placeholder="Text or hash" aria-label="提交说明或哈希"/>
+            <input ref="historySearchInput" v-model="search" placeholder="说明 / hash:短哈希 / 完整哈希" aria-label="提交说明或精确哈希"/>
             <div class="history-branch-filter"><button type="button" :aria-expanded="historyBranchFilterOpen" @click="historyBranchFilterOpen=!historyBranchFilterOpen">Branch: {{revision||'HEAD'}} {{revision?'×':'⌄'}}</button><div v-if="historyBranchFilterOpen" class="history-filter-menu"><button type="button" @click="selectBranchFromTree('')">HEAD / 全部分支</button><button v-for="name in [...localRefs,...remoteRefs]" :key="name" type="button" :aria-pressed="revision===name" :title="isLocalBranch(name)?'点击筛选历史；右键打开分支操作':'远程引用只读；点击筛选历史'" @click="selectBranchFromTree(name)" @contextmenu="openBranchActionMenu($event,name)">{{name}}{{name===info.branch?' · HEAD':''}}</button><div class="history-branch-actions"><input v-model="branchTarget" placeholder="目标分支" aria-label="分支操作目标"/><button type="button" :disabled="blocked||preview||!branchTarget.trim()" @click="prepare('branch_create')">新建</button><button type="button" :disabled="blocked||preview||!canCheckoutBranch(branchTarget.trim())" @click="prepare('checkout')">切换</button><button type="button" :disabled="blocked||preview||!branchTarget.trim()" @click="prepare('merge')">Merge</button><button type="button" :disabled="blocked||preview||!branchTarget.trim()" @click="prepare('rebase')">Rebase</button><button type="button" :disabled="blocked||preview||!canDeleteBranch(branchTarget.trim())" @click="prepare('branch_delete')">删除已合并分支</button></div></div></div>
-            <select v-model="author" aria-label="筛选作者" @change="loadLog(0)"><option value="">User</option><option v-for="name in historyAuthors" :key="name" :value="name">{{name}}</option></select>
-            <select v-model="dateFilter" aria-label="筛选日期"><option value="">Date</option><option v-for="date in historyDates" :key="date" :value="date">{{date}}</option></select>
+            <input v-model="author" list="git-history-authors" placeholder="全历史作者（包含）" aria-label="筛选全历史作者"/><datalist id="git-history-authors"><option v-for="name in historyAuthors" :key="name" :value="name"/></datalist>
+            <label>提交日期 UTC <input type="date" v-model="dateFilter" aria-label="全历史提交日期 UTC" @change="loadLog(0)"/></label>
             <input v-model="pathFilter" :disabled="blocked||Boolean(fileHistoryContext)" :title="fileHistoryContext?'文件历史路径已锁定':''" placeholder="Paths…" aria-label="按路径筛选历史"/>
             <button :disabled="blocked">检索</button><button type="button" :disabled="blocked||(!search&&!author&&!pathFilter&&!dateFilter&&!revision)" @click="clearAllHistoryFilters">清空</button>
           </form>
+          <p class="hint">作者与提交日期在原生历史查询中先筛选再分页。精确哈希定位当前授权仓库，需清除其他筛选；以 text: 开头强制按说明搜索。</p>
+          <section class="toolbar git-comparison-pins" aria-label="跨页比较端点"><span>A: {{comparisonPins[0]?.slice(0,12)||'未选'}}</span><span>B: {{comparisonPins[1]?.slice(0,12)||'未选'}}</span><button type="button" :disabled="blocked||!logSelection" @click="pinComparison(0,logSelection)">当前为 A</button><button type="button" :disabled="blocked||!logSelection" @click="pinComparison(1,logSelection)">当前为 B</button><button type="button" :disabled="blocked||!comparisonPins[0]||!comparisonPins[1]||comparisonPins[0]===comparisonPins[1]" @click="comparePinnedCommits">比较固定端点</button><button type="button" @click="clearComparisonPins">清除端点</button><button type="button" @click="resetHistorySizes">恢复布局尺寸</button></section>
           <p v-if="fileHistoryContext" class="history-context"><strong>文件历史</strong> · {{fileHistoryContext}} <button @click="returnToRepositoryHistory">返回仓库 Log</button></p><p v-else>历史：{{revision||'全部分支'}}<span v-if="selectedCommitOids.length" class="selection-count"> · 已选 {{selectedCommitOids.length}} 条</span></p><section v-if="compareFiles.length" class="compare-file-list" aria-label="比较变更文件"><strong>比较变更文件（{{compareFiles.length}}）</strong><button v-for="item in compareFiles" :key="item.status+item.path" class="compare-file" :class="{active:compareFilePath===item.path}" @click="loadComparison(item.path)"><b>{{item.status}}</b> {{item.path}}</button></section>
-          <button v-for="commit in visibleCommits" :key="commit.oid" class="commit rebased-commit-row" :class="{active:logSelection===commit.oid,selected: selectedCommitOids.includes(commit.oid)}" :aria-selected="selectedCommitOids.includes(commit.oid)" aria-haspopup="menu" :aria-expanded="commitActionMenu?.commit?.oid===commit.oid" @click="handleCommitSelection($event,commit,graphIndex(commit.oid))" @contextmenu="openCommitActionMenu($event,commit)"><svg viewBox="0 0 150 32" aria-hidden="true"><line v-for="lane in graph[graphIndex(commit.oid)]?.through||[]" :key="lane" :x1="10+lane*14" y1="0" :x2="10+lane*14" y2="32" stroke="currentColor"/><line v-for="(lane,i) in graph[graphIndex(commit.oid)]?.parentLanes||[]" :key="'p'+i" :x1="10+(graph[graphIndex(commit.oid)]?.lane||0)*14" y1="16" :x2="10+lane*14" y2="32" stroke="currentColor"/><circle :cx="10+(graph[graphIndex(commit.oid)]?.lane||0)*14" cy="16" r="4" fill="currentColor"/></svg><span class="commit-subject">{{commit.summary}}<template v-if="commit.refs?.length"> <em v-for="ref in commit.refs" :key="ref" class="ref-badge">{{ref}}</em></template></span><span class="commit-author">{{commit.author}}</span><time class="commit-time">{{new Date(commit.time*1000).toLocaleString()}}</time></button>
-          <p v-if="!commits.length&&!loading">没有符合条件的提交。</p><div class="toolbar"><button :disabled="blocked||offset===0" @click="loadLog(Math.max(0,offset-50))">上一页</button><span>{{Math.floor(offset/50)+1}}</span><button :disabled="blocked||!hasMore" @click="loadLog(offset+50)">下一页</button><button :disabled="blocked||selectedCommitOids.length!==2" @click="compareSelectedCommits">比较选中提交</button><button :disabled="blocked||preview||!logSelection" @click="prepare('cherry_pick',{target:logSelection})">挑选选中提交</button></div>
+          <button v-for="commit in visibleCommits" :key="commit.oid" class="commit rebased-commit-row" :class="{active:logSelection===commit.oid,selected: selectedCommitOids.includes(commit.oid)}" :aria-selected="selectedCommitOids.includes(commit.oid)" aria-haspopup="menu" :aria-expanded="commitActionMenu?.commit?.oid===commit.oid" @click="handleCommitSelection($event,commit,graphIndex(commit.oid))" @contextmenu="openCommitActionMenu($event,commit)"><svg viewBox="0 0 150 32" aria-hidden="true"><line v-for="lane in graph[graphIndex(commit.oid)]?.through||[]" :key="lane" :x1="10+lane*14" y1="0" :x2="10+lane*14" y2="32" stroke="currentColor"/><line v-for="(lane,i) in graph[graphIndex(commit.oid)]?.parentLanes||[]" :key="'p'+i" :x1="10+(graph[graphIndex(commit.oid)]?.lane||0)*14" y1="16" :x2="10+lane*14" y2="32" stroke="currentColor"/><circle :cx="10+(graph[graphIndex(commit.oid)]?.lane||0)*14" cy="16" r="4" fill="currentColor"/></svg><span class="commit-subject"><code class="commit-sha">{{commit.oid.slice(0,9)}}</code> {{commit.summary}}<template v-if="commit.refs?.length"> <em v-for="ref in commit.refs" :key="ref" class="ref-badge">{{ref}}</em></template></span><span class="commit-author">{{commit.author}}</span><time class="commit-time" :title="'作者时间：'+new Date(commit.time*1000).toLocaleString()">{{new Date((commit.committer_time??commit.time)*1000).toISOString().slice(0,16).replace('T',' ')}} UTC</time></button>
+          <p v-if="exactHashResult&&!loading" role="status">已精确定位提交对象。</p><p v-if="!commits.length&&!loading&&!error">没有符合条件的提交。</p><div class="toolbar"><button :disabled="blocked||exactHashResult||offset===0" @click="loadLog(Math.max(0,offset-50))">上一页</button><span>{{Math.floor(offset/50)+1}}</span><button :disabled="blocked||!hasMore" @click="loadLog(offset+50)">下一页</button><button :disabled="blocked||selectedCommitOids.length!==2" @click="compareSelectedCommits">比较选中提交</button><button :disabled="blocked||preview||!logSelection" @click="prepare('cherry_pick',{target:logSelection})">挑选选中提交</button></div>
         </main>
       </section>
     </template>
@@ -880,4 +932,7 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
 .git-studio.git-inspector-folded .history-vertical-splitter{display:none!important}
 .history-layout{grid-template-columns:var(--git-history-inspector-width) var(--git-inspector-divider,7px) minmax(0,1fr)}
 @media(max-width:800px){.git-disclosure-hint{display:none}.git-disclosure-bar{gap:4px}.git-disclosure-bar button{padding:4px 6px}}
+.git-studio [role=separator]:focus-visible{outline:2px solid #5198ee;outline-offset:-2px}
+.commit-sha{font-size:11px;color:inherit;opacity:.75}
+.git-comparison-pins{font-size:11px;flex-wrap:wrap}
 </style>
