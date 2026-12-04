@@ -220,7 +220,7 @@ fn process(
 ) -> Result<Output, String> {
     process_with_receipts(root,program,args,input,index,cancel,false,None)
 }
-struct InteractiveRebaseEnv<'a>{todo:&'a str,head:&'a str,source_ref:&'a str}
+struct InteractiveRebaseEnv<'a>{todo:&'a str,head:&'a str,source_ref:&'a str,ack:&'a str}
 fn process_with_receipts(
     root: &Path,
     program: &str,
@@ -242,7 +242,7 @@ fn process_with_receipts(
         // prints "could not mark as interactive: No such file or directory" and
         // still exits 0, silently skipping the rebase. The `apply` backend uses
         // the plain .git/rebase-apply state and reports conflicts correctly.
-        if args.iter().any(|a| a == "rebase") {
+        if args.first().is_some_and(|a|a=="rebase") {
             let continuing_merge=cfg!(target_os="linux")
                 && args.iter().any(|a|a=="--continue"||a=="--abort")
                 && git2::Repository::open(root).ok().is_some_and(|repo|matches!(repo.state(),
@@ -275,11 +275,12 @@ fn process_with_receipts(
         if !cfg!(target_os="linux")||program!="git" {return Err("GIT_STUDIO_INTERACTIVE_REBASE_PLATFORM_UNVERIFIED".into());}
         // The shell text is fixed; the only dynamic inputs are native-validated
         // env data. A changed branch, HEAD or worktree aborts the sequence editor.
-        const SEQUENCE_EDITOR:&str=r#"sh -c 'head=$(git -c core.fsmonitor=false rev-parse --verify HEAD) && ref=$(git symbolic-ref -q HEAD) && dirty=$(git -c core.fsmonitor=false status --porcelain --untracked-files=all) && test "$head" = "$BROWSEROS_REBASE_HEAD" && test "$ref" = "$BROWSEROS_REBASE_REF" && test -z "$dirty" && printf "%s" "$BROWSEROS_REBASE_TODO" > "$1"' --"#;
+        const SEQUENCE_EDITOR:&str=r#"sh -c 'head=$(git -c core.fsmonitor=false rev-parse --verify HEAD) && ref=$(git symbolic-ref -q HEAD) && dirty=$(git -c core.fsmonitor=false status --porcelain --untracked-files=all) && test "$head" = "$BROWSEROS_REBASE_HEAD" && test "$ref" = "$BROWSEROS_REBASE_REF" && test -z "$dirty" && printf "%s" "$BROWSEROS_REBASE_TODO" > "$1" && printf "%s\n" "$BROWSEROS_REBASE_ACK" >&2' --"#;
         command.env("GIT_SEQUENCE_EDITOR",SEQUENCE_EDITOR)
             .env("BROWSEROS_REBASE_TODO",plan.todo)
             .env("BROWSEROS_REBASE_HEAD",plan.head)
-            .env("BROWSEROS_REBASE_REF",plan.source_ref);
+            .env("BROWSEROS_REBASE_REF",plan.source_ref)
+            .env("BROWSEROS_REBASE_ACK",plan.ack);
     }
     if trace_hooks {
         // Explicitly capture this existing commit's Trace2 to the already
@@ -815,19 +816,24 @@ fn execute_interactive_rebase(root:&Path,pin:Option<&str>,cancel:&AtomicBool)->R
         "--no-autosquash","--no-update-refs","--reapply-cherry-picks","--keep-empty","--empty=keep",
         "--reschedule-failed-exec",target].iter().map(|x|x.to_string()).collect::<Vec<_>>();
     if cancel.load(Ordering::Relaxed){return Err("GIT_STUDIO_INTERRUPTED_CHECK_REPOSITORY_STATE".into());}
+    // The editor acknowledges its own successful write. This is diagnostic
+    // evidence (not a security/authorization token); a skipped editor cannot
+    // yield a successful plan just because Git exited zero.
+    let ack=format!("BROWSEROS_REBASE_PLAN_WRITTEN:{}",uuid::Uuid::new_v4());
     let output=process_with_receipts(root,"git",&args,None,None,cancel,false,
-        Some(InteractiveRebaseEnv{todo:&todo,head,source_ref}))?;
+        Some(InteractiveRebaseEnv{todo:&todo,head,source_ref,ack:&ack}))?;
+    let plan_written=output.stderr.lines().filter(|line|line.trim()==ack.as_str()).count()==1;
     let state=git2::Repository::open(root).map(|repo|format!("{:?}",repo.state())).unwrap_or_else(|_|"Unknown".into());
     let final_head=oid(root,"HEAD").ok();
     // A process exit of zero is not enough to claim the planned history was
     // rewritten. Verify target ancestry, branch identity, clean state and count.
-    let verified=output.code==0&&state=="Clean"&&is_clean(root).is_ok()
+    let verified=output.code==0&&plan_written&&state=="Clean"&&is_clean(root).is_ok()
         &&git(root,&["symbolic-ref","--quiet","HEAD"]).ok().is_some_and(|value|value.trim()==source_ref)
         &&final_head.as_deref().is_some_and(|value|git(root,&["merge-base",target,value]).ok().is_some_and(|base|base.trim()==target))
         &&git(root,&["rev-list","--count",&format!("{target}..HEAD")]).ok()
             .and_then(|value|value.trim().parse::<u64>().ok())==plan["expected_commits"].as_u64();
     Ok(json!({"success":verified,"action":"rebase_interactive","exit_code":output.code,
-        "state":state,"head":final_head,"recovery_required":!verified,
+        "state":state,"head":final_head,"sequence_editor_observed":plan_written,"recovery_required":!verified,
         "message":if verified{"GIT_STUDIO_INTERACTIVE_REBASE_COMPLETED"}else{"GIT_STUDIO_INTERACTIVE_REBASE_INSPECT_STATE"}}))
 }
 
@@ -1484,6 +1490,37 @@ fn stash_id(root: &Path, name: &str) -> Result<String, String> {
     }
     oid(root, name)
 }
+// Rebase state contains a second source of intent beyond HEAD/index/worktree.
+// Hash only the fixed, bounded Git-owned metadata paths; never return todo
+// commands or commit messages. The existing native safe-path reader pins
+// directory handles and refuses symlink/reparse escapes.
+fn rebase_recovery_pin(root:&Path)->Result<String,String>{
+    let repo=git2::Repository::open(root).map_err(|_|"GIT_STUDIO_REPOSITORY_MISSING")?;
+    let directory=repo.path().canonicalize().map_err(|_|"GIT_STUDIO_REBASE_STATE_READ_FAILED")?;
+    use git2::RepositoryState::*;
+    let files:&[&str]=match repo.state(){
+        RebaseInteractive|RebaseMerge=>&["rebase-merge/head-name","rebase-merge/orig-head",
+            "rebase-merge/onto","rebase-merge/git-rebase-todo","rebase-merge/done",
+            "rebase-merge/stopped-sha","rebase-merge/msgnum","rebase-merge/end",
+            "rebase-merge/message","rebase-merge/message-squash","rebase-merge/message-fixup"],
+        Rebase=>&["rebase-apply/head-name","rebase-apply/orig-head","rebase-apply/onto",
+            "rebase-apply/next","rebase-apply/last","rebase-apply/original-commit",
+            "rebase-apply/patch","rebase-apply/final-commit"],
+        _=>return Err("GIT_STUDIO_OPERATION_STATE_MISMATCH".into())
+    };
+    let mut digest=Sha256::new();
+    digest.update(format!("{:?}",repo.state()));
+    for relative in files{
+        digest.update(relative.as_bytes());
+        let path=directory.join(relative);
+        match read_worktree_file(&directory,&path,1024*1024)?{
+            Some(bytes)=>{digest.update([1u8]);digest.update((bytes.len() as u64).to_be_bytes());digest.update(bytes);}
+            None=>digest.update([0u8])
+        }
+    }
+    Ok(format!("{:x}",digest.finalize()))
+}
+
 fn validate(root: &Path, input: &StudioInput) -> Result<Option<String>, String> {
     let action = input.action.as_str();
     if matches!(action, "index_edit" | "resolve") {
@@ -1659,6 +1696,7 @@ fn validate(root: &Path, input: &StudioInput) -> Result<Option<String>, String> 
             if action.ends_with("_continue") && status(root)?.iter().any(|entry| entry["conflicted"] == true) {
                 return Err("GIT_STUDIO_UNRESOLVED_CONFLICTS".into());
             }
+            if matches!(action,"rebase_continue"|"rebase_abort"){return Ok(Some(rebase_recovery_pin(root)?));}
             Ok(None)
         }
         "stash_save" => {
@@ -1979,12 +2017,18 @@ fn execute(
     if ["stage", "unstage", "discard", "resolve"].contains(&input.action.as_str()) {
         args.extend(selected);
     }
+    if matches!(input.action.as_str(),"rebase_continue"|"rebase_abort")&&
+        Some(rebase_recovery_pin(root)?.as_str())!=pin {
+        return Err("GIT_STUDIO_REBASE_PLAN_CHANGED".into());
+    }
     let output = process(root, program, &args, None, None, cancel)?;
     let state = git2::Repository::open(root)
         .map(|r| format!("{:?}", r.state()))
         .unwrap_or_else(|_| "Unknown".into());
+    let rebase_recovery=matches!(input.action.as_str(),"rebase_continue"|"rebase_abort");
+    let success=output.code==0&&(!rebase_recovery||state=="Clean");
     Ok(
-        json!({"success":output.code==0,"exit_code":output.code,"state":state,"action":input.action,"recovery_required":output.code!=0,"message":if output.code==0{"GIT_STUDIO_COMPLETED"}else if output.stderr.is_empty(){"GIT_STUDIO_FAILED_INSPECT_STATE"}else{output.stderr.as_str()}}),
+        json!({"success":success,"exit_code":output.code,"state":state,"action":input.action,"recovery_required":!success,"message":if success{"GIT_STUDIO_COMPLETED"}else if rebase_recovery{"GIT_STUDIO_INTERACTIVE_REBASE_INSPECT_STATE"}else if output.stderr.is_empty(){"GIT_STUDIO_FAILED_INSPECT_STATE"}else{output.stderr.as_str()}}),
     )
 }
 fn write_index(root: &Path, path: &str, contents: &str) -> Result<Value, String> {
@@ -2194,7 +2238,7 @@ pub async fn git_studio_confirm(
             }
             if ticket.expires <= Instant::now(){return Err("GIT_STUDIO_PREVIEW_EXPIRED".into());}
         }
-        if ticket.input.action=="rebase_interactive"{
+        if matches!(ticket.input.action.as_str(),"rebase_interactive"|"rebase_continue"|"rebase_abort"){
             if snapshot(&root)?!=ticket.fingerprint{return Err("GIT_STUDIO_CHANGED_SINCE_PREVIEW".into());}
             if ticket.expires<=Instant::now(){return Err("GIT_STUDIO_PREVIEW_EXPIRED".into());}
         }
@@ -2486,10 +2530,75 @@ mod tests {
         assert!(!todo.contains("browseros-injected"));
         let result=execute(&root,&input,pinned.as_deref(),&AtomicBool::new(false)).unwrap();
         assert_eq!(result["success"],true);
+        assert_eq!(result["sequence_editor_observed"],true);
         assert_eq!(git(&root,&["log","-1","--format=%B"]).unwrap().trim(),message);
         assert!(!root.join("browseros-injected").exists());
         assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(),"first\n");
         assert_eq!(fs::read_to_string(root.join("b.txt")).unwrap(),"second\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(target_os="linux")]
+    fn conflicting_interactive_rebase_fixture()->(PathBuf,String,String,String){
+        let root=fixture();
+        let base=oid(&root,"HEAD").unwrap();
+        git(&root,&["branch","-M","work"]).unwrap();
+        git(&root,&["switch","-c","upstream"]).unwrap();
+        fs::write(root.join("a.txt"),"upstream\n").unwrap();
+        git(&root,&["add","--","a.txt"]).unwrap();
+        git(&root,&["commit","-m","upstream"]).unwrap();
+        let upstream=oid(&root,"HEAD").unwrap();
+        git(&root,&["switch","work"]).unwrap();
+        assert_eq!(oid(&root,"HEAD").unwrap(),base);
+        fs::write(root.join("a.txt"),"work\n").unwrap();
+        git(&root,&["add","--","a.txt"]).unwrap();
+        git(&root,&["commit","-m","work"]).unwrap();
+        let original=oid(&root,"HEAD").unwrap();
+        let plan=rebase_read_plan(&root,&upstream).unwrap();
+        let content=json!({"source_ref":plan["source_ref"],"source_oid":plan["source_oid"],"target_oid":plan["target_oid"],
+            "rows":[{"oid":original,"action":"pick"}]});
+        let input=StudioInput{action:"rebase_interactive".into(),target:Some(upstream.clone()),content:Some(content.to_string()),..Default::default()};
+        let pinned=validate(&root,&input).unwrap();
+        let result=execute(&root,&input,pinned.as_deref(),&AtomicBool::new(false)).unwrap();
+        assert_eq!(result["success"],false);
+        assert_eq!(result["sequence_editor_observed"],true);
+        assert_eq!(result["recovery_required"],true);
+        assert_ne!(git2::Repository::open(&root).unwrap().state(),git2::RepositoryState::Clean);
+        (root,original,upstream,base)
+    }
+
+    #[cfg(target_os="linux")]
+    #[test]
+    fn interactive_conflict_abort_pins_todo_and_restores_original_branch(){
+        let (root,original,_,_)=conflicting_interactive_rebase_fixture();
+        let abort=StudioInput{action:"rebase_abort".into(),..Default::default()};
+        let continuation=StudioInput{action:"rebase_continue".into(),..Default::default()};
+        assert!(validate(&root,&continuation).is_err());
+        let pin=validate(&root,&abort).unwrap();
+        let todo=git2::Repository::open(&root).unwrap().path().join("rebase-merge/git-rebase-todo");
+        let original_todo=fs::read(&todo).unwrap();
+        let mut changed=original_todo.clone();changed.extend_from_slice(b"\n# external edit\n");fs::write(&todo,changed).unwrap();
+        assert_ne!(validate(&root,&abort).unwrap(),pin);
+        assert!(execute(&root,&abort,pin.as_deref(),&AtomicBool::new(false)).is_err());
+        fs::write(&todo,original_todo).unwrap();
+        let pin=validate(&root,&abort).unwrap();
+        let result=execute(&root,&abort,pin.as_deref(),&AtomicBool::new(false)).unwrap();
+        assert_eq!(result["success"],true);assert_eq!(oid(&root,"HEAD").unwrap(),original);
+        assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(),"work\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os="linux")]
+    #[test]
+    fn interactive_conflict_continue_finishes_only_after_resolution(){
+        let (root,_,upstream,_)=conflicting_interactive_rebase_fixture();
+        fs::write(root.join("a.txt"),"resolved\n").unwrap();git(&root,&["add","--","a.txt"]).unwrap();
+        let continuation=StudioInput{action:"rebase_continue".into(),..Default::default()};
+        let pin=validate(&root,&continuation).unwrap();
+        let result=execute(&root,&continuation,pin.as_deref(),&AtomicBool::new(false)).unwrap();
+        assert_eq!(result["success"],true);
+        assert_eq!(git(&root,&["merge-base",&upstream,"HEAD"]).unwrap().trim(),upstream);
+        assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(),"resolved\n");
+        assert_eq!(git2::Repository::open(&root).unwrap().state(),git2::RepositoryState::Clean);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

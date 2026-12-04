@@ -660,7 +660,10 @@ async function confirm(){
     }
     commitSucceeded=isCommit&&result.success===true;
     if(!result.success){operationError=friendly(result.message);operationErrorCode=errorCode.value;error.value=operationError;}
-    if(job.action==='rebase_interactive'){rebasePlan.value=null;planRows.value=[];}
+    if(job.action==='rebase_interactive'){
+      rebasePlan.value=null;planRows.value=[];
+      if(result.sequence_editor_observed!==true&&result.success!==true)notice.value='未取得计划写入的观察回执；必须检查 Git 当前状态，不要重复变基。';
+    }
   }catch(e){
     notice.value='未取得明确执行回执，请先核对仓库及远端，不要直接重试。';
     if(remoteWrite)remoteOperation.value={action:job.action,phase:'unknown',message:'执行结果未核实；可能未执行，也可能已产生效果。'};
@@ -832,7 +835,7 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
   <section v-if="preview" class="preview" aria-label="Git 写入预览"><strong>确认{{labels[preview.action]||preview.action}}</strong><p>{{preview.root}} · {{preview.target||''}} · {{preview.scope==='whole_worktree_including_untracked'?'整个仓库，包含未跟踪文件':'仅明确指定的操作范围'}}</p><p v-if="preview.action==='branch_create'" class="hint">分支起点：{{preview.start_oid||'未确认'}}（不自动切换或推送）</p><p v-if="preview.action==='update'" class="hint">Update 策略：{{updateStrategy}}；确认后才会执行对应整合方式。</p><div v-if="preview.action==='rebase_interactive'&&preview.rebase_plan" class="rebase-confirm-plan">
       <p>源 {{preview.rebase_plan.source_ref}} · {{preview.rebase_plan.source_oid}}</p><p>目标 {{preview.rebase_plan.target_oid}}</p>
       <ol><li v-for="row in preview.rebase_plan.rows" :key="row.oid"><strong>{{row.action}}</strong> <code>{{row.oid.slice(0,12)}}</code> {{row.summary}}<pre v-if="row.action==='reword'">{{row.description}}</pre></li></ol>
-      <p class="hint">将重写本地未发布提交。确认后使用原生 Git；冲突停在真实变基状态，继续/中止需单独确认。不会推送。</p>
+      <p class="hint">将重写本地未发布提交。确认后使用原生 Git；核对计划写入观察、当前状态、目标与提交数。冲突停在真实变基状态，继续/中止需要绑定最新计划状态并单独确认。不会推送。</p>
     </div><div v-if="preview.action==='push'">
       <p>目标 origin · 源 {{preview.push_plan?.source_ref||'未核实'}} · {{preview.push_plan?.source_oid||'未核实'}}</p>
       <p v-if="preview.push_plan?.remote_verified">远端实查 {{preview.push_plan.remote_ref}} · {{preview.push_plan.remote_branch_exists?preview.push_plan.remote_oid:'目标分支尚不存在'}}</p>
