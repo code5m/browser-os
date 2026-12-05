@@ -25,7 +25,8 @@ function startCompare(){
   mobileSide.value='left';comparing.value=true;
   void nextTick(()=>host.value?.querySelector<HTMLElement>('[data-left-picker]')?.focus());
 }
-function stopCompare(){comparing.value=false;void nextTick(()=>compareEntry.value?.focus());}
+function stopCompare(){comparing.value=false;void nextTick(()=>{if(compareEntry.value&&!compareEntry.value.disabled)compareEntry.value.focus();else host.value?.focus();});}
+function handleEscape(event:KeyboardEvent){if(comparing.value){event.preventDefault();event.stopPropagation();stopCompare();}}
 function swapSides(){const previous=leftId.value;leftId.value=rightId.value;rightId.value=previous;}
 function setComparePage(id:string,p:number){comparePages.value={...comparePages.value,[id]:p};}
 watch(()=>db.pinnedResults.map(item=>item.id),ids=>{
@@ -42,7 +43,7 @@ function show(row:number,col:number,value:unknown){cell.value={row:page.value*pa
 function close(id:string){db.removePinnedResult(id);emit('select',db.pinnedResults[0]?.id||'');}
 </script>
 <template>
-<section ref="host" class="pinned-workspace" aria-label="固定的只读查询结果" @keydown.esc.stop="comparing&&stopCompare()">
+<section ref="host" tabindex="-1" class="pinned-workspace" aria-label="固定的只读查询结果" @keydown.esc="handleEscape">
   <header><strong>固定结果 · {{db.pinnedResults.length}} / {{db.maxPinnedResults}}</strong><small>仅当前会话；最多 3 个、合计序列化 8 MiB。不是活数据。</small><button ref="compareEntry" v-if="!comparing" :disabled="db.pinnedResults.length<2" @click="startCompare">并排比较</button><button v-else @click="stopCompare">退出比较</button></header>
   <p v-if="!pin" role="status">暂无固定结果。在 Query 的 Output 中点击「固定结果」。</p>
   <nav v-if="pin&&!comparing" aria-label="固定结果列表"><button v-for="item in db.pinnedResults" :key="item.id" :aria-pressed="item.id===pin.id" @click="emit('select',item.id)">{{item.documentName}} · {{item.connection}} · {{new Date(item.capturedAt).toLocaleTimeString()}}</button></nav>

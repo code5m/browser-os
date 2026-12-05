@@ -424,6 +424,7 @@ export const useFileStore = defineStore("files", () => {
   function onFileContext(e: MouseEvent, entry?: DirEntry) {
     e.preventDefault();
     e.stopPropagation();
+    if(pasteBusy.value){fileOperationStatus.value='正在执行已确认的文件批次，请等待本次原生回执。';return;}
     fileCtx.serial++;
     fileCtx.show = true;
     fileCtx.x = e.clientX;
@@ -504,6 +505,7 @@ export const useFileStore = defineStore("files", () => {
     return treeRoots.value[0]?.path || "/";
   }
   async function quickNew(kind: "file" | "dir") {
+    if(pasteBusy.value){fileOperationStatus.value="文件批次正在执行；请先核对结果。";return;}
     const base = currentBaseDir();
     const def = kind === "file" ? "新建文件.txt" : "新建文件夹";
     const label = kind === "file" ? "新文件名" : "新目录名";
@@ -664,8 +666,8 @@ export const useFileStore = defineStore("files", () => {
   function clearFileClipboard(){if(!pasteBusy.value){fileClipboard.value=null;pastePlan.value=null;fileOperationStatus.value='';}}
   function prepareFilePaste(destination?:string){
     if(pasteBusy.value||!fileClipboard.value)return;
-    const target=destination||currentBaseDir();
     try{
+      const target=destination||currentBaseDir();
       const {mode,entries}=fileClipboard.value;
       pastePlan.value={mode,destination:target,items:planFilePaste(entries,target,mode)};
       fileOperationStatus.value='';
@@ -744,7 +746,9 @@ export const useFileStore = defineStore("files", () => {
   function closeFileAi(){++aiGeneration;fileAi.value=null;}
   async function inspectProjectBuild(entry:DirEntry){
     const gen=++buildGeneration;
-    let path=entry.is_dir?entry.path:documentPathParent(entry.path);
+    let path:string;
+    try{path=entry.is_dir?entry.path:documentPathParent(entry.path);documentPathKey("",path);}
+    catch{fileOperationStatus.value="无法核对项目路径，未读取配置。";closeFileCtx();return;}
     // Prefer the nearest discovered project ancestor, then re-list it via the
     // existing native owner. Cached marker hints never authorize execution.
     const candidates=[...projectCatalog.keys()].filter(root=>{try{return containsDocumentPath(root,path);}catch{return false;}});

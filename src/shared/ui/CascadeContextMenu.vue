@@ -134,7 +134,7 @@ function keydown(event: KeyboardEvent) {
     if (event.key === "Tab") {
       const fields = Array.from(main()?.querySelectorAll<HTMLElement>("input, button:not([disabled])") ?? []);
       const i = fields.indexOf(target);
-      if (fields.length) fields[(i + (event.shiftKey ? fields.length - 1 : 1)) % fields.length]?.focus();
+      if (fields.length) fields[i < 0 ? (event.shiftKey ? fields.length - 1 : 0) : (i + (event.shiftKey ? fields.length - 1 : 1)) % fields.length]?.focus();
       event.preventDefault(); event.stopPropagation();
     }
     return;
@@ -182,7 +182,7 @@ onMounted(async () => {
   window.addEventListener("resize", schedulePosition);
   await position();
   if (alive) {
-    if (props.formMode) main()?.querySelector<HTMLElement>("input")?.focus({ preventScroll: true });
+    if (props.formMode) main()?.querySelector<HTMLElement>("input, button:not([disabled])")?.focus({ preventScroll: true });
     else focusItem(main());
   }
 });
