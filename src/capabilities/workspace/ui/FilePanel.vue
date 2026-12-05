@@ -327,8 +327,10 @@ onMounted(async () => {
           <input v-model="ws.fileCtx.newName" class="ctx-input"
             :placeholder="ws.fileCtx.making === 'file' ? '文件名' : '目录名'"
             @keyup.enter="ws.fileCtx.making === 'file' ? ws.ctxNewFile() : ws.ctxNewDir()" />
-          <ContextMenuItem @click="ws.fileCtx.making === 'file' ? ws.ctxNewFile() : ws.ctxNewDir()">确认</ContextMenuItem>
-          <ContextMenuItem @click="ws.fileCtx.making = ''">返回菜单</ContextMenuItem>
+          <div class="cascade-form-actions">
+            <button type="button" @click="ws.fileCtx.making === 'file' ? ws.ctxNewFile() : ws.ctxNewDir()">确认</button>
+            <button type="button" @click="ws.fileCtx.making = ''">返回菜单</button>
+          </div>
         </template>
         <template v-else>
           <ContextMenuItem data-menu-group="new" aria-haspopup="menu" :aria-expanded="active === 'new'" @click="openGroup('new', true)">
@@ -466,6 +468,9 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.cascade-form-actions { display:flex; gap:6px; padding:6px; flex-wrap:wrap; }
+.cascade-form-actions button { flex:1; min-width:0; padding:4px 8px; }
+
 .project-finder{padding:8px;border-bottom:1px solid #e4eaf2;display:flex;flex-direction:column;gap:6px;min-width:0}
 .project-finder-head{display:flex;align-items:center;justify-content:space-between;font-size:12px}
 .project-finder input{width:100%;min-width:0;box-sizing:border-box;padding:5px 7px;font:inherit;border:1px solid #d2dbe7;border-radius:5px}

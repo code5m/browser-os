@@ -70,6 +70,7 @@ async function position() {
   if (!alive || !active.value || !child || !anchor) return;
   const mainRect = root.getBoundingClientRect();
   const anchorRect = anchor.getBoundingClientRect();
+  if (anchorRect.bottom <= mainRect.top || anchorRect.top >= mainRect.bottom) { void closeGroup(); return; }
   const layout = placeContextSubmenu(mainRect, anchorRect.top,
     { width: Math.min(248, availableWidth.value), height: child.offsetHeight }, b);
   side.value = layout.side;
@@ -100,7 +101,7 @@ async function openGroup(key: string, focus = false) {
   const child = sub();
   if (child) observer?.observe(child);
   await position();
-  if (alive && active.value === key && focus) focusItem(sub());
+  if (alive && active.value === key && (focus || side.value === "replace")) focusItem(sub());
 }
 async function closeGroup(focus = false) {
   const anchor = trigger();
@@ -126,10 +127,22 @@ function dismissWithFocus() {
 }
 function keydown(event: KeyboardEvent) {
   const target = event.target as HTMLElement;
-  if (event.key === "Escape" || event.key === "Tab") {
+  if (event.key === "Escape") {
     event.preventDefault(); event.stopPropagation(); dismissWithFocus(); return;
   }
-  if (props.formMode || target.matches("input, textarea, select")) return;
+  if (props.formMode) {
+    if (event.key === "Tab") {
+      const fields = Array.from(main()?.querySelectorAll<HTMLElement>("input, button:not([disabled])") ?? []);
+      const i = fields.indexOf(target);
+      if (fields.length) fields[(i + (event.shiftKey ? fields.length - 1 : 1)) % fields.length]?.focus();
+      event.preventDefault(); event.stopPropagation();
+    }
+    return;
+  }
+  if (event.key === "Tab") {
+    event.preventDefault(); event.stopPropagation(); dismissWithFocus(); return;
+  }
+  if (target.matches("input, textarea, select")) return;
   const child = sub();
   const inSub = !!child?.contains(target);
   const panel = inSub ? child : main();
@@ -143,6 +156,7 @@ function keydown(event: KeyboardEvent) {
     const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 :
       index < 0 ? (event.key === "ArrowDown" ? 0 : items.length - 1) :
       (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    if (!inSub && active.value && items[next]?.dataset.menuGroup !== active.value) void closeGroup();
     items[next]?.focus();
   } else if ((event.key === "Enter" || event.key === " ") && index >= 0) {
     if (key && !inSub) void openGroup(key, true);
@@ -194,6 +208,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.cascade-context { display: contents; }
 .cascade-context :deep(.ctx-menu) {
   overflow-y: auto; overflow-x: hidden;
   border-color: var(--ui-border, #b9c1cc);

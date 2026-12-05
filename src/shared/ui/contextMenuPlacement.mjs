@@ -11,6 +11,7 @@ export function placeContextMenu(point, size, bounds) {
 export function placeContextSubmenu(main, anchorTop, size, bounds, minimumSideWidth = 128) {
   const right = Math.max(0, bounds.right - main.right + 1);
   const left = Math.max(0, main.left - bounds.left + 1);
+  /** @type {"right" | "left" | "replace"} */
   const side = right >= size.width ? "right" : left >= size.width ? "left" :
     Math.max(right, left) >= minimumSideWidth ? (right >= left ? "right" : "left") : "replace";
   const width = Math.min(size.width, side === "right" ? right :
