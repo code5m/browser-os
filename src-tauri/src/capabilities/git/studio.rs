@@ -1220,7 +1220,7 @@ fn read(root: &Path, input: &StudioInput) -> Result<Value, String> {
             // Compare the exact endpoints, with NUL-separated rename records.
             // If the UI selects a renamed file it passes both original paths;
             // literal pathspecs prevent filename syntax from selecting other files.
-            if input.paths.len() > 2 {
+            if input.paths.len() > FILE_CAP {
                 return Err("GIT_STUDIO_COMPARE_PATH_LIMIT".into());
             }
             let mut diff_args = vec![
