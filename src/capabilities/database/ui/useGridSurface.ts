@@ -114,7 +114,7 @@ export function useGridSurface(options:{
     if(!scrollFrame)scrollFrame=requestAnimationFrame(scrollDragEdge);
   }
   function onWindowMove(event:PointerEvent){
-    if(pointer===event.pointerId&&!host.value?.contains(event.target as Node))onPointerMove(event);
+    if(pointer===event.pointerId&&(!(event.target instanceof Node)||!host.value?.contains(event.target)))onPointerMove(event);
   }
   function scrollDragEdge(){
     scrollFrame=0;
