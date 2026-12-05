@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { inject } from "vue";
+const keyboardMenu = inject("browseros.cascade-menu", false);
 /**
  * ContextMenuItem — 右键菜单项，从现有产品 `.ctx-item` / `.ctx-item.danger` 提炼。
  *
@@ -11,5 +13,5 @@ withDefaults(defineProps<{ danger?: boolean }>(), { danger: false });
 </script>
 
 <template>
-  <div class="ctx-item" :class="{ danger }"><slot /></div>
+  <div class="ctx-item" :class="{ danger }" :role="keyboardMenu ? 'menuitem' : undefined" :tabindex="keyboardMenu ? -1 : undefined"><slot /></div>
 </template>

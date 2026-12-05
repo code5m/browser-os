@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ContextMenu, ContextMenuItem } from "../../../shared/ui";
+import { CascadeContextMenu, ContextMenu, ContextMenuItem } from "../../../shared/ui";
 import { computed, onMounted, ref, watch } from "vue";
 import { contributionRegistry } from "../../../capability/contribution/registry";
 import { CONTRIBUTION_SLOTS } from "../../../capability/contribution/types";
 import { useFileStore } from "../state/useFileStore";
-import { documentPathName, documentPathParent } from "../../../application/documentPaths.mjs";
+import { containsDocumentPath, documentPathName, documentPathParent, sameDocumentPath } from "../../../application/documentPaths.mjs";
 import { useWorkbenchStore } from "../../../stores/useWorkbenchStore";
 import { useLayoutStore } from "../../../stores/useLayoutStore";
 import FileTreeNode from "./FileTreeNode.vue";
@@ -12,7 +12,7 @@ import VirtualFileTree from "./VirtualFileTree.vue";
 import ProjectDirectoryBadges from "./ProjectDirectoryBadges.vue";
 import { requestLocalGitIntent, type LocalGitMode } from "../../../composables/gitLocalNavigation";
 import { requestIdeaProjectScan } from "../../../composables/ideaProjectNavigation";
-import { Crosshair, ChevronsDownUp, ChevronsUpDown, FilePlus, FolderPlus, RefreshCw } from "@lucide/vue";
+import { Crosshair, ChevronsDownUp, ChevronsUpDown, FilePlus, FolderPlus, RefreshCw, ChevronRight, ExternalLink, GitBranch, Database, Copy, Folder, Star, Pencil, Trash2, Terminal, Puzzle } from "@lucide/vue";
 
 // ide=true：左树右编辑（文件主视图）；ide=false：纯树（浏览视图右侧 Dock 窄栏）
 const props = withDefaults(defineProps<{ ide?: boolean }>(), { ide: false });
@@ -37,7 +37,24 @@ function startResize(e: MouseEvent) {
   window.addEventListener("mouseup", up);
 }
 
+const fileArea = ref<HTMLElement | null>(null);
 const ftreeBody = ref<HTMLElement | null>(null);
+const gitContextActions = computed(() => fileContextActions.value.filter(item => item.capabilityId === "git"));
+const otherContextActions = computed(() => fileContextActions.value.filter(item => item.capabilityId !== "git"));
+const contextMarkers = computed(() => {
+  const entry = ws.fileCtx.entry;
+  if (!entry) return new Set<string>();
+  const path = entry.is_dir ? entry.path : documentPathParent(entry.path);
+  const labels = new Set<string>();
+  for (const [root, markers] of ws.projectMarkers) {
+    try {
+      if (sameDocumentPath(root, path) || containsDocumentPath(root, path)) {
+        for (const marker of markers ?? []) labels.add(marker);
+      }
+    } catch { /* Hints cannot grant or deny native access. */ }
+  }
+  return labels;
+});
 const virtualTree = ref(true);
 const virtualTreeView = ref<InstanceType<typeof VirtualFileTree>|null>(null);
 // Local presentation-only menu state; file operations remain owned by useFileStore.
@@ -112,7 +129,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="file-ide" :class="{ 'with-edit': props.ide }">
+  <div ref="fileArea" class="file-ide" :class="{ 'with-edit': props.ide }">
     <!-- 左：文件夹树（VSCode 资源管理器式） -->
     <div v-show="!workbench.collapsed" class="ftree" :style="{ width: layout.fileTreeWidth + 'px' }">
       <div class="ftree-head">
@@ -295,9 +312,94 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- 文件右键菜单 -->
+    <!-- Full file workbench: sibling cascading panes stay inside the file/editor area.
+         Keep the existing browser Dock menu: native browser WebViews cannot be covered by DOM. -->
+    <CascadeContextMenu
+      v-if="props.ide && ws.fileCtx.show"
+      :key="ws.fileCtx.serial"
+      :x="ws.fileCtx.x" :y="ws.fileCtx.y" :boundary="fileArea"
+      :form-mode="!!ws.fileCtx.making"
+      @dismiss="ws.closeFileCtx()"
+    >
+      <template #default="{ active, openGroup }">
+        <template v-if="ws.fileCtx.making">
+          <div class="ctx-title">{{ ws.fileCtx.making === "file" ? "新建文件" : "新建目录" }}</div>
+          <input v-model="ws.fileCtx.newName" class="ctx-input"
+            :placeholder="ws.fileCtx.making === 'file' ? '文件名' : '目录名'"
+            @keyup.enter="ws.fileCtx.making === 'file' ? ws.ctxNewFile() : ws.ctxNewDir()" />
+          <ContextMenuItem @click="ws.fileCtx.making === 'file' ? ws.ctxNewFile() : ws.ctxNewDir()">确认</ContextMenuItem>
+          <ContextMenuItem @click="ws.fileCtx.making = ''">返回菜单</ContextMenuItem>
+        </template>
+        <template v-else>
+          <ContextMenuItem data-menu-group="new" aria-haspopup="menu" :aria-expanded="active === 'new'" @click="openGroup('new', true)">
+            <FilePlus :size="15" /> 新建 <ChevronRight class="menu-arrow" :size="14" />
+          </ContextMenuItem>
+          <template v-if="ws.fileCtx.entry">
+            <ContextMenuItem data-menu-group="open" aria-haspopup="menu" :aria-expanded="active === 'open'" @click="openGroup('open', true)">
+              <ExternalLink :size="15" /> 打开方式 <ChevronRight class="menu-arrow" :size="14" />
+            </ContextMenuItem>
+            <div class="ctx-sep" role="separator"></div>
+            <ContextMenuItem data-menu-group="path" aria-haspopup="menu" :aria-expanded="active === 'path'" @click="openGroup('path', true)">
+              <Copy :size="15" /> 复制路径 <ChevronRight class="menu-arrow" :size="14" />
+            </ContextMenuItem>
+            <div class="ctx-sep" role="separator"></div>
+            <ContextMenuItem data-menu-group="git" aria-haspopup="menu" :aria-expanded="active === 'git'" @click="openGroup('git', true)">
+              <GitBranch :size="15" /> {{ contextMarkers.has("Git") ? "Git" : "Git · 查找仓库" }} <ChevronRight class="menu-arrow" :size="14" />
+            </ContextMenuItem>
+            <ContextMenuItem data-menu-group="project" aria-haspopup="menu" :aria-expanded="active === 'project'" @click="openGroup('project', true)">
+              <Database :size="15" /> {{ contextMarkers.has("IDEA") ? "IDEA 项目" : "项目工具" }} <ChevronRight class="menu-arrow" :size="14" />
+            </ContextMenuItem>
+            <ContextMenuItem v-if="ws.fileCtx.entry.is_dir" data-menu-group="directory" aria-haspopup="menu" :aria-expanded="active === 'directory'" @click="openGroup('directory', true)">
+              <Folder :size="15" /> 目录管理 <ChevronRight class="menu-arrow" :size="14" />
+            </ContextMenuItem>
+            <ContextMenuItem v-if="otherContextActions.length" data-menu-group="extensions" aria-haspopup="menu" :aria-expanded="active === 'extensions'" @click="openGroup('extensions', true)">
+              <Puzzle :size="15" /> 扩展操作 <ChevronRight class="menu-arrow" :size="14" />
+            </ContextMenuItem>
+            <div class="ctx-sep" role="separator"></div>
+            <ContextMenuItem @click="ws.ctxRename(ws.fileCtx.entry)"><Pencil :size="15" /> 重命名</ContextMenuItem>
+            <ContextMenuItem danger @click="ws.ctxDelete(ws.fileCtx.entry)"><Trash2 :size="15" /> 删除</ContextMenuItem>
+          </template>
+        </template>
+      </template>
+      <template #submenu="{ active }">
+        <template v-if="active === 'new'">
+          <ContextMenuItem @click="ws.fileCtx.making = 'file'"><FilePlus :size="15" /> 新建文件</ContextMenuItem>
+          <ContextMenuItem @click="ws.fileCtx.making = 'dir'"><FolderPlus :size="15" /> 新建目录</ContextMenuItem>
+        </template>
+        <template v-else-if="ws.fileCtx.entry">
+          <template v-if="active === 'open'">
+            <ContextMenuItem @click="ws.ctxOpenInNewTab(ws.fileCtx.entry)"><ExternalLink :size="15" /> {{ ws.fileCtx.entry.is_dir ? "新标签打开目录" : "打开文件 / 编辑" }}</ContextMenuItem>
+            <ContextMenuItem @click="ws.ctxOpenInExplorer(ws.fileCtx.entry)"><Folder :size="15" /> 系统文件管理器</ContextMenuItem>
+            <ContextMenuItem @click="ws.ctxOpenInTerminal(ws.fileCtx.entry)"><Terminal :size="15" /> 在终端打开</ContextMenuItem>
+          </template>
+          <template v-else-if="active === 'path'">
+            <ContextMenuItem @click="ws.copyPath(ws.fileCtx.entry, false)"><Copy :size="15" /> 绝对路径</ContextMenuItem>
+            <ContextMenuItem @click="ws.copyPath(ws.fileCtx.entry, true)"><Copy :size="15" /> 文件树相对路径</ContextMenuItem>
+          </template>
+          <template v-else-if="active === 'git'">
+            <ContextMenuItem @click="openLocalGit('diff')">Git 工作台 · 改动 / 暂存 / 提交</ContextMenuItem>
+            <ContextMenuItem @click="openLocalGit('history')">Git 工作台 · 提交历史 / Diff</ContextMenuItem>
+            <ContextMenuItem @click="openLocalGit('branches')">Git 工作台 · 分支与远端</ContextMenuItem>
+            <div v-if="gitContextActions.length" class="ctx-sep" role="separator"></div>
+            <component v-for="item in gitContextActions" :key="item.id" :is="item.component" :entry="ws.fileCtx.entry" />
+          </template>
+          <template v-else-if="active === 'project'">
+            <ContextMenuItem @click="openIdeaProjectScan()"><Database :size="15" /> 查找 IDEA 数据库连接</ContextMenuItem>
+          </template>
+          <template v-else-if="active === 'directory' && ws.fileCtx.entry.is_dir">
+            <ContextMenuItem @click="ws.ctxFavorite(ws.fileCtx.entry)"><Star :size="15" /> 收藏到主页</ContextMenuItem>
+            <ContextMenuItem @click="ws.closeFileCtx(); ws.refreshTree()"><RefreshCw :size="15" /> 刷新文件树</ContextMenuItem>
+          </template>
+          <template v-else-if="active === 'extensions'">
+            <component v-for="item in otherContextActions" :key="item.id" :is="item.component" :entry="ws.fileCtx.entry" />
+          </template>
+        </template>
+      </template>
+    </CascadeContextMenu>
+
+    <!-- Browser Dock keeps its existing flat menu. -->
     <ContextMenu
-      v-if="ws.fileCtx.show"
+      v-else-if="ws.fileCtx.show"
       :x="ws.fileCtx.x"
       :y="ws.fileCtx.y"
       @contextmenu.prevent

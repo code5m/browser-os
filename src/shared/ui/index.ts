@@ -13,3 +13,5 @@
 export { default as EmptyState } from "./EmptyState.vue";
 export { default as ContextMenu } from "./ContextMenu.vue";
 export { default as ContextMenuItem } from "./ContextMenuItem.vue";
+
+export { default as CascadeContextMenu } from "./CascadeContextMenu.vue";

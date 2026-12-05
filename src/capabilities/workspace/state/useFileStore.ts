@@ -119,13 +119,14 @@ export const useFileStore = defineStore("files", () => {
   // ===== 文件右键菜单状态（集中在 store，组件只渲染） =====
   const fileCtx = reactive<{
     show: boolean;
+    serial: number;
     x: number;
     y: number;
     entry: DirEntry | null;
     isDir: boolean;
     newName: string;
     making: "" | "file" | "dir";
-  }>({ show: false, x: 0, y: 0, entry: null, isDir: false, newName: "", making: "" });
+  }>({ show: false, serial: 0, x: 0, y: 0, entry: null, isDir: false, newName: "", making: "" });
 
   // ===== 目录图片预览：加载内部状态（实现细节，非公开治理态） =====
   let previewRequest = 0;
@@ -406,6 +407,7 @@ export const useFileStore = defineStore("files", () => {
   function onFileContext(e: MouseEvent, entry?: DirEntry) {
     e.preventDefault();
     e.stopPropagation();
+    fileCtx.serial++;
     fileCtx.show = true;
     fileCtx.x = e.clientX;
     fileCtx.y = e.clientY;
@@ -440,6 +442,7 @@ export const useFileStore = defineStore("files", () => {
       closeFileCtx();
       return;
     }
+    closeFileCtx();
     try {
       await bridge.createFile(joinDocumentPath(base, name), "");
       layout.showToast("已新建文件: " + name);
@@ -448,7 +451,6 @@ export const useFileStore = defineStore("files", () => {
     } catch (e: any) {
       layout.showToast(nativeErrorMessage(e, "无法安全新建，请检查名称和授权目录"));
     }
-    closeFileCtx();
   }
   async function ctxNewDir() {
     const base = ctxBaseDir();
@@ -462,6 +464,7 @@ export const useFileStore = defineStore("files", () => {
       closeFileCtx();
       return;
     }
+    closeFileCtx();
     try {
       await bridge.createDir(joinDocumentPath(base, name));
       layout.showToast("已新建目录: " + name);
@@ -470,7 +473,6 @@ export const useFileStore = defineStore("files", () => {
     } catch (e: any) {
       layout.showToast(nativeErrorMessage(e, "无法安全新建，请检查名称和授权目录"));
     }
-    closeFileCtx();
   }
   // 目录预览以目录本身为目标；编辑文件时使用文件的父目录。
   function currentBaseDir(): string {
@@ -561,6 +563,7 @@ export const useFileStore = defineStore("files", () => {
     }
     const releaseMutation = lockPathMutation([{path: entry.path, isDirectory: entry.is_dir}]);
     if (!releaseMutation) return;
+    closeFileCtx();
     try {
       await bridge.deletePath(entry.path);
       documentOwnership.invalidatePath(entry.path, entry.is_dir);
@@ -585,7 +588,6 @@ export const useFileStore = defineStore("files", () => {
     } catch (e: any) {
       layout.showToast(nativeErrorMessage(e, "删除结果未确认，请重新检查目录"));
     } finally { releaseMutation(); }
-    closeFileCtx();
   }
   async function ctxRename(entry: DirEntry) {
     if (blocksDirtyPathMutation(entry.path, entry.is_dir)) return;
@@ -604,6 +606,7 @@ export const useFileStore = defineStore("files", () => {
     catch { layout.showToast("名称或路径无效，请输入单个文件或目录名称"); closeFileCtx(); return; }
     const releaseMutation = lockPathMutation([{path: entry.path, isDirectory: entry.is_dir}, {path: renamed, isDirectory: entry.is_dir}]);
     if (!releaseMutation) return;
+    closeFileCtx();
     try {
       await bridge.renamePath(entry.path, name);
       documentOwnership.invalidatePath(entry.path, entry.is_dir, ["workspace-overlay", "workspace-inline"]);
@@ -616,15 +619,16 @@ export const useFileStore = defineStore("files", () => {
     } catch (e: any) {
       layout.showToast(nativeErrorMessage(e, "重命名结果未确认，请重新检查目录"));
     } finally { releaseMutation(); }
-    closeFileCtx();
   }
   async function ctxFavorite(entry: DirEntry) {
     if (!entry.is_dir) return;
     // STAGE I-B：经 shared 窄缝 src/composables/homeNav.ts 触发 Home 公开意图，
     // 避免 workspace→home 的必须依赖（会与 home→workspace 构成 CB-04 必须依赖环）。
-    const { favoriteHomeDirectory } = await import("../../../composables/homeNav");
-    favoriteHomeDirectory(entry.path);
     closeFileCtx();
+    try {
+      const { favoriteHomeDirectory } = await import("../../../composables/homeNav");
+      favoriteHomeDirectory(entry.path);
+    } catch (e: any) { layout.showToast(nativeErrorMessage(e, "收藏目录失败")); }
   }
   async function copyPath(entry: DirEntry, relative: boolean) {
     let value = entry.path;
@@ -632,9 +636,11 @@ export const useFileStore = defineStore("files", () => {
       const root = treeRoots.value.find((item) => containsDocumentPath(item.path, entry.path));
       value = root ? relativeDocumentPath(root.path, entry.path) || "." : entry.name;
     }
-    await bridge.clipboardWrite(value);
-    layout.showToast(relative ? "已复制相对路径" : "已复制绝对路径");
     closeFileCtx();
+    try {
+      await bridge.clipboardWrite(value);
+      layout.showToast(relative ? "已复制相对路径" : "已复制绝对路径");
+    } catch (e: any) { layout.showToast(nativeErrorMessage(e, "复制路径失败")); }
   }
   // 文件树右键：新标签打开（目录→目录页签；文件→行内编辑/预览）
   async function ctxOpenInNewTab(entry: DirEntry) {

@@ -373,7 +373,11 @@ onMounted(async () => {
   window.addEventListener("scroll", art.closeCtx, true);
   // 文件树右键菜单同样需要点空白/滚动时关闭
   window.addEventListener("click", fs.closeFileCtx);
-  window.addEventListener("scroll", fs.closeFileCtx, true);
+  window.addEventListener("scroll", (event) => {
+    // Internal scrolling of the bounded file cascade must not dismiss it.
+    if (event.target instanceof Element && event.target.closest(".cascade-context")) return;
+    fs.closeFileCtx();
+  }, true);
   // M1-4 冷启动兜底：进程启动时 argv 带入的 URL 已在后端队列，
   // 挂载完成后首次拉取（此后经 onOpenUrlPending 提示增量拉取）。
   drainPendingOpenUrls();
