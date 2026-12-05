@@ -58,3 +58,7 @@
 - [x] AGUX-02 源码子项：只投影已有 Run/操作/检查点状态，显示停止请求、未知、待审批、待确认回执和下一操作 ID；定位对应卡片，不执行、不批准；审批标题随真实回执变化；停止状态不覆盖后续操作提示，归档读取先清旧详情并检查会话 ID。 [64a0058](https://github.com/code5m/browser-os/commit/64a00581b2bceb3ab42657389667015fd2082678)、[0f19fd3](https://github.com/code5m/browser-os/commit/0f19fd3923669bde4a6bd70d9aed42b5e73a9c85)、3d6cf10。
 - [x] AGUX-03 源码子项：单独下一条草稿，需显式移入输入框再发送；项目+会话内存隔离（最多保留 12 个其他会话草稿，超限阻止丢稿切换）；旧会话续跑通过独立参数发送预设指令，不覆盖现有输入或下一条，不隐式附加草稿上下文；原选模型消失后不自动切换，要求重新选择。[3d6cf10](https://github.com/code5m/browser-os/commit/3d6cf1002ddd5fed940522da27249663704ffe81)、[fe5b4a2](https://github.com/code5m/browser-os/commit/fe5b4a258cf73f2b435dbf5a265ea2bfc00a390d)。
 - [ ] AGUX-01/02/03 独立实际 GUI/Provider/重启回归：NOT_RUN。审阅计数是 UI 确认，不是磁盘写入证明，不强制审阅全部后才能显式应用，不保证外部文件在最终原生检查后仍不变；保留既有安全契约。回归夹具 [96927b6](https://github.com/code5m/browser-os/commit/96927b60dfba5ebf2d4c70383e3500e46560fd15)、[0504329](https://github.com/code5m/browser-os/commit/05043299851ce6285d421cdfa72e5f9f73633a4f)。
+
+## 2026-12-05 18:40 北京 · 审批卡可见标题已跟上，读屏区块名称仍待补（dot）
+
+- [ ] **AGUX-02 源码复核 · 原 P1 不变 · 无障碍 · 重要性高 · 难度低。** [当前卡片](https://github.com/code5m/browser-os/blob/f1d9994910eb021186d38d7374dad31226fc2d6d/src/capabilities/agent/ui/CodingOperationReview.vue#L102-L104)可见标题已按运行状态更新，不再重复实施；区块的 `aria-label` 仍只取操作类型。同会话两张同型卡的区块名称相同，且状态变化不反映到该名称；这不代表整张卡都读不出状态，真实读屏未测。[WAI 区块命名](https://www.w3.org/WAI/ARIA/apg/patterns/landmarks/examples/region.html)要求同页区块名称可区分。沿用上面的 Codex 参考和双卡验收：在区块列表区分两张同型卡，使用状态加不敏感短标识，不把参数、路径或回执全文放进名称；状态变化应可读，焦点仍留在原操作。只改显示语义，不执行、批准或重跑请求。独立键盘、读屏验收 NOT_RUN。
