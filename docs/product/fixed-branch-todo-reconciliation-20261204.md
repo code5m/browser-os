@@ -246,3 +246,28 @@ PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白
 - [ ] TASKUX-08 真实无人值守 Agent 调度须接入原有 execution owner 及显式授权；TASKUX-09 操作系统、关闭应用后的调度/通知、跨设备通知和送达确认尚未实现。TASKUX-10 重试配置代次及重启未知运行恢复仍需独立处理；运行取消/历史真实回归 NOT_RUN。
 
 其余 PERF-01～10、OS01～20、安装版/实际 GUI、真实 Provider/Agent/工具/权限、独立审核及完整验证仍不得标为 PASS。未编译、未运行自动化测试、未触发 CI、未安装或部署。禁止重复实施上述已提交的源码子项，优先验收或补齐明确缺口。
+
+## 2026-12-05 · 新增 TODO 审查后的源码交付（用户批准继续全部实施）
+
+执行人：ChatGPT；独立复核待安排。固定分支 `ci/browseros-v2-final-20261127`。已提交子项勾选并冻结范围，不再重复开发；未完成能力、编译、自动化、实际 Windows/Linux/macOS、GUI 与安装版验收保留未勾选，均 NOT_RUN。以下增量覆盖先前文档中的同名子项旧状态。
+
+- [x] FILEUX-04（P1 / 中 / 高）：修复原队列满时可见目录扫描请求丢失；可见订阅保留待处理意图，队列、并发及代次回执仍受约束；已释放/刷新旧请求不能写回。[85b8de9](https://github.com/code5m/browser-os/commit/85b8de9963f854bc228a84dfe9e1bb197b808c78)。
+- [x] FILEUX-05（P1 / 中 / 高）：可见行标记不因非活跃缓存 512 项预算被淘汰；项目搜索使用独立最近识别目录索引，最多 2048 个正向发现，达到上限明确提示。刷新仍清空本次目录代次，非全盘索引、非仓库身份凭证。[85b8de9](https://github.com/code5m/browser-os/commit/85b8de9963f854bc228a84dfe9e1bb197b808c78)。
+- [x] FCTX-16（P1 / 低 / 高）：新建表单 Tab/Shift+Tab 已由并行提交修复 [a9e114f](https://github.com/code5m/browser-os/commit/a9e114f3d4edccef52d428045656a5c6bb756f26)；本轮补无输入框的删除确认焦点和循环起点；[e9ccf60](https://github.com/code5m/browser-os/commit/e9ccf60959f853297c6f7d7704b112302e29311f)、[f938bfc](https://github.com/code5m/browser-os/commit/f938bfc586c5bd712ec65d203abfd1e8ceccdc42)。
+- [x] FCTX-04（P1 / 中 / 高）文件主工作台子项：重命名与删除使用同一菜单内明确确认表单，展示目标路径，复用原生文件 owner 与未保存文档/变更锁保护。浏览器 Dock 保留既有确认路径，避免原生 WebView 浮层回归。[bd076da](https://github.com/code5m/browser-os/commit/bd076daba8a9ca64f5b31b4176518e67fcfe5d21)、[f938bfc](https://github.com/code5m/browser-os/commit/f938bfc586c5bd712ec65d203abfd1e8ceccdc42)。
+- [x] FCTX-07（P1 / 中 / 高）源码子项：文件/目录意图携带类型，分支入口进入 Log 并打开实际分支菜单；文件历史 follow、目录路径范围区分；复用 documentPaths 计算 Windows/Linux 相对路径；路径无法核对不自动扩大范围，用户可明确返回整个仓库 Log。[e9ccf60](https://github.com/code5m/browser-os/commit/e9ccf60959f853297c6f7d7704b112302e29311f)。
+- [x] FCTX-08 合成路径回归候选：Windows 盘符/大小写、同目录、自身及子目录、同名目标和父子重复选择保护，保留原生权限检查。[bd076da](https://github.com/code5m/browser-os/commit/bd076daba8a9ca64f5b31b4176518e67fcfe5d21)、[e9ccf60](https://github.com/code5m/browser-os/commit/e9ccf60959f853297c6f7d7704b112302e29311f)。真实文件系统验收 NOT_RUN。
+- [x] FCTX-09/11（P1 / 中 / 高）源码子项：文件树/目录预览最多 50 项多选；明确剪切/文本复制、目标目录预览和批量确认；原生 move_path 移动文件/目录，UTF-8 文本复制复用 read_file 与 create_file 独占创建，单文件最多 1 MiB；核对原目录返回条目，按路径锁单飞、失败即停、逐项统计，不自动覆盖或重试。[bd076da](https://github.com/code5m/browser-os/commit/bd076daba8a9ca64f5b31b4176518e67fcfe5d21)、[f938bfc](https://github.com/code5m/browser-os/commit/f938bfc586c5bd712ec65d203abfd1e8ceccdc42)。
+- [ ] FCTX-09/11 剩余：任意二进制、目录递归复制、大文件、系统文件剪贴板格式、跨文件系统移动回退、批量删除与属性变更；原生接口无统一复制/属性契约，不以文本接口或终端绕过权限，也不假称文件身份 CAS。待明确原生能力契约与独立验证。
+- [x] FCTX-10（P2 / 低 / 中）基础属性：按选中路径从原生父目录重读名称、路径、类型、文件字节大小；读不到即标未知，不推断实时权限、时间及目录大小。[bd076da](https://github.com/code5m/browser-os/commit/bd076daba8a9ca64f5b31b4176518e67fcfe5d21)。
+- [ ] FCTX-10 完整属性：mtime/ctime、权限、目录大小与原生属性变更未提供。
+- [x] FCTX-12（P1 / 中 / 高）文件 AI 子项：右键读取明确文件的已保存磁盘文本，限 12000 字符；现有统一模型配置与 AI 助手，发送由用户操作、上下文需明确勾选，不自动发送或写入、不将磁盘文本冒充未保存草稿。[bd076da](https://github.com/code5m/browser-os/commit/bd076daba8a9ca64f5b31b4176518e67fcfe5d21)。
+- [ ] FCTX-12 真实 Provider、编辑提案/Diff 审核及应用能力与失败恢复需独立验收；本轮仅只读 AI 建议。
+- [x] FCTX-13（P1 / 中 / 高）构建联动子项：基于重新读取的实际项目标记、package.json 中存在的脚本名称、平台 Gradle wrapper 生成命令建议，Maven/Gradle/Node/Rust/Go，支持复制命令和现有原生项目终端；不自动运行任何项目脚本，不下载依赖。[e9ccf60](https://github.com/code5m/browser-os/commit/e9ccf60959f853297c6f7d7704b112302e29311f)。
+- [ ] FCTX-13 IDE 任务运行按钮、原生构建输出/取消/结果、构建工具真实安装及各平台验收未实现或未验证。
+- [ ] FILEUX-01～05、FCTX-04/07～13/15/16 独立验收：真实目录/权限/二进制失败/大目录/批量部分失败、两种文件树、菜单焦点、窄窗、主题、实际 Git、模型、终端和安装版 NOT_RUN。新增回归代码 `tests/check-workspace-project-markers.mjs`、`tests/check-file-operation-plans.mjs`、`tests/check-project-build-hints.mjs`，均未运行。
+
+- [x] DBUX-17 补项（P2 / 中 / 中）：用户批准只读并排对照；引用现有固定快照身份，不再复制/重新查询，不新增持久化。支持选左右、交换、各自分页、列与截断信息、原始单格详情、窄窗切 A/B、移除一侧明确缺失而非自动替换，Esc 退出回比较入口；不以行号冒充业务键、不做自动差异或容差。复用原 3 份 / 8 MiB 快照预算和单侧分页预算。[4b693a4](https://github.com/code5m/browser-os/commit/4b693a4ad947633c62571de7ed2e92ce3970f99b)、[f938bfc](https://github.com/code5m/browser-os/commit/f938bfc586c5bd712ec65d203abfd1e8ceccdc42)。
+- [ ] DBUX-17 补项真实 GUI、宽窄窗口、读屏、键盘、内存、跨平台验收 NOT_RUN；新增 `tests/check-database-idea-dock.mjs` 对准确快照身份/移除/重复选择的合成断言，未运行。旧固定快照功能不重复实施。
+
+原有 TASKUX-08/09/10、DBUX-15、DLUX-06 剩余历史/平台范围、GITUX-02 及 PERF/OS 等旧专项未因本轮而关闭。本轮未运行编译、CI、自动化测试、构建、实际模型请求、文件写入验收或安装。不得用新增 UI、测试候选或提交数冒充正式验收。

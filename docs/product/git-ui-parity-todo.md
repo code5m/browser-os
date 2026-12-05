@@ -255,3 +255,10 @@ Git Log：筛选与提交表 → 改动文件 → Diff / 提交详情
 - [x] GITUX-15 Changes/Log 位置恢复源码：按仓库分别记忆视图位置、筛选、页码、父节点、提交、文件、Diff 模式与滚动；切回重新读取原生状态并核验原身份，不恢复陈旧审批，不以历史选区覆盖当前勾选；切仓/挂起失效。[6cea926](https://github.com/code5m/browser-os/commit/6cea926f4d5deea04314d438eee651e28bcfb150)。
 - [x] GITUX-16 补充源码：详情读取/写入/预览期间阻止误切换；相同路径的已暂存与未暂存行分开高亮及标识。[6cea926](https://github.com/code5m/browser-os/commit/6cea926f4d5deea04314d438eee651e28bcfb150)。
 - [ ] 实际 Git 大历史、索引/工作树、键盘/滚动、GUI 与安装版验证 NOT_RUN。Windows/macOS 真实交互式 Rebase 执行仍未完成。
+
+## 2026-12-05 · 新增 TODO 审查后的源码交付（用户批准继续全部实施）
+
+执行人：ChatGPT；独立复核待安排。固定分支 `ci/browseros-v2-final-20261127`。已提交子项勾选并冻结范围，不再重复开发；未完成能力、编译、自动化、实际 Windows/Linux/macOS、GUI 与安装版验收保留未勾选，均 NOT_RUN。以下增量覆盖先前文档中的同名子项旧状态。
+
+- [x] FCTX-07 Git 入口子项：准确文件/目录范围、分支意图与原生仓库相对路径核对；显式退出文件/目录范围后才显示整个仓库历史。[e9ccf60](https://github.com/code5m/browser-os/commit/e9ccf60959f853297c6f7d7704b112302e29311f)。
+- [ ] Windows/Linux 真仓库、快速切换、历史改名分页及独立 GUI 验收 NOT_RUN；没有改变 GITUX-02 原生 Rebase 剩余范围。

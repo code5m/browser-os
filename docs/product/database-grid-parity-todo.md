@@ -275,3 +275,10 @@
 
 - [ ] **DBUX-17 补项 · P2 · 布局 / 交互 · 重要性中 · 难度中：同时看两份固定结果，不必背下上一页内容。** [IDEA 查询结果对比](https://www.jetbrains.com/help/idea/viewing-query-results.html#compare-two-result-sets)支持从当前结果选另一份放入差异视图。BrowserOS 已提交固定结果，不重复实现；[当前面板](https://github.com/code5m/browser-os/blob/7a9755e31fe3acb9012aeb0e5d6d837df5e4a527/src/capabilities/database/ui/PinnedResultPanel.vue#L7-L19)只选中一个快照，切换即清分页和单格详情，[布局](https://github.com/code5m/browser-os/blob/7a9755e31fe3acb9012aeb0e5d6d837df5e4a527/src/capabilities/database/ui/PinnedResultPanel.vue#L22-L33)同一时刻只显示一张网格。两份快照能保留不等于已经可以并排对照。首期建议只加只读并排，不直接仿制 IDEA 的自动配对或容差算法。未批准，安装版 NOT_RUN。
   - **验收：** 固定 A/B 两份已取回的合成结果，显式选作左／右；各自标注连接、捕获时间、列与截断，不以原始行序号冒充同一业务记录。宽屏并排，窄窗可切 A/B 且各自分页位置不丢；调换左右不重跑 SQL。关闭一侧或来源失效时明确提示，图形和读屏能分清两侧，键盘退出回比较入口。不新增取数、保存、数据写入或持久化，沿用 3 份／8 MiB 会话限制，不重复复制快照；执行与独立复核待定。
+
+## 2026-12-05 · 新增 TODO 审查后的源码交付（用户批准继续全部实施）
+
+执行人：ChatGPT；独立复核待安排。固定分支 `ci/browseros-v2-final-20261127`。已提交子项勾选并冻结范围，不再重复开发；未完成能力、编译、自动化、实际 Windows/Linux/macOS、GUI 与安装版验收保留未勾选，均 NOT_RUN。以下增量覆盖先前文档中的同名子项旧状态。
+
+- [x] DBUX-17 补项（P2 / 中 / 中）：用户批准只读并排对照；引用现有固定快照身份，不再复制/重新查询，不新增持久化。支持选左右、交换、各自分页、列与截断信息、原始单格详情、窄窗切 A/B、移除一侧明确缺失而非自动替换，Esc 退出回比较入口；不以行号冒充业务键、不做自动差异或容差。复用原 3 份 / 8 MiB 快照预算和单侧分页预算。[4b693a4](https://github.com/code5m/browser-os/commit/4b693a4ad947633c62571de7ed2e92ce3970f99b)、[f938bfc](https://github.com/code5m/browser-os/commit/f938bfc586c5bd712ec65d203abfd1e8ceccdc42)。
+- [ ] DBUX-17 补项真实 GUI、宽窄窗口、读屏、键盘、内存、跨平台验收 NOT_RUN；新增 `tests/check-database-idea-dock.mjs` 对准确快照身份/移除/重复选择的合成断言，未运行。旧固定快照功能不重复实施。
