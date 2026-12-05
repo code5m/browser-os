@@ -33,6 +33,7 @@ fn session_write_guard() -> Result<MutexGuard<'static, ()>, &'static str> {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SessionFlushSkipReason {
     AutoSaveDisabled,
@@ -43,14 +44,22 @@ pub(crate) enum SessionFlushSkipReason {
 #[derive(Debug, Clone)]
 pub(crate) enum SessionFlushOutcome {
     Saved,
-    Failed { error: String },
-    Skipped { reason: SessionFlushSkipReason },
+    Failed {
+        // Raw native details are only inspected by regression fixtures.
+        #[cfg(test)]
+        error: String,
+    },
+    Skipped {
+        #[cfg(test)]
+        reason: SessionFlushSkipReason,
+    },
 }
 
 /// Internal only: identifiers and native failures never expand the public DTO.
 #[derive(Debug, Clone)]
 pub(crate) struct SessionFlushEntry {
     pub tab_id: String,
+    #[cfg(test)]
     pub session_id: Option<String>,
     pub outcome: SessionFlushOutcome,
     pub draft_removed: bool,
@@ -250,10 +259,14 @@ fn persist_snapshots(
                 }
                 SessionFlushOutcome::Saved
             }
-            Err(error) => SessionFlushOutcome::Failed { error },
+            Err(_error) => SessionFlushOutcome::Failed {
+                #[cfg(test)]
+                error: _error,
+            },
         };
         report.outcomes.push(SessionFlushEntry {
             tab_id: session.tab_id.clone(),
+            #[cfg(test)]
             session_id: Some(session.id.clone()),
             outcome,
             draft_removed,
@@ -283,8 +296,10 @@ fn skip_snapshot_drafts(
         report.summary.drafts_dropped += usize::from(draft_removed);
         report.outcomes.push(SessionFlushEntry {
             tab_id,
+            #[cfg(test)]
             session_id: None,
             outcome: SessionFlushOutcome::Skipped {
+                #[cfg(test)]
                 reason: SessionFlushSkipReason::AutoSaveDisabled,
             },
             draft_removed,
@@ -590,8 +605,10 @@ fn flush_sessions_with_intent(app: &AppHandle, accept_exit: bool) -> SessionFlus
         for tab_id in state.tabs.lock().unwrap().keys() {
             report.outcomes.push(SessionFlushEntry {
                 tab_id: tab_id.clone(),
+                #[cfg(test)]
                 session_id: None,
                 outcome: SessionFlushOutcome::Skipped {
+                    #[cfg(test)]
                     reason: SessionFlushSkipReason::ExitAlreadyAccepted,
                 },
                 draft_removed: false,
@@ -644,8 +661,10 @@ fn flush_sessions_with_intent(app: &AppHandle, accept_exit: bool) -> SessionFlus
         for tab_id in snapshot_drafts.keys().filter(|id| !tabs.contains_key(*id)) {
             report.outcomes.push(SessionFlushEntry {
                 tab_id: tab_id.clone(),
+                #[cfg(test)]
                 session_id: None,
                 outcome: SessionFlushOutcome::Skipped {
+                    #[cfg(test)]
                     reason: SessionFlushSkipReason::NoOpenTab,
                 },
                 draft_removed: false,
