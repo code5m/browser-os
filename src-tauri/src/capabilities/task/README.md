@@ -89,3 +89,7 @@
 - **高。** 纯引擎 / 纯函数、零命令、跨模块依赖仅 SHARED（`domain` / `script_runner` / `session`）+ 标准库；唯一的 hub 耦合（`bridge::AppState`）为已知债务，待 AppState 阶段下沉。
 - 达到阈值后可随 `task` 能力提级为 crate `mvp-task-rust`（不改领域语义）。
 - 同能力下一个同批候选：`tasks.rs` 迁入 `capabilities/task/tasks.rs`（零命令纯函数，低风险）。
+
+## 2026-12-05 Retry ownership correction
+
+Retries retain the exact in-process task revision; edits/delete, disable, newer reserved slot or elapsed total budget invalidate old retries. Terminal history comes from the exact existing script supervisor, not the evictable process table. Pending retries are still in-memory; restart reconciliation remains unfinished. No new IPC command or executor. Source and regression fixtures only; NOT_RUN.

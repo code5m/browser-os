@@ -1246,6 +1246,22 @@ pub fn start_run(
     app: Option<AppHandle>,
     records_file: Option<PathBuf>,
 ) -> Result<String, RunError> {
+    start_run_owned(table, meta, script_abs_path, values, roots, home_dir, app, records_file)
+        .map(|started| started.run_id)
+}
+
+/// Native scheduler retains the exact supervisor instead of depending on
+/// the bounded UI process table's terminal history.
+pub(crate) fn start_run_owned(
+    table: &Arc<ScriptProcessTable>,
+    meta: &ScriptMeta,
+    script_abs_path: &Path,
+    values: &HashMap<String, String>,
+    roots: &[PathBuf],
+    home_dir: &Path,
+    app: Option<AppHandle>,
+    records_file: Option<PathBuf>,
+) -> Result<StartedRun, RunError> {
     let argv = build_argv(
         meta.interpreter,
         script_abs_path,
@@ -1261,7 +1277,7 @@ pub fn start_run(
             ));
         }
     };
-    start_argv_run(
+    start_argv_run_owned(
         table,
         &meta.id,
         meta.timeout_secs,
@@ -1270,6 +1286,8 @@ pub fn start_run(
         home_dir,
         app,
         records_file,
+        None,
+        || Ok(()),
     )
 }
 

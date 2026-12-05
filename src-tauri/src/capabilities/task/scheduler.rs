@@ -30,7 +30,7 @@ use crate::domain::{
     MissedRunPolicy, RunStatus, TaskDef, TaskRunRecord, TaskRunTrigger, SCHED_MAX_ATTEMPTS,
     SCHED_RETRY_TOTAL_BUDGET_SECS,
 };
-use crate::script_runner::{RunError, RunSnapshot, ScriptProcessTable};
+use crate::script_runner::{RunError, RunSnapshot, ScriptProcessTable, StartedRun};
 use crate::tasks;
 
 /// 主循环节拍：每轮等待的上界（契约 §4.3：`cap` = 1 秒）。
@@ -199,10 +199,60 @@ pub fn plan_slots(
 
 // ----------------------------- 运行态 -----------------------------
 
+/// Under the task-store lock, explicit successful edits invalidate older
+/// retry chains, including edit-then-revert. Arc identity cannot be reused
+/// while an older chain still retains it. No renderer-supplied authority.
+fn retry_generations() -> &'static Mutex<HashMap<String, Arc<()>>> {
+    static GENERATIONS: OnceLock<Mutex<HashMap<String, Arc<()>>>> = OnceLock::new();
+    GENERATIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+fn retry_generation(id: &str) -> Arc<()> {
+    Arc::clone(retry_generations().lock().unwrap_or_else(|p| p.into_inner())
+        .entry(id.to_owned()).or_insert_with(|| Arc::new(())))
+}
+pub(crate) fn invalidate_task_retries(id: &str) {
+    retry_generations().lock().unwrap_or_else(|p| p.into_inner()).remove(id);
+}
+#[derive(Debug, Clone)]
+struct RetryOrigin {
+    generation: Arc<()>,
+    definition: TaskDef,
+}
+impl RetryOrigin {
+    fn capture(task: &TaskDef) -> Self {
+        Self { generation: retry_generation(&task.id), definition: task.clone() }
+    }
+    fn matches_generation(&self, task: &TaskDef, generation: &Arc<()>) -> bool {
+        let old = &self.definition;
+        Arc::ptr_eq(&self.generation, generation)
+            && task.id == old.id && task.created_at == old.created_at
+            && task.enabled && old.enabled
+            && task.kind == old.kind && task.target_id == old.target_id
+            && task.params == old.params && task.trigger == old.trigger
+            && task.missed_run_policy == old.missed_run_policy
+            && task.catch_up_limit == old.catch_up_limit
+            && task.misfire_grace_secs == old.misfire_grace_secs
+            && task.retry == old.retry && task.timeout_secs == old.timeout_secs
+    }
+    fn matches(&self, task: &TaskDef) -> bool {
+        self.matches_generation(task, &retry_generation(&task.id))
+    }
+}
+fn retry_eligible(origin: &RetryOrigin, task: &TaskDef, slot: DateTime<Utc>,
+    attempt: u32, now: DateTime<Utc>, generation: &Arc<()>) -> bool {
+    origin.matches_generation(task, generation)
+        && attempt >= 2 && attempt <= task.retry.max_attempts.min(SCHED_MAX_ATTEMPTS)
+        && task.last_fired_at.is_none_or(|last| last <= slot)
+        && now >= slot
+        && retry_within_budget(slot, now, SCHED_RETRY_TOTAL_BUDGET_SECS)
+}
+
 /// 某个任务的在飞运行（同任务不并发的判据）。
 #[derive(Debug, Clone)]
 struct InFlight {
     run_id: String,
+    supervisor: Arc<StartedRun>,
+    origin: RetryOrigin,
     scheduled_at: DateTime<Utc>,
     attempt: u32,
     trigger: TaskRunTrigger,
@@ -215,6 +265,7 @@ struct InFlight {
 #[derive(Debug, Clone)]
 struct PendingRetry {
     task_id: String,
+    origin: RetryOrigin,
     scheduled_at: DateTime<Utc>,
     attempt: u32,
     due_at: DateTime<Utc>,
@@ -325,6 +376,8 @@ fn tick(app: &AppHandle, now: DateTime<Utc>, retries: &mut Vec<PendingRetry>) {
             return;
         }
     };
+    retry_generations().lock().unwrap_or_else(|p| p.into_inner())
+        .retain(|id, _| list.iter().any(|task| &task.id == id));
     let mut dirty = false;
 
     // 1) 回收已结束的运行，并挑出需要自动禁用的任务（持久性错误）
@@ -339,46 +392,46 @@ fn tick(app: &AppHandle, now: DateTime<Utc>, retries: &mut Vec<PendingRetry>) {
         }
     }
 
-    // 2) 到期的重试
+    // 2) 到期的重试。Recheck revision and the actual dispatch time.
     let mut deferred: Vec<PendingRetry> = Vec::new();
     for retry in retries.drain(..) {
+        let Some(index) = list.iter().position(|t| t.id == retry.task_id) else { continue; };
+        let task = &mut list[index];
+        if !retry_eligible(&retry.origin, task, retry.scheduled_at, retry.attempt,
+            now, &retry_generation(&task.id)) { continue; }
         if retry.due_at > now {
             deferred.push(retry);
-            continue;
-        }
-        let task = match list.iter().find(|t| t.id == retry.task_id) {
-            Some(t) => t.clone(),
-            None => continue,
-        };
-        if !task.enabled {
             continue;
         }
         if is_occupied(&task.id) {
             record_skip(app, &task.id, tasks::SKIP_REENTRANT);
             continue;
         }
-        match fire(
-            app,
-            &task,
-            retry.scheduled_at,
-            TaskRunTrigger::Retry,
-            retry.attempt,
-        ) {
-            // 在飞登记已在 `fire` 内完成（slot / attempt 由本次重试携带）
+        match fire(app, task, retry.scheduled_at, TaskRunTrigger::Retry, retry.attempt) {
             FireOutcome::Started(_) => {}
             FireOutcome::Skipped(reason) => record_skip(app, &task.id, reason),
-            FireOutcome::Reject(code) | FireOutcome::Retryable(code) => {
-                record_reject(app, &task.id, code)
+            FireOutcome::Reject(code) => {
+                record_reject(app, &task.id, code);
+                task.enabled = false;
+                task.updated_at = now;
+                dirty = true;
+                record_auto_disabled(app, &task.id, code);
+            }
+            FireOutcome::Retryable(code) => {
+                record_reject(app, &task.id, code);
+                if let Some(next) = next_retry(app, task, retry.origin, retry.scheduled_at, retry.attempt, now) {
+                    deferred.push(next);
+                }
             }
         }
     }
     *retries = deferred;
 
     // 3) 逐任务扫描
-    // Keep a separate reservation snapshot so the mutable task borrow does not
-    // prevent an atomic pre-spawn save of the complete task list.
-    let mut reserved_list = list.clone();
-    for task in list.iter_mut() {
+    // Pre-spawn writes must include all earlier task mutations in this tick.
+    for index in 0..list.len() {
+        let mut owned_task = list[index].clone();
+        let task = &mut owned_task;
         if !task.enabled {
             continue;
         }
@@ -393,6 +446,7 @@ fn tick(app: &AppHandle, now: DateTime<Utc>, retries: &mut Vec<PendingRetry>) {
                     task.updated_at = now;
                     dirty = true;
                 }
+                list[index] = task.clone();
                 continue;
             }
         }
@@ -433,15 +487,14 @@ fn tick(app: &AppHandle, now: DateTime<Utc>, retries: &mut Vec<PendingRetry>) {
                 // but before the old end-of-tick save must not replay the slot
                 // on restart. The trade-off is intentional: persistence failure
                 // skips one run instead of risking duplicate execution.
+                let previous = task.clone();
                 reserve_scheduled_slot(task, slot, now);
-                if let Some(reserved_task) = reserved_list.iter_mut().find(|t| t.id == task.id) {
-                    reserved_task.last_fired_at = task.last_fired_at;
-                    reserved_task.next_run_at = task.next_run_at;
-                    reserved_task.updated_at = task.updated_at;
-                }
-                if tasks::save_tasks_at(&path, &reserved_list).is_err() {
+                list[index] = task.clone();
+                if tasks::save_tasks_at(&path, &list).is_err() {
+                    *task = previous;
+                    list[index] = task.clone();
                     record_reject(app, &task.id, tasks::TASK_PERSIST_FAILED);
-                    continue;
+                    break;
                 }
                 dirty = false;
 
@@ -456,18 +509,12 @@ fn tick(app: &AppHandle, now: DateTime<Utc>, retries: &mut Vec<PendingRetry>) {
                         task.updated_at = now;
                         dirty = true;
                         record_auto_disabled(app, &task.id, code);
+                        break;
                     }
                     FireOutcome::Retryable(code) => {
                         record_reject(app, &task.id, code);
-                        let attempt = 1;
-                        if task.retry.max_attempts > attempt {
-                            let delay = retry_delay(app, task, attempt);
-                            retries.push(PendingRetry {
-                                task_id: task.id.clone(),
-                                scheduled_at: slot,
-                                attempt: attempt + 1,
-                                due_at: now + chrono::Duration::seconds(delay as i64),
-                            });
+                        if let Some(retry) = next_retry(app, task, RetryOrigin::capture(task), slot, 1, now) {
+                            retries.push(retry);
                         }
                     }
                 }
@@ -481,6 +528,7 @@ fn tick(app: &AppHandle, now: DateTime<Utc>, retries: &mut Vec<PendingRetry>) {
             task.updated_at = now;
             dirty = true;
         }
+        list[index] = task.clone();
     }
 
     if dirty {
@@ -510,17 +558,19 @@ fn reserve_scheduled_slot(task: &mut TaskDef, slot: DateTime<Utc>, now: DateTime
 }
 
 fn mark_in_flight(
-    task_id: &str,
-    run_id: String,
+    task: &TaskDef,
+    supervisor: StartedRun,
     scheduled_at: DateTime<Utc>,
     attempt: u32,
     trigger: TaskRunTrigger,
 ) {
     let mut guard = in_flight().lock().unwrap_or_else(|p| p.into_inner());
     guard.insert(
-        task_id.to_string(),
+        task.id.clone(),
         InFlight {
-            run_id,
+            run_id: supervisor.run_id().to_owned(),
+            supervisor: Arc::new(supervisor),
+            origin: RetryOrigin::capture(task),
             scheduled_at,
             attempt,
             trigger,
@@ -529,37 +579,24 @@ fn mark_in_flight(
     );
 }
 
-fn retain_terminal_receipts(app: &AppHandle, now: DateTime<Utc>) {
-    let table = Arc::clone(&app.state::<AppState>().script_runs);
+fn retain_terminal_receipts(_app: &AppHandle, now: DateTime<Utc>) {
     let mut guard = in_flight().lock().unwrap_or_else(|p| p.into_inner());
     for (task_id, flight) in guard.iter_mut() {
-        if flight.receipt.is_some() {
-            continue;
-        }
-        let snapshot = table.snapshot(&flight.run_id);
-        if snapshot
-            .as_ref()
-            .is_some_and(|run| !run.status.is_terminal())
-        {
-            continue;
-        }
+        if flight.receipt.is_some() { continue; }
+        // Only the exact supervisor can establish a terminal result.
+        let snapshot = flight.supervisor.snapshot();
+        if !snapshot.status.is_terminal() { continue; }
         flight.receipt = Some(TaskRunRecord {
             task_id: task_id.clone(),
             run_id: flight.run_id.clone(),
             trigger: flight.trigger,
             scheduled_at: flight.scheduled_at,
             attempt: flight.attempt,
-            started_at: snapshot
-                .as_ref()
-                .map(|run| run.started_at)
-                .unwrap_or(flight.scheduled_at),
-            finished_at: Some(now),
-            status: snapshot
-                .as_ref()
-                .map(|run| run.status)
-                .unwrap_or(RunStatus::Failed),
-            exit_code: snapshot.as_ref().and_then(|run| run.exit_code),
-            error_code: snapshot.as_ref().and_then(|run| run.error.clone()),
+            started_at: snapshot.started_at,
+            finished_at: snapshot.finished_at.or(Some(now)),
+            status: snapshot.status,
+            exit_code: snapshot.exit_code,
+            error_code: snapshot.error,
         });
     }
 }
@@ -606,33 +643,17 @@ fn reap_finished(
         }
         drop(guard);
 
-        // 重试判定（契约 §5.2 / §5.3）
-        let failed = matches!(status, RunStatus::Failed | RunStatus::Timeout);
-        if failed {
-            let task = match list.iter().find(|t| t.id == task_id) {
-                Some(t) => t,
-                None => continue,
-            };
-            let max = task.retry.max_attempts.min(SCHED_MAX_ATTEMPTS);
-            if flight.attempt < max {
-                let delay = retry_delay(app, task, flight.attempt);
-                let due_at = now + chrono::Duration::seconds(delay as i64);
-                // R-11：重试总时长硬上界（自最初触发点起算）。超出则放弃后续重试，
-                // 失败任务保持终态（不自动禁用——属可重试错误，非持久性错误）。
-                if retry_within_budget(flight.scheduled_at, due_at, SCHED_RETRY_TOTAL_BUDGET_SECS) {
-                    retries.push(PendingRetry {
-                        task_id: task_id.clone(),
-                        scheduled_at: flight.scheduled_at,
-                        attempt: flight.attempt + 1,
-                        due_at,
-                    });
-                }
-            }
+        // The old revision's terminal receipt remains in history, but it
+        // must never disable or retry the replacement task definition.
+        let Some(task) = list.iter().find(|t| t.id == task_id) else { continue; };
+        if !flight.origin.matches(task) { continue; }
+        if error_code.as_deref().is_some_and(is_persistent_error) {
+            to_disable.push(task_id.clone());
+            continue;
         }
-        // 持久性错误（目标失效/路径被拒/参数非法）→ 自动禁用，避免每轮刷同一条失败
-        if let Some(code) = &error_code {
-            if is_persistent_error(code) {
-                to_disable.push(task_id.clone());
+        if matches!(status, RunStatus::Failed | RunStatus::Timeout) {
+            if let Some(retry) = next_retry(app, task, flight.origin, flight.scheduled_at, flight.attempt, now) {
+                retries.push(retry);
             }
         }
     }
@@ -651,6 +672,16 @@ fn is_persistent_error(code: &str) -> bool {
             | "DANGEROUS_CONTROL_CHAR"
             | tasks::TASK_TARGET_NOT_FOUND
     )
+}
+
+fn next_retry(app: &AppHandle, task: &TaskDef, origin: RetryOrigin,
+    slot: DateTime<Utc>, attempt: u32, now: DateTime<Utc>) -> Option<PendingRetry> {
+    let next_attempt = attempt.checked_add(1)?;
+    let due_at = now + chrono::Duration::seconds(retry_delay(app, task, attempt) as i64);
+    if !retry_eligible(&origin, task, slot, next_attempt, due_at, &retry_generation(&task.id)) {
+        return None;
+    }
+    Some(PendingRetry { task_id: task.id.clone(), origin, scheduled_at: slot, attempt: next_attempt, due_at })
 }
 
 fn retry_delay(app: &AppHandle, task: &TaskDef, attempt: u32) -> u64 {
@@ -721,7 +752,7 @@ fn fire(
             if task.timeout_secs > 0 {
                 meta.timeout_secs = task.timeout_secs;
             }
-            crate::script_runner::start_run(
+            crate::script_runner::start_run_owned(
                 &table,
                 &meta,
                 &body,
@@ -752,7 +783,7 @@ fn fire(
             if task.timeout_secs > 0 {
                 snippet.timeout_secs = task.timeout_secs;
             }
-            crate::script_runner::start_command(
+            crate::script_runner::start_command_owned_with_admission(
                 &table,
                 &snippet,
                 &task.params,
@@ -760,16 +791,19 @@ fn fire(
                 &home,
                 Some(app.clone()),
                 records,
+                None,
+                || Ok(()),
             )
         }
     };
 
     match result {
-        Ok(run_id) => {
+        Ok(supervisor) => {
+            let run_id = supervisor.run_id().to_owned();
             record_run_start(app, &task.id, &run_id, trigger.as_str());
             // 触发成功后**立即**登记在飞（含计划触发点与第几次尝试）：
             // 后续 slot 在下一轮按 reentrant 跳过，不排队、不消耗重试配额（F9）。
-            mark_in_flight(&task.id, run_id.clone(), slot, attempt, trigger);
+            mark_in_flight(task, supervisor, slot, attempt, trigger);
             FireOutcome::Started(run_id)
         }
         Err(e) => {
@@ -816,10 +850,9 @@ pub fn fire_now(app: &AppHandle, id: &str) -> Result<RunSnapshot, String> {
     }
     let now = SystemClock.now_utc();
     match fire(app, &task, now, TaskRunTrigger::Manual, 1) {
-        FireOutcome::Started(run_id) => app
-            .state::<AppState>()
-            .script_runs
-            .snapshot(&run_id)
+        FireOutcome::Started(run_id) => in_flight().lock().unwrap_or_else(|p| p.into_inner())
+            .get(id).filter(|flight| flight.run_id == run_id)
+            .map(|flight| flight.supervisor.snapshot())
             .ok_or_else(|| "UNKNOWN_RUN".to_string()),
         FireOutcome::Skipped(_) => Err(tasks::TASK_ALREADY_RUNNING.to_string()),
         FireOutcome::Reject(code) | FireOutcome::Retryable(code) => Err(code.to_string()),
@@ -844,9 +877,9 @@ pub struct ActiveTaskRun {
 pub fn active_task_runs(app: &AppHandle) -> Vec<ActiveTaskRun> {
     let entries: Vec<_> = in_flight().lock().unwrap_or_else(|p| p.into_inner())
         .iter().map(|(id, flight)| (id.clone(), flight.clone())).collect();
-    let table = Arc::clone(&app.state::<AppState>().script_runs);
+    let _ = app;
     let mut rows: Vec<_> = entries.into_iter().map(|(task_id, flight)| {
-        let snapshot = table.snapshot(&flight.run_id);
+        let snapshot = Some(flight.supervisor.snapshot());
         let state = if flight.receipt.is_some() || snapshot.as_ref().is_some_and(|s| s.status.is_terminal()) {
             "awaiting_history"
         } else if snapshot.as_ref().is_some_and(|s| s.status == RunStatus::Running) {
@@ -1047,6 +1080,40 @@ mod scheduler_tests {
             "预留槽位后必须立即推进下一次计划"
         );
         assert_eq!(task.updated_at, now);
+    }
+
+    #[test]
+    fn retry_origin_rejects_revision_changes_reverts_and_expired_budget() {
+        let slot = Utc::now();
+        let mut task = TaskDef {
+            id: "retry-origin-fixture".into(), name: "fixture".into(),
+            kind: crate::domain::TaskKind::Script, target_id: "target".into(),
+            params: HashMap::new(), enabled: true,
+            trigger: crate::domain::TaskTrigger::Interval { every_secs: 60 },
+            missed_run_policy: MissedRunPolicy::Skip, catch_up_limit: 1,
+            misfire_grace_secs: 60,
+            retry: crate::domain::RetryPolicy { max_attempts: 3, ..Default::default() },
+            timeout_secs: 60, last_fired_at: Some(slot), next_run_at: None,
+            created_at: slot, updated_at: slot,
+        };
+        let generation = Arc::new(());
+        let origin = RetryOrigin { generation: Arc::clone(&generation), definition: task.clone() };
+        let now = slot + chrono::Duration::seconds(1);
+        assert!(retry_eligible(&origin, &task, slot, 2, now, &generation));
+        task.updated_at = now;
+        assert!(retry_eligible(&origin, &task, slot, 3, now, &generation));
+        assert!(!retry_eligible(&origin, &task, slot, 4, now, &generation));
+        task.target_id = "replacement".into();
+        assert!(!retry_eligible(&origin, &task, slot, 2, now, &generation));
+        task.target_id = "target".into();
+        assert!(!retry_eligible(&origin, &task, slot, 2, now, &Arc::new(())));
+        task.enabled = false;
+        assert!(!retry_eligible(&origin, &task, slot, 2, now, &generation));
+        task.enabled = true;
+        assert!(!retry_eligible(&origin, &task, slot, 2,
+            slot + chrono::Duration::seconds(SCHED_RETRY_TOTAL_BUDGET_SECS as i64 + 1), &generation));
+        task.last_fired_at = Some(now);
+        assert!(!retry_eligible(&origin, &task, slot, 2, now, &generation));
     }
 
     // ---------- last_fired_at 判重：已触发的 slot 不再出计划 ----------

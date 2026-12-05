@@ -235,6 +235,7 @@ pub fn task_update(app: AppHandle, webview: Webview, task: TaskDef) -> Result<Ta
     list[index] = next.clone();
     crate::tasks::save_tasks_at(&path, &list)
         .map_err(|_| crate::tasks::TASK_PERSIST_FAILED.to_string())?;
+    crate::scheduler::invalidate_task_retries(&next.id);
 
     let kind_label = next.kind.as_str();
     let trig_label = task_trigger_label(&next.trigger);
@@ -265,6 +266,7 @@ pub fn task_remove(app: AppHandle, webview: Webview, id: String) -> Result<bool,
     }
     crate::tasks::save_tasks_at(&path, &list)
         .map_err(|_| crate::tasks::TASK_PERSIST_FAILED.to_string())?;
+    crate::scheduler::invalidate_task_retries(&id);
     workspace::log_audit(
         &app,
         "task.remove",
