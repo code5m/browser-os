@@ -20,3 +20,14 @@ assert.equal(planFilePaste([win],'D:\\Copy','cut')[0].target,'D:\\Copy\\x.txt');
 assert.throws(()=>planFilePaste([win],'c:/projects','cut'));
 assert.equal(sameListedEntry(file,{...file,size:3}),false);
 assert.equal(sameListedEntry(file,{...file}),true);
+
+const {codingFileIntentFor,requestCodingFileIntent,currentCodingFileIntent,finishCodingFileIntent,subscribeCodingFileIntent}=await import('../src/composables/codingFileNavigation.mjs');
+assert.deepEqual(codingFileIntentFor({path:'/src/project/lib/a.ts',is_dir:false},['/src','/src/project']),{root:'/src/project',path:'/src/project/lib/a.ts',relative:'lib/a.ts',kind:'file'});
+assert.equal(codingFileIntentFor({path:'/src/project',is_dir:true},['/src']).root,'/src/project');
+assert.equal(codingFileIntentFor(win,['c:/projects']).relative,'x.txt');
+assert.throws(()=>codingFileIntentFor({path:'/src/../other',is_dir:false}));
+const observed=[];const off=subscribeCodingFileIntent(value=>observed.push(value));
+const intent=requestCodingFileIntent(file);
+assert.equal(currentCodingFileIntent(),intent);assert.equal(requestCodingFileIntent(folder),null);
+assert.equal(finishCodingFileIntent(intent.serial+1),false);assert.equal(finishCodingFileIntent(intent.serial),true);
+assert.equal(currentCodingFileIntent(),null);assert.equal(observed.length,2);off();

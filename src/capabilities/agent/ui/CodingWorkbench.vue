@@ -5,7 +5,11 @@ import { bridge } from '../../../bridge';
 import { aiService, type AiProfile } from '../../../settings/public';
 import CodingCodeEditor from './CodingCodeEditor.vue';
 import { documentOwnership, documentKey } from '../../../application/documentOwnership.mjs';
-import { documentPathName } from '../../../application/documentPaths.mjs';
+import { documentPathName, sameDocumentPath, relativeDocumentPath } from '../../../application/documentPaths.mjs';
+import type { CodingFileIntent } from '../../../composables/codingFileNavigation.mjs';
+const props=defineProps<{fileIntent?:CodingFileIntent|null}>();
+const emit=defineEmits<{(e:'resolve-file-intent',serial:number):void}>();
+const fileIntentBusy=ref(false);
 import CodingCommandPanel from './CodingCommandPanel.vue';
 import SandboxRecoveryPanel from './SandboxRecoveryPanel.vue';
 import CodingOperationReview from './CodingOperationReview.vue';
@@ -333,6 +337,32 @@ function continueAfterApproval(){if(pendingOperations.value.length||busy.value)r
 function continueAfterLimit(){if(busy.value||pendingOperations.value.length||changes.value.length)return;
   if(resumeCheckpoint.value){void send(true);return;}
   void send(false,'继续前一轮尚未完成的任务。先核对已有工具结果与源文件快照，继续读取剩余文件或处理剩余步骤；不要把工具步数上限当作任务完成。');}
+const fileIntentBlocked=computed(()=>busy.value||modelRequestRunning.value||mcpRunning.value||sessionRecoveryRequired.value||pendingOperations.value.length>0||changes.value.length>0||!!resumeCheckpoint.value||previewLoading.value);
+async function acceptFileIntent(){
+  const intent=props.fileIntent;
+  if(!intent||fileIntentBusy.value||fileIntentBlocked.value)return;
+  if(!sameDocumentPath(connectedRoot.value,intent.root)&&dirty.value.length){notice.value='请先保存或关闭当前项目未保存的文件；打开请求仍保留。';return;}
+  fileIntentBusy.value=true;
+  try{
+    if(!sameDocumentPath(connectedRoot.value,intent.root)){
+      const previous=root.value;
+      root.value=intent.root;
+      await openProject();
+      if(!sameDocumentPath(connectedRoot.value,intent.root)){root.value=previous;return;}
+    }
+    if(props.fileIntent?.serial!==intent.serial||!sameDocumentPath(connectedRoot.value,intent.root))return;
+    if(intent.kind==='file'){
+      const relative=relativeDocumentPath(connectedRoot.value,intent.path);
+      if(!relative||relative!==intent.relative){notice.value='原生项目路径与选择不一致；未读取文件。';return;}
+      await openFile(relative);
+      if(props.fileIntent?.serial!==intent.serial||!sameDocumentPath(connectedRoot.value,intent.root)||!sameBufferPath(active.value,relative))return;
+    }
+    sidebar.value='files';leftVisible.value=true;
+    notice.value='已在编码工作区打开所选资源；没有发送模型请求或写入文件。可编辑或输入指令，所有 AI 修改继续使用原审核和应用流程。';
+    emit('resolve-file-intent',intent.serial);
+  }catch{notice.value='打开请求未确认，未自动发送或写入；请核对项目后重试。';}
+  finally{fileIntentBusy.value=false;}
+}
 async function openProject(){
   if(busy.value)return;
   if(mcpRunning.value){notice.value='MCP 调用进行中，请等待完成后切换项目';return;}
@@ -726,6 +756,12 @@ onBeforeUnmount(()=>{
 <template>
   <section class="coding-workbench">
     <header class="project-bar"><span class="workbench-logo">⌘</span><strong>Code Workspace</strong><input v-model="root" aria-label="项目目录" placeholder="输入项目绝对路径" @keydown.enter="openProject"><button :disabled="busy" @click="openProject">打开项目</button><span class="project-tag">{{connectedRoot?'工作区已连接':'未连接项目'}}</span></header>
+    <section v-if="props.fileIntent" class="file-intent" aria-label="来自文件工作台的打开请求">
+      <strong>打开所选{{props.fileIntent.kind==='directory'?'目录':'文件'}}</strong>
+      <span>{{props.fileIntent.path}}</span><small>项目目录：{{props.fileIntent.root}}。仅在确认后读取；不发送模型请求、不覆盖草稿、不直接应用变更。</small>
+      <div><button :disabled="fileIntentBusy||fileIntentBlocked" @click="acceptFileIntent">{{fileIntentBusy?'正在核对…':'确认打开'}}</button><button :disabled="fileIntentBusy" @click="emit('resolve-file-intent',props.fileIntent.serial)">取消请求</button></div>
+      <p v-if="fileIntentBlocked" class="hint">请先结束当前运行、恢复会话或处理待审核操作与变更。</p>
+    </section>
     <SandboxRecoveryPanel :root="connectedRoot" @availability="sandboxCanStart=$event" />
     <div class="coding-body">
       <nav class="activity-bar" aria-label="工作区面板"><button v-for="tab in [{id:'files',icon:'▱',label:'文件'},{id:'search',icon:'⌕',label:'搜索'},{id:'skills',icon:'✦',label:'技能'},{id:'mcp',icon:'⌘',label:'MCP'},{id:'knowledge',icon:'▧',label:'知识库'}]" :key="tab.id" :title="tab.label" :aria-label="tab.label" :class="{selected:sidebar===tab.id&&leftVisible}" @click="leftVisible=true;loadResources(tab.id)">{{tab.icon}}</button><button title="折叠侧栏" aria-label="折叠侧栏" @click="leftVisible=!leftVisible">‹</button></nav>
@@ -817,6 +853,8 @@ onBeforeUnmount(()=>{
   </section>
 </template>
 <style scoped>
+.file-intent{flex:none;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line,#344052);font-size:12px}.file-intent span,.file-intent small{overflow-wrap:anywhere}.file-intent small,.file-intent .hint{flex-basis:100%}.file-intent div{display:flex;gap:6px}
+
 .agent-phase{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line,#344052);font-size:12px}.agent-phase strong{flex:1}.next-draft{padding:8px 10px;border-top:1px solid var(--line,#344052);display:flex;flex-direction:column;gap:5px;font-size:12px}.next-draft small{overflow-wrap:anywhere}.next-draft textarea{min-height:52px;max-height:100px;resize:vertical}.next-draft div{display:flex;gap:6px;flex-wrap:wrap}
 
 .language-service{flex-shrink:0;padding:5px 10px;border-bottom:1px solid #293143;font-size:11px}.language-service summary{cursor:pointer;color:#a8bedb}.language-service label{display:block;margin:6px 0}.language-service p{max-width:650px;color:#9eacc1}.language-service button,.language-service select{margin:5px 5px 0 0}
