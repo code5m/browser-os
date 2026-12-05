@@ -282,3 +282,8 @@
 
 - [x] DBUX-17 补项（P2 / 中 / 中）：用户批准只读并排对照；引用现有固定快照身份，不再复制/重新查询，不新增持久化。支持选左右、交换、各自分页、列与截断信息、原始单格详情、窄窗切 A/B、移除一侧明确缺失而非自动替换，Esc 退出回比较入口；不以行号冒充业务键、不做自动差异或容差。复用原 3 份 / 8 MiB 快照预算和单侧分页预算。[4b693a4](https://github.com/code5m/browser-os/commit/4b693a4ad947633c62571de7ed2e92ce3970f99b)、[f938bfc](https://github.com/code5m/browser-os/commit/f938bfc586c5bd712ec65d203abfd1e8ceccdc42)。
 - [ ] DBUX-17 补项真实 GUI、宽窄窗口、读屏、键盘、内存、跨平台验收 NOT_RUN；新增 `tests/check-database-idea-dock.mjs` 对准确快照身份/移除/重复选择的合成断言，未运行。旧固定快照功能不重复实施。
+
+## 2026-12-05 18:10 北京 · 对象回源的原按钮消失时也要能找回焦点（dot）
+
+- [ ] **DBUX-18 补验收 · P1 建议 · 交互 / 无障碍 · 重要性中 · 难度低。** [IDEA Database 工具窗](https://www.jetbrains.com/help/idea/database-tool-window.html)及 [DBX 对象树](https://dbxio.com/en/docs/schema-browser)用于参照对象层级和键盘定位，不据此推断竞品的返回焦点。BrowserOS 已有树定位和恢复搜索；[触发按钮](https://github.com/code5m/browser-os/blob/37a8a076238910366f667c9285f8ddbd64e9255a/src/capabilities/database/ui/DatabaseWorkspace.vue#L57-L67)只存在于 Query 的表数据区域，[退出定位](https://github.com/code5m/browser-os/blob/37a8a076238910366f667c9285f8ddbd64e9255a/src/capabilities/database/ui/DatabasePanel.vue#L401-L406)仅在原节点还连着时回焦。定位后留在同一文档触发 Schema 切换，再点击[返回按钮](https://github.com/code5m/browser-os/blob/37a8a076238910366f667c9285f8ddbd64e9255a/src/capabilities/database/ui/DatabasePanel.vue#L553)，源码上无稳定的备用焦点，实际落点未验证。
+  - **验收（NOT_RUN）：** 两个合成连接含同名表；在正确连接的 Query 数据页定位，离开时先测原按钮还可见，再用键盘切到同文档 Schema 后执行返回。两条路径均恢复原搜索；原按钮消失时焦点交给当前可见的稳定工作区控件，不落回页面根、不误切连接、草稿、选择或执行 SQL。若已换文档／连接，不把焦点交给旧页；名称不唯一仍按当前规则明确拒绝猜测。看键盘和读屏实际焦点，不以源码候选关闭。执行／独立复核待定。
