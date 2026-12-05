@@ -145,7 +145,7 @@ const inspector=ref<'links'|'outline'|'problems'|'properties'|'resources'>('link
       </div>
     </aside>
   </div>
-  <footer class="vault-status"><span>{{vault.notes.length}} 笔记 · {{vault.vaultEdges.length}} 关系 · {{vault.projection.unresolvedCount}} 未解析 · {{vault.dirtyCount}} 未保存 · {{vault.resources.length}} 附件</span><span>{{vault.indexStatus}}</span><button :disabled="!vault.root||vault.locked||vault.snapshotIncomplete" @click="vault.syncIndex()">同步全局图谱</button></footer>
+  <footer class="vault-status"><span>{{vault.notes.length}} 笔记 · {{vault.vaultEdges.length}} 关系 · {{vault.projection.unresolvedCount}} 未解析 · {{vault.dirtyCount}} 未保存 · {{vault.resources.length}} 附件</span><span>{{vault.indexStatus}}</span><button :disabled="!vault.root||vault.locked||vault.snapshotIncomplete||vault.needsReload" @click="vault.syncIndex()">同步全局图谱</button></footer>
 </div>
 </template>
 <style scoped>

@@ -48,7 +48,7 @@ fn checked_vault_root(root:&Path)->Result<PathBuf,String>{
     // IPC has already returned an authorized canonical path. A replaced
     // symlink must not become a new authorized root in the worker.
     let canonical=root.canonicalize().map_err(|_|"VAULT_PATH_DENIED")?;
-    if canonical!=root||!canonical.is_dir(){return Err("VAULT_PATH_DENIED".into());}
+    if canonical.as_path()!=root||!canonical.is_dir(){return Err("VAULT_PATH_DENIED".into());}
     Ok(canonical)
 }
 fn vault_target(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -409,6 +409,7 @@ mod tests {
     fn workbench_vault_and_archive_boundaries() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(root.join(".obsidian")).unwrap();
+        let root = root.canonicalize().unwrap();
         std::fs::write(root.join("note.md"), "# Note\n[[Other]]").unwrap();
         std::fs::write(root.join(".obsidian/secret.md"), "hidden").unwrap();
         #[cfg(unix)]
@@ -447,6 +448,7 @@ mod vault_edit_tests {
     fn vault_edit_atomic_and_conflict_safe() {
         let root = std::env::temp_dir().join(format!("bos-vault-save-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
         let note = root.join("note.md");
         std::fs::write(&note, "old [[Target]]").unwrap();
         assert!(save_vault_note(&root, "note.md", "old [[Target]]", "new [[Target]]").is_ok());

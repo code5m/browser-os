@@ -20,7 +20,7 @@ fn root_hash(root: &Path) -> String {
     hash("vault", &root.display().to_string())
 }
 fn add_edge(edges:&mut Vec<GraphEdge>,from:&str,to:&str,kind:GraphEdgeKind)->Result<(),String>{
-    if edges.len()>=crate::domain::GRAPH_MAX_EDGES{return Err("GRAPH_EDGE_CAPACITY".into());}
+    if edges.len()>=crate::domain::GRAPH_MAX_EDGES{return Err("GRAPH_EDGE_CAPACITY_EXCEEDED".into());}
     edges.push(GraphEdge{from:from.to_owned(),to:to.to_owned(),kind,weight:1,props:Default::default()});Ok(())
 }
 fn indexed_paths(store: &GraphStore, marker: &str) -> BTreeMap<String, String> {

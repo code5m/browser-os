@@ -88,9 +88,9 @@ async function mountEditor(){
   if(!model){model=monaco.editor.createModel(props.modelValue,languageForPath(props.path),monaco.Uri.from({scheme:'browseros-coding',authority:namespace,path:'/'+props.path}));models.set(props.path,model);}
   else setModelFromOwner(model,props.modelValue);
   mountedPath=props.path;
-  const options={theme:'vs-dark',automaticLayout:true,editContext:false,fontSize:14,fontFamily:'"Cascadia Code", "Fira Code", monospace',minimap:{enabled:false},scrollBeyondLastLine:false,readOnly:props.readOnly,tabSize:2,wordWrap:'off',padding:{top:12},bracketPairColorization:{enabled:true}};
+  const options={theme:'vs-dark',automaticLayout:true,editContext:false,fontSize:14,fontFamily:'"Cascadia Code", "Fira Code", monospace',minimap:{enabled:false},scrollBeyondLastLine:false,readOnly:props.readOnly,tabSize:2,wordWrap:language==='markdown'?'on':'off',padding:{top:12},bracketPairColorization:{enabled:true}};
   if(props.diff){originalModel=monaco.editor.createModel(props.original??'',languageForPath(props.path));editor=monaco.editor.createDiffEditor(host.value,options);editor.setModel({original:originalModel,modified:model});}
-  else if(reuseNormalEditor){editor.setModel(model);editor.updateOptions({readOnly:props.readOnly});}
+  else if(reuseNormalEditor){editor.setModel(model);editor.updateOptions({readOnly:props.readOnly,wordWrap:language==='markdown'?'on':'off'});}
   else {editor=monaco.editor.create(host.value,{...options,model});}
   editorModeDiff=!!props.diff;
   const observedModel=model,observedPath=mountedPath,observedScope=props.scope;

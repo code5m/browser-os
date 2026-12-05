@@ -13,7 +13,7 @@ fn mask_code_and_comments(line:&str,comment:&mut bool)->String{
         if bytes[i]==b'`'{
             let count=bytes[i..].iter().take_while(|b|**b==b'`').count();
             let delimiter="`".repeat(count);
-            if let Some(end)=line[i+count..].find(&delimiter){let end=i+count+end+count;bytes[i..end].fill(b' ');i=end;continue;}
+            if let Some(end)=line[i+count..].find(delimiter.as_str()){let end=i+count+end+count;bytes[i..end].fill(b' ');i=end;continue;}
         }
         i+=line[i..].chars().next().map(char::len_utf8).unwrap_or(1);
     }

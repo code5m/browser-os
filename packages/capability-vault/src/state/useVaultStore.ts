@@ -56,7 +56,7 @@ export const useVaultStore = defineStore("vault", () => {
   watchEffect(()=>{ports.documents?.replace(root.value,openTabs.value.map(path=>({path,dirty:!!drafts.value.get(path)&&drafts.value.get(path)!.base!==drafts.value.get(path)!.text})));},{flush:'sync'});
   let generation=0;
   function publishDirectory(){
-    if(root.value){try{ports.shell.reportDirectory?.(root.value,projection.value.hasLinks);}catch{/* Display evidence must not change file-save receipts. */}}
+    if(root.value&&(projection.value.hasLinks||!snapshotIncomplete.value)){try{ports.shell.reportDirectory?.(root.value,projection.value.hasLinks);}catch{/* Display evidence must not change file-save receipts. */}}
   }
   function canReplace(){
     if(locked.value)return false;
@@ -64,7 +64,7 @@ export const useVaultStore = defineStore("vault", () => {
     return true;
   }
   async function syncIndex(){
-    if(!root.value||locked.value||snapshotIncomplete.value)return;
+    if(!root.value||locked.value||snapshotIncomplete.value||needsReload.value)return;
     const scope=root.value,request=generation;syncing.value=true;indexStatus.value='正在同步全局图谱…';
     try{
       const graph=await ports.native.syncGraph(scope);
