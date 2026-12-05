@@ -670,6 +670,35 @@ export const useFileStore = defineStore("files", () => {
     fileOperationStatus.value=(mode==="copy"?"已选择待复制":"已选择待移动")+" "+rows.length+" 项；尚未写入磁盘。";
     closeFileCtx();
   }
+  // Explicit OS clipboard exchange is distinct from the workbench's internal
+  // clipboard. An external file list is ALWAYS imported as copy, never cut.
+  async function exportSystemFileClipboard(entry?:DirEntry){
+    if(pasteBusy.value)return;
+    const rows=entry?[entry]:selectedFiles.value;
+    if(!rows.length||rows.length>FILE_SELECTION_LIMIT)return;
+    const paths=rows.map(row=>row.path);
+    pasteBusy.value=true;closeFileCtx();
+    try{
+      await bridge.fileClipboardWrite(paths);
+      fileOperationStatus.value="已向系统剪贴板提交 "+paths.length+" 个文件路径；未移动文件。";
+    }catch{fileOperationStatus.value="系统文件剪贴板写入未确认（路径授权或平台格式可能不可用）。";}
+    finally{pasteBusy.value=false;}
+  }
+  async function importSystemFileClipboard(){
+    if(pasteBusy.value)return;
+    pasteBusy.value=true;closeFileCtx();
+    try{
+      const rows=await bridge.fileClipboardRead();
+      if(!rows.length||rows.length>FILE_SELECTION_LIMIT||rows.some(row=>!row.is_dir&&(!Number.isFinite(row.size)||row.size<0||row.size>FILE_COPY_LIMIT))){
+        fileOperationStatus.value="系统文件列表超出工作台复制预算；保留原待操作列表。";return;
+      }
+      for(const row of rows)documentPathKey("",row.path);
+      fileClipboard.value={mode:"copy",entries:rows.map(row=>({...row}))};
+      pastePlan.value=null;deletePlan.value=null;
+      fileOperationStatus.value="已导入 "+rows.length+" 项为复制；请选择目标并确认，不处理外部剪切标志。";
+    }catch{fileOperationStatus.value="系统文件剪贴板不可用或含未授权路径；原待操作列表未改变。";}
+    finally{pasteBusy.value=false;}
+  }
   function clearFileClipboard(){if(!pasteBusy.value){fileClipboard.value=null;pastePlan.value=null;fileOperationStatus.value='';}}
   function prepareFilePaste(destination?:string){
     if(pasteBusy.value||!fileClipboard.value)return;
@@ -1641,7 +1670,7 @@ export const useFileStore = defineStore("files", () => {
     fileCtx,
     selectingFiles, selectedFiles, fileClipboard, pastePlan, deletePlan, pasteBusy, fileOperationStatus, fileProperties, fileAi, fileBuild,
     inspectProjectBuild, closeProjectBuild, copyProjectBuildCommand, openProjectBuildTerminal,
-    setFileSelection, isFileSelected, toggleFileSelection, prepareBatchDelete, cancelBatchDelete, confirmBatchDelete, stageFileClipboard, clearFileClipboard, prepareFilePaste, cancelFilePaste, confirmFilePaste, inspectFileProperties, closeFileProperties, openFileAi, closeFileAi,
+    setFileSelection, isFileSelected, toggleFileSelection, prepareBatchDelete, cancelBatchDelete, confirmBatchDelete, stageFileClipboard, exportSystemFileClipboard, importSystemFileClipboard, clearFileClipboard, prepareFilePaste, cancelFilePaste, confirmFilePaste, inspectFileProperties, closeFileProperties, openFileAi, closeFileAi,
     currentLocalPath,
     onFileContext,
     closeFileCtx,

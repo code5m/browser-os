@@ -69,6 +69,8 @@ commands.allow = [
     "open_source",
     "create_file",
     "copy_path",
+    "file_clipboard_read",
+    "file_clipboard_write",
     "file_properties",
     "create_dir",
     "delete_path",

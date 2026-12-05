@@ -106,6 +106,98 @@ pub struct DirEntry {
     pub size: u64, // bytes
 }
 
+// Explicit file clipboard operations are owned by Workspace. The operating
+// system's clipboard is not a filesystem grant, nor a trusted cut/delete
+// intent. Native handles revalidate every entry before exposing it to main.
+fn validate_file_clipboard(paths: Vec<std::path::PathBuf>, roots: &[std::path::PathBuf]) -> Result<Vec<DirEntry>, String> {
+    use std::{collections::HashSet, path::Component};
+    if paths.is_empty() || paths.len() > 50 { return Err("FILE_CLIPBOARD_COUNT_LIMIT".into()); }
+    let mut seen = HashSet::new();
+    let mut total = 0usize;
+    let mut entries = Vec::with_capacity(paths.len());
+    for path in paths {
+        let raw = path.to_str().ok_or("FILE_CLIPBOARD_PATH_INVALID")?;
+        total = total.checked_add(raw.len()).ok_or("FILE_CLIPBOARD_PATH_INVALID")?;
+        if raw.len() > 4096 || total > 64 * 1024 || raw.chars().any(char::is_control)
+            || !path.is_absolute() || path.components().any(|part| matches!(part, Component::ParentDir))
+        { return Err("FILE_CLIPBOARD_PATH_INVALID".into()); }
+        let checked = crate::security_policy::check_path_within_roots(raw, roots)
+            .map_err(safe_fs::policy_error)?;
+        // Use the supplied path for native handle validation so that a link
+        // cannot become an authorized file simply by canonicalization.
+        let meta = safe_fs::entry_metadata(&path, roots)
+            .map_err(|e| safe_fs::operation_error(e, "FILE_CLIPBOARD_ENTRY_DENIED"))?;
+        if !meta.is_file() && !meta.is_dir() { return Err("FILE_CLIPBOARD_ENTRY_DENIED".into()); }
+        let name = checked.file_name().and_then(|v| v.to_str()).ok_or("FILE_CLIPBOARD_PATH_INVALID")?;
+        crate::security_policy::check_path_component(name).map_err(safe_fs::policy_error)?;
+        let checked_text = checked.to_str().ok_or("FILE_CLIPBOARD_PATH_INVALID")?;
+        if checked_text.len() > 4096 || checked_text.chars().any(char::is_control) {
+            return Err("FILE_CLIPBOARD_PATH_INVALID".into());
+        }
+        if !seen.insert(checked.clone()) { return Err("FILE_CLIPBOARD_DUPLICATE".into()); }
+        entries.push(DirEntry { name: name.to_owned(), path: checked_text.to_owned(),
+            is_dir: meta.is_dir(), size: if meta.is_dir() { 0 } else { meta.len() } });
+    }
+    Ok(entries)
+}
+
+/// Explicit import of file-list paths into the workspace's COPY staging
+/// flow. Never read file contents, grant roots, or interpret an external cut.
+#[tauri::command]
+pub async fn file_clipboard_read(app: AppHandle, webview: tauri::Webview) -> Result<Vec<DirEntry>, String> {
+    crate::shared::native_legacy_policy::require_main(&webview, "file_clipboard_read")?;
+    safe_fs::require_secure_adapter()?;
+    crate::capabilities::workspace::FILESYSTEM_IO.run(move || {
+        let roots = workspace::allowed_roots(&app);
+        validate_file_clipboard(crate::shared::clipboard::read_file_list()?, &roots)
+    }).await
+}
+
+/// Explicit export of authorized paths in the native file-list format.
+/// This replaces the OS clipboard, not the user's files. No cut flag.
+#[tauri::command]
+pub async fn file_clipboard_write(app: AppHandle, webview: tauri::Webview, paths: Vec<String>) -> Result<(), String> {
+    crate::shared::native_legacy_policy::require_main(&webview, "file_clipboard_write")?;
+    safe_fs::require_secure_adapter()?;
+    crate::capabilities::workspace::FILESYSTEM_IO.run(move || {
+        let roots = workspace::allowed_roots(&app);
+        let entries = validate_file_clipboard(paths.into_iter().map(std::path::PathBuf::from).collect(), &roots)?;
+        let paths: Vec<std::path::PathBuf> = entries.into_iter().map(|entry| entry.path.into()).collect();
+        crate::shared::clipboard::write_file_list(&paths)
+    }).await
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
+mod file_clipboard_tests {
+    use super::*;
+    #[test]
+    fn file_lists_are_bounded_and_do_not_grant_new_roots() {
+        let base = std::env::temp_dir().join(format!("browseros-clipboard-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(base.join("allowed")).unwrap();
+        let base = base.canonicalize().unwrap();
+        let roots = [base.join("allowed")];
+        let item = roots[0].join("data.bin");
+        let outside = base.join("outside.bin");
+        std::fs::write(&item, [1,2,3]).unwrap();
+        std::fs::write(&outside, [4]).unwrap();
+        let rows = validate_file_clipboard(vec![item.clone()], &roots).unwrap();
+        assert_eq!(rows[0].name, "data.bin");
+        assert_eq!(rows[0].size, 3);
+        assert!(validate_file_clipboard(vec![item.clone(), outside], &roots).is_err());
+        assert!(validate_file_clipboard(vec![item.clone(), item.clone()], &roots).is_err());
+        assert!(validate_file_clipboard(vec![item.clone(); 51], &roots).is_err());
+        assert!(validate_file_clipboard(vec![], &roots).is_err());
+        assert!(validate_file_clipboard(vec![std::path::PathBuf::from("relative")], &roots).is_err());
+        #[cfg(target_os = "linux")]
+        {
+            let link = roots[0].join("link");
+            std::os::unix::fs::symlink(&item, &link).unwrap();
+            assert!(validate_file_clipboard(vec![link], &roots).is_err());
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+}
+
 /// 列出指定路径的目录内容（不递归）
 #[tauri::command]
 pub async fn list_dir(

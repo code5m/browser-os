@@ -44,3 +44,15 @@ pub fn clipboard_write(webview: tauri::Webview, text: String) -> Result<(), Stri
 
     with_clipboard(|cb| cb.set_text(text).map_err(|e| format!("写入失败: {e}")))
 }
+
+
+/// Native file-list formats (e.g. CF_HDROP / text/uri-list). This shared
+/// adapter does not authorize paths. Only the workspace owner may expose it.
+pub(crate) fn read_file_list() -> Result<Vec<std::path::PathBuf>, String> {
+    with_clipboard(|cb| cb.get().file_list().map_err(|_| "FILE_CLIPBOARD_READ_UNAVAILABLE".into()))
+        .map_err(|_| "FILE_CLIPBOARD_READ_UNAVAILABLE".into())
+}
+pub(crate) fn write_file_list(paths: &[std::path::PathBuf]) -> Result<(), String> {
+    with_clipboard(|cb| cb.set().file_list(paths).map_err(|_| "FILE_CLIPBOARD_WRITE_UNAVAILABLE".into()))
+        .map_err(|_| "FILE_CLIPBOARD_WRITE_UNAVAILABLE".into())
+}

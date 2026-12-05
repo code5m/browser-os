@@ -1142,6 +1142,8 @@ export const bridge = {
     invoke("move_path", { src, dstDir }),
   copyFilePath: (src: string, dstDir: string) =>
     invoke<void>("copy_path", { src, dstDir }),
+  fileClipboardRead: () => invoke<DirEntry[]>("file_clipboard_read"),
+  fileClipboardWrite: (paths: string[]) => invoke<void>("file_clipboard_write", { paths }),
   fileProperties: (path: string, includeDirectoryStats = false) =>
     invoke<{
       is_dir: boolean; size: number | null; modified_ms: number | null; created_ms: number | null;

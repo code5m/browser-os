@@ -83,6 +83,8 @@ pub fn authorize_label(label: &str, command: &str) -> Result<(), String> {
             | "write_file"
             | "create_file"
             | "copy_path"
+            | "file_clipboard_read"
+            | "file_clipboard_write"
             | "file_properties"
             | "create_dir"
             | "delete_path"
@@ -163,7 +165,7 @@ mod tests {
     fn reviewed_filesystem_and_app_commands_are_main_only() {
         for name in [
             "list_dir", "read_file", "read_image_data_url", "write_file",
-            "create_file", "copy_path", "file_properties", "create_dir", "delete_path", "rename_path",
+            "create_file", "copy_path", "file_clipboard_read", "file_clipboard_write", "file_properties", "create_dir", "delete_path", "rename_path",
             "reveal_artifact", "open_source", "launch_app", "fill_browser_credential",
         ] {
             assert!(authorize_label("main", name).is_ok(), "{name}");
@@ -176,6 +178,8 @@ mod tests {
     #[test]
     fn deny_untrusted_tab_grid_and_unknown_commands() {
         assert!(authorize_label("tab-1", "clipboard_write").is_err());
+        assert!(authorize_label("tab-1", "file_clipboard_read").is_err());
+        assert!(authorize_label("grid-2", "file_clipboard_write").is_err());
         assert!(authorize_label("grid-2", "eval_in_tab").is_err());
         assert!(authorize_label("main", "nonexistent_native_command").is_err());
         assert!(authorize_label("main", "session_delete").is_ok());
