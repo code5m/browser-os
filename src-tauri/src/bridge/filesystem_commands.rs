@@ -525,6 +525,144 @@ fn rename_path_blocking(app: AppHandle, path: String, new_name: String) -> Resul
     .map_err(|e| safe_fs::operation_error(e, "FILE_RENAME_DENIED"))
 }
 
+
+/// Bounded content copy, main window only. Existing targets are never
+/// overwritten. Not an atomic source snapshot or permission-preserving backup.
+#[tauri::command]
+pub async fn copy_path(app: AppHandle, webview: tauri::Webview, src: String, dst_dir: String) -> Result<(), String> {
+    crate::shared::native_legacy_policy::require_main(&webview, "copy_path")?;
+    safe_fs::require_secure_adapter()?;
+    crate::capabilities::workspace::FILESYSTEM_IO
+        .run(move || copy_path_blocking(&src, &dst_dir, &workspace::allowed_roots(&app)))
+        .await
+}
+
+const COPY_FILE_LIMIT: usize = 64 * 1024 * 1024;
+const COPY_TOTAL_LIMIT: usize = 256 * 1024 * 1024;
+const COPY_ENTRY_LIMIT: usize = 10_000;
+fn copy_error(e: std::io::Error) -> String { safe_fs::operation_error(e, "FILE_COPY_DENIED") }
+
+fn copy_regular_content(src: &std::path::Path, dst: &std::path::Path, roots: &[std::path::PathBuf], remaining: &mut usize) -> Result<(), String> {
+    let limit = COPY_FILE_LIMIT.min(*remaining);
+    if limit == 0 { return Err("FILE_COPY_SIZE_LIMIT".into()); }
+    let bytes = safe_fs::read_regular(src, roots, limit).map_err(copy_error)?;
+    safe_fs::create_new_file(dst, roots, &bytes).map_err(copy_error)?;
+    *remaining -= bytes.len();
+    Ok(())
+}
+
+fn copy_directory_contents(src: &std::path::Path, dst: &std::path::Path, roots: &[std::path::PathBuf], remaining: &mut usize, entries_left: &mut usize, depth: usize) -> Result<(), String> {
+    if depth > 64 { return Err("FILE_COPY_DEPTH_LIMIT".into()); }
+    let source_id = safe_fs::directory_identity(src).map_err(copy_error)?;
+    let dest_id = safe_fs::directory_identity(dst).map_err(copy_error)?;
+    let verify_dirs = || -> Result<(), String> {
+        if safe_fs::directory_identity(src).map_err(copy_error)? != source_id
+            || safe_fs::directory_identity(dst).map_err(copy_error)? != dest_id {
+            return Err("FILE_COPY_DIRECTORY_CHANGED".into());
+        }
+        Ok(())
+    };
+    let mut children = safe_fs::list_directory_strict(src, roots).map_err(copy_error)?;
+    children.sort();
+    if children.len() > *entries_left { return Err("FILE_COPY_ENTRY_LIMIT".into()); }
+    *entries_left -= children.len();
+    for (name, is_dir, _) in &children {
+        verify_dirs()?;
+        crate::security_policy::check_path_component(name.to_str().ok_or("FILE_NAME_INVALID")?).map_err(safe_fs::policy_error)?;
+        let from = src.join(name);
+        let to = dst.join(name);
+        if *is_dir {
+            safe_fs::create_new_directory(&to, roots).map_err(copy_error)?;
+            copy_directory_contents(&from, &to, roots, remaining, entries_left, depth + 1)?;
+        } else {
+            copy_regular_content(&from, &to, roots, remaining)?;
+        }
+    }
+    verify_dirs()?;
+    let mut after = safe_fs::list_directory_strict(src, roots).map_err(copy_error)?;
+    after.sort();
+    if after != children { return Err("FILE_COPY_DIRECTORY_CHANGED".into()); }
+    Ok(())
+}
+
+fn copy_path_blocking(src: &str, dst_dir: &str, roots: &[std::path::PathBuf]) -> Result<(), String> {
+    use std::path::{Path, Component};
+    let source = Path::new(src);
+    let dest = Path::new(dst_dir);
+    if !source.is_absolute() || !dest.is_absolute()
+        || source.components().chain(dest.components()).any(|c| matches!(c, Component::ParentDir))
+    { return Err("FILE_PATH_INVALID".into()); }
+    let src_checked = crate::security_policy::check_path_within_roots(src, roots).map_err(safe_fs::policy_error)?;
+    let dst_checked = crate::security_policy::check_path_within_roots(dst_dir, roots).map_err(safe_fs::policy_error)?;
+    let meta = std::fs::symlink_metadata(source).map_err(copy_error)?;
+    if meta.file_type().is_symlink() || (!meta.is_file() && !meta.is_dir()) { return Err("FILE_COPY_SPECIAL_ENTRY".into()); }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 { return Err("FILE_COPY_SPECIAL_ENTRY".into()); }
+    }
+    safe_fs::directory_identity(dest).map_err(copy_error)?;
+    let name = source.file_name().and_then(|n| n.to_str()).ok_or("FILE_NAME_INVALID")?;
+    crate::security_policy::check_path_component(name).map_err(safe_fs::policy_error)?;
+    if src_checked == dst_checked || (meta.is_dir() && dst_checked.starts_with(&src_checked)) {
+        return Err("FILE_COPY_INTO_SELF".into());
+    }
+    let target = dest.join(name);
+    if std::fs::symlink_metadata(&target).is_ok() { return Err("FILE_ALREADY_EXISTS".into()); }
+    let mut remaining = COPY_TOTAL_LIMIT;
+    if meta.is_file() { return copy_regular_content(source, &target, roots, &mut remaining); }
+    // Build under a distinct temporary directory, then publish with native
+    // no-replace rename. Never remove an uncertain external path on error.
+    let staged = dest.join(format!(".browseros-copy-{}.partial", uuid::Uuid::new_v4()));
+    safe_fs::create_new_directory(&staged, roots).map_err(copy_error)?;
+    let stage_id = safe_fs::directory_identity(&staged).map_err(copy_error)?;
+    let mut entries_left = COPY_ENTRY_LIMIT;
+    if copy_directory_contents(source, &staged, roots, &mut remaining, &mut entries_left, 0).is_err() {
+        return Err("FILE_COPY_INCOMPLETE_STAGING_RETAINED".into());
+    }
+    if safe_fs::directory_identity(&staged).map_err(copy_error)? != stage_id {
+        return Err("FILE_COPY_DIRECTORY_CHANGED".into());
+    }
+    safe_fs::rename_no_replace(&staged, dest, std::ffi::OsStr::new(name), roots)
+        .map_err(|_| "FILE_COPY_PUBLISH_UNCONFIRMED_CHECK_STAGING".into())
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
+mod copy_path_tests {
+    use super::*;
+    #[test]
+    fn copies_binary_and_nested_directory_without_replacing() {
+        let root = std::env::temp_dir().join(format!("browseros-copy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("source/nested")).unwrap();
+        std::fs::create_dir(root.join("dest")).unwrap();
+        std::fs::write(root.join("source/nested/data.bin"), [0u8, 255, 1]).unwrap();
+        let root = root.canonicalize().unwrap();
+        let roots = [root.clone()];
+        let src = root.join("source");
+        let dest = root.join("dest");
+        copy_path_blocking(src.to_str().unwrap(), dest.to_str().unwrap(), &roots).unwrap();
+        assert_eq!(std::fs::read(dest.join("source/nested/data.bin")).unwrap(), vec![0,255,1]);
+        assert!(copy_path_blocking(src.to_str().unwrap(), dest.to_str().unwrap(), &roots).is_err());
+        assert!(copy_path_blocking(src.to_str().unwrap(), src.join("nested").to_str().unwrap(), &roots).is_err());
+        let item = src.join("nested/data.bin");
+        copy_path_blocking(item.to_str().unwrap(), dest.to_str().unwrap(), &roots).unwrap();
+        assert_eq!(std::fs::read(dest.join("data.bin")).unwrap(), vec![0,255,1]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rejects_symlink_entries_without_publishing_directory() {
+        let root = std::env::temp_dir().join(format!("browseros-copy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("source")).unwrap();
+        std::fs::create_dir(root.join("dest")).unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", root.join("source/link")).unwrap();
+        let roots = [root.canonicalize().unwrap()];
+        assert!(copy_path_blocking(root.join("source").to_str().unwrap(), root.join("dest").to_str().unwrap(), &roots).is_err());
+        assert!(!root.join("dest/source").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
 // ====== 剪贴板 ======
 
 // ====== 宫格浏览器：多网页并排对比 =====

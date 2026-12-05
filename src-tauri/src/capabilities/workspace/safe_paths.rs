@@ -279,6 +279,7 @@ mod linux {
     pub(super) fn list_directory(
         path: &Path,
         roots: &[PathBuf],
+        strict: bool,
     ) -> io::Result<Vec<(std::ffi::OsString, bool, u64)>> {
         let directory = open_allowed_dir(path, roots)?;
         let mut entries = Vec::new();
@@ -294,9 +295,13 @@ mod linux {
                 )
             } != 0
             {
+                if strict { return Err(io::Error::last_os_error()); }
                 continue;
             }
             let kind = stat.st_mode & libc::S_IFMT;
+            if strict && kind != libc::S_IFREG && kind != libc::S_IFDIR {
+                return Err(bad_path());
+            }
             let size = if kind == libc::S_IFREG && stat.st_size > 0 {
                 stat.st_size as u64
             } else {
@@ -1221,11 +1226,11 @@ pub fn list_directory(
 ) -> std::io::Result<Vec<(std::ffi::OsString, bool, u64)>> {
     #[cfg(target_os = "linux")]
     {
-        linux::list_directory(path, roots)
+        linux::list_directory(path, roots, false)
     }
     #[cfg(target_os = "windows")]
     {
-        windows::list_directory(path, roots)
+        windows::list_directory(path, roots, false)
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
@@ -1234,6 +1239,22 @@ pub fn list_directory(
             std::io::ErrorKind::Unsupported,
             "secure directory listing unsupported",
         ))
+    }
+}
+
+/// Copy requires complete enumeration, not the tolerant display projection.
+pub fn list_directory_strict(
+    path: &Path,
+    roots: &[PathBuf],
+) -> std::io::Result<Vec<(std::ffi::OsString, bool, u64)>> {
+    #[cfg(target_os = "linux")]
+    { linux::list_directory(path, roots, true) }
+    #[cfg(target_os = "windows")]
+    { windows::list_directory(path, roots, true) }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = (path, roots);
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "secure directory copy unsupported"))
     }
 }
 

@@ -1253,6 +1253,17 @@ commands:
     allowed_rationale: "home 在 manifest 声明 required dependsOn workspace；主页首次播种后端起始目录。"
     current_boundary: "centralized in bridge.rs — no per-capability native module"
     target_boundary: "capability-owned native adapter module (declare + gate)"
+  copy_path:
+    runtime_guard: "legacy-main"
+    file: "src-tauri/src/bridge/filesystem_commands.rs"
+    owner: "workspace"
+    category: "CAPABILITY_NATIVE_ADAPTER"
+    callers: "src/capabilities/workspace/state/useFileStore.ts"
+    side_effect: "bounded content copy within authorized roots; no replace; main only"
+    resource: "FILESYSTEM"
+    permission: "fs.read + fs.write"
+    current_boundary: "workspace filesystem adapter; safe path handles"
+    target_boundary: "capability-owned native adapter module (declare + gate)"
   create_file:
     runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"

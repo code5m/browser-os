@@ -1017,6 +1017,7 @@ fn names_of_pinned_directory(dir: &File) -> io::Result<Vec<(std::ffi::OsString, 
 pub(super) fn list_directory(
     path: &Path,
     roots: &[PathBuf],
+    strict: bool,
 ) -> io::Result<Vec<(std::ffi::OsString, bool, u64)>> {
     use windows_sys::Wdk::Storage::FileSystem::FILE_OPEN;
     const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
@@ -1040,6 +1041,7 @@ pub(super) fn list_directory(
     let mut entries = Vec::new();
     for entry in std::fs::read_dir(&named)? {
         let Ok(entry) = entry else {
+            if strict { return Err(denied()); }
             continue;
         };
         if entries.len() >= 50_000 {
@@ -1047,9 +1049,11 @@ pub(super) fn list_directory(
         }
         let filename = entry.file_name();
         let Ok(kind) = entry.file_type() else {
+            if strict { return Err(denied()); }
             continue;
         };
         if kind.is_symlink() || (!kind.is_dir() && !kind.is_file()) {
+            if strict { return Err(denied()); }
             entries.push((filename, false, 0));
             continue;
         }
@@ -1061,12 +1065,15 @@ pub(super) fn list_directory(
             FILE_OPEN,
             kind.is_dir(),
         ) else {
+            if strict { return Err(denied()); }
             continue;
         };
         let Ok(metadata) = child.metadata() else {
+            if strict { return Err(denied()); }
             continue;
         };
         if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            if strict { return Err(denied()); }
             entries.push((filename, false, 0));
             continue;
         }

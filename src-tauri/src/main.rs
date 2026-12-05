@@ -2425,6 +2425,7 @@ fn main() {
             fs_cmds::move_path,
             bridge::open_source,
             bridge::create_file,
+            bridge::copy_path,
             bridge::create_dir,
             bridge::delete_path,
             bridge::rename_path,

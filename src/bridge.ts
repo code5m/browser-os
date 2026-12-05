@@ -1138,6 +1138,8 @@ export const bridge = {
   // 跨目录移动文件/目录（文件树拖拽移动）
   movePath: (src: string, dstDir: string) =>
     invoke("move_path", { src, dstDir }),
+  copyFilePath: (src: string, dstDir: string) =>
+    invoke<void>("copy_path", { src, dstDir }),
 
   // 用系统默认浏览器打开成果来源 URL
   openSource: (url: string) => invoke("open_source", { url }),
