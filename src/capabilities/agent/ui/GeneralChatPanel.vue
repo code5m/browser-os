@@ -4,7 +4,7 @@ import { selectChatHistory, utf8Bytes, createChatRequestId } from '../model/chat
 import { aiService, type AiProfile, type TextRunRecord, type TextRunSummary } from '../../../settings/public';
 import ChatMessageContent from './ChatMessageContent.vue';
 import ChatTextAttachment from './ChatTextAttachment.vue';
-import {appendTextAttachment,chatCommands,commandDraft,responseStyles,responseInstruction} from '../model/chatComposer.mjs';
+import {appendTextAttachment,chatCommands,commandDraft,responseStyles,responseInstruction,matchesHistory} from '../model/chatComposer.mjs';
 
 const props = defineProps<{ active?: boolean }>();
 type ChatLine = { role: 'user' | 'assistant'; content: string };
@@ -13,7 +13,7 @@ const modelId = ref('');
 const modelSelectionRequired = ref(false);
 const modelNotice = ref('');
 const prompt = ref('');
-const chatInput=ref<HTMLTextAreaElement|null>(null),commandOpen=ref(false),attachmentRevision=ref(0),responseStyle=ref('default');
+const chatInput=ref<HTMLTextAreaElement|null>(null),commandOpen=ref(false),attachmentRevision=ref(0),responseStyle=ref('default'),historyFilter=ref('');
 const lines = ref<ChatLine[]>([]);
 const busy = ref(false);
 const loading = ref(false);
@@ -23,6 +23,7 @@ type PendingTurn = { id: string; model: string; message: string; history: ChatLi
 const historyOpen = ref(false);
 const historyLoading = ref(false);
 const historyRuns = ref<TextRunSummary[]>([]);
+const filteredHistory=computed(()=>historyRuns.value.filter(item=>matchesHistory(historyFilter.value,[item.id,item.session_id,item.kind,item.phase,item.updated_at_ms?new Date(item.updated_at_ms).toLocaleString():''])));
 const historyCursor = ref<string|null>(null);
 const historyUnavailable = ref(0);
 const historyError = ref('');
@@ -167,9 +168,18 @@ function newConversation() {
 // A failed/cancelled chain or a result intentionally excluded from
 // persistence must not permanently disable ordinary text chat. Detach
 // only after an explicit user choice, preserving visible in-memory lines.
+function newConversationKeepingDraft(){
+  if(busy.value||historyLoading.value)return;
+  const draft=prompt.value;
+  newConversation();prompt.value=draft;modelNotice.value='已新建会话；未发送草稿保留。';
+}
+function restoreFromHistory(id:string){
+  if(prompt.value.trim()){historyError.value='当前有未发送草稿，请先发送或手动清空，再恢复历史会话。';return;}
+  void restoreRun(id);
+}
 function startNewChainWithContext() {
   if (busy.value || historyLoading.value) return;
-  sessionVersion++;
+  sessionVersion++;attachmentRevision.value++;commandOpen.value=false;
   lastRun.value = null;
   restored.value = null;
   pendingRetry.value = null;
@@ -275,14 +285,14 @@ onMounted(refreshModels);
 <template>
   <section class="plain-chat" aria-label="普通聊天，不需要项目路径">
     <header><strong>普通聊天</strong><span>无需打开项目 · 不会访问文件或执行工具</span></header>
-    <div class="toolbar"><button :disabled="busy || historyLoading" @click="newConversation">新建会话</button><button v-if="lastRun&&(!restored||restored.kind==='chat')" :disabled="busy||historyLoading" @click="startNewChainWithContext">保留当前消息并新建会话链</button><button v-if="pendingRetry" :disabled="busy || loading || historyLoading" @click="retryOriginal">重试原请求 / 恢复已保存结果</button><button :disabled="busy || historyLoading" @click="historyOpen ? historyOpen=false : loadRunHistory()">运行记录</button></div>
+    <div class="toolbar"><button :disabled="busy || historyLoading" title="新建聊天，保留未发送草稿" @click="newConversationKeepingDraft">新建会话</button><button v-if="lastRun&&(!restored||restored.kind==='chat')" :disabled="busy||historyLoading" @click="startNewChainWithContext">保留当前消息并新建会话链</button><button v-if="pendingRetry" :disabled="busy || loading || historyLoading" @click="retryOriginal">重试原请求 / 恢复已保存结果</button><button :disabled="busy || historyLoading" @click="historyOpen ? historyOpen=false : loadRunHistory()">运行记录</button></div>
     <section v-if="historyOpen" class="run-history" aria-label="加密运行记录">
       <p class="hint">按记录 ID 分页读取，每次只解密有界记录。正在执行或无法认证的记录不显示为已结束。</p>
-      <button :disabled="busy||historyLoading" @click="loadRunHistory()">刷新</button>
+      <button :disabled="busy||historyLoading" @click="loadRunHistory()">刷新</button><input v-model="historyFilter" aria-label="搜索聊天记录" placeholder="筛选已加载记录 ID、状态、日期"/><p class="hint">仅筛选已加载摘要；不搜索未解密的消息内容。</p>
       <p v-if="historyUnavailable">本次未能读取 {{historyUnavailable}} 条记录（运行中或存储不可读）。</p>
-      <article v-for="item in historyRuns" :key="item.id">
+      <article v-for="item in filteredHistory" :key="item.id">
         <span>{{item.kind}} · {{item.phase}} · {{item.id.slice(0,8)}} · {{item.updated_at_ms ? new Date(item.updated_at_ms).toLocaleString() : '旧记录'}}</span>
-        <button :disabled="busy||historyLoading" @click="restoreRun(item.id)">恢复查看</button>
+        <button :disabled="busy||historyLoading" @click="restoreFromHistory(item.id)">恢复查看</button>
       </article>
       <button v-if="historyCursor" :disabled="busy||historyLoading" @click="loadRunHistory(false)">下一页</button>
       <p v-if="historyError" role="status">{{historyError}}</p>
@@ -330,4 +340,5 @@ onMounted(refreshModels);
 .composer-note{margin:0;overflow-wrap:anywhere}
 .plain-commands{display:flex;gap:5px;flex-wrap:wrap;max-height:140px;overflow:auto}.plain-commands button{text-align:left;font-size:12px}
 .plain-chat .composer{max-height:48%;overflow:auto}
+.run-history input{box-sizing:border-box;width:100%;padding:7px;border:1px solid #394b62;border-radius:6px;background:#1d2431;color:#e1e9f6}
 </style>

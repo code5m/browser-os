@@ -9,7 +9,7 @@ const projectSearchInput=ref<HTMLInputElement|null>(null);
 import CodingCodeEditor from './CodingCodeEditor.vue';
 import ChatMessageContent from './ChatMessageContent.vue';
 import ChatTextAttachment from './ChatTextAttachment.vue';
-import {referenceCandidates,chatCommands,commandDraft,responseStyles,codingMessage} from '../model/chatComposer.mjs';
+import {referenceCandidates,chatCommands,commandDraft,responseStyles,codingMessage,matchesHistory} from '../model/chatComposer.mjs';
 import { documentOwnership, documentKey } from '../../../application/documentOwnership.mjs';
 import { documentPathName, sameDocumentPath, relativeDocumentPath } from '../../../application/documentPaths.mjs';
 import type { CodingFileIntent } from '../../../composables/codingFileNavigation.mjs';
@@ -46,7 +46,7 @@ const models=ref<AiProfile[]>([]), modelId=ref(''), prompt=ref(''), mode=ref('pl
 const refreshingModels=ref(false), modelSelectionRequired=ref(false);
 const composerInput=ref<HTMLTextAreaElement|null>(null), includeActiveFile=ref(true);
 const composerPicker=ref<'references'|'commands'|''>(''),referenceQuery=ref(''),responseStyle=ref('default');
-const customInstruction=ref(''),customOpen=ref(false);
+const customInstruction=ref(''),customOpen=ref(false),focusChat=ref(false),sessionFilter=ref('');
 const nextPrompt=ref('');
 const draftScopes=new Map<string,{prompt:string;nextPrompt:string}>();
 function draftScope(root:string,id:string){return JSON.stringify([root,id]);}
@@ -416,8 +416,10 @@ async function loadDirectoryPage(path:string){
 }
 const visibleEntries=computed(()=>{const rows:{entry:Entry;path:string;depth:number}[]=[];function walk(entries:Entry[],parent:string,depth:number){for(const entry of entries){const path=entryPath(parent,entry);rows.push({entry,path,depth});if(expanded.value.includes(path))walk(folders.value[path]||[],path,depth+1);}}walk(tree.value,'',0);return rows;});
 const referenceRows=computed(()=>referenceCandidates(visibleEntries.value,buffers.value,referenceQuery.value));
+const filteredSessions=computed(()=>recentSessions.value.filter(item=>matchesHistory(sessionFilter.value,[item.session_id,item.status,new Date(item.modified_ms).toLocaleString()])));
+const filteredArchives=computed(()=>archivedSessions.value.filter(item=>matchesHistory(sessionFilter.value,[item.session_id,item.status,new Date(item.modified_ms).toLocaleString()])));
 const activeContextScope=computed(()=>JSON.stringify([connectedRoot.value,sessionId.value]));
-watch(activeContextScope,()=>{composerPicker.value='';referenceQuery.value='';customInstruction.value='';customOpen.value=false;responseStyle.value='default';},{flush:'sync'});
+watch(activeContextScope,()=>{composerPicker.value='';referenceQuery.value='';sessionFilter.value='';customInstruction.value='';customOpen.value=false;responseStyle.value='default';},{flush:'sync'});
 function composeProjectMessage(text:string,includeContext:boolean){
   const preset=codingModeFor(mode.value);
   return codingMessage(preset.instruction+(includeContext&&customInstruction.value.trim()?'\n用户自定义任务要求：'+customInstruction.value.trim():''),text,includeContext&&includeActiveFile.value?active.value:'',includeContext?context.value:[],includeContext?responseStyle.value:'default');
@@ -449,7 +451,20 @@ function chooseCommand(command:(typeof chatCommands)[number]){
   if(busy.value)return;
   mode.value=command.mode;prompt.value=commandDraft(prompt.value,command);composerPicker.value='';void nextTick(()=>composerInput.value?.focus());
 }
-function openComposerTool(tab:string){leftVisible.value=true;void loadResources(tab);}
+function openComposerTool(tab:string){focusChat.value=false;leftVisible.value=true;void loadResources(tab);}
+async function newProjectConversation(){
+  if(!connectedRoot.value||fileIntentBlocked.value||runStatus.value==='provider_conflict'||!canLeaveDraftScope())return;
+  if(context.value.length||customInstruction.value.trim()){notice.value='请先处理或移除本轮引用与自定义要求，再新建会话，避免草稿上下文丢失。';return;}
+  const previous=draftScope(connectedRoot.value,sessionId.value),oldId=sessionId.value;
+  busy.value=true;
+  try{await act(async()=>{
+    const result=await call({action:'session'});
+    if(!result.session_id||result.session_id===oldId||!sameDocumentPath(result.root,connectedRoot.value))throw Error('新会话回执身份不匹配');
+    updateSession(result);switchDraftScope(previous);context.value=[];includeActiveFile.value=false;
+    notice.value='已新建当前项目的独立会话；原会话记录和文字草稿保留。';
+  });}finally{busy.value=false;}
+  await nextTick();composerInput.value?.focus();
+}
 async function openFile(path:string){
   const request=++fileOpenRequest;invalidatePreview();
   await act(async()=>{
@@ -822,7 +837,7 @@ onBeforeUnmount(()=>{
       <p v-if="fileIntentBlocked" class="hint">请先结束当前运行、恢复会话或处理待审核操作与变更。</p>
     </section>
     <SandboxRecoveryPanel :root="connectedRoot" @availability="sandboxCanStart=$event" />
-    <div class="coding-body">
+    <div class="coding-body" :class="{'focus-chat':focusChat}">
       <nav class="activity-bar" aria-label="工作区面板"><button v-for="tab in [{id:'files',icon:'▱',label:'文件'},{id:'search',icon:'⌕',label:'搜索'},{id:'skills',icon:'✦',label:'技能'},{id:'mcp',icon:'⌘',label:'MCP'},{id:'knowledge',icon:'▧',label:'知识库'}]" :key="tab.id" :title="tab.label" :aria-label="tab.label" :class="{selected:sidebar===tab.id&&leftVisible}" @click="leftVisible=true;loadResources(tab.id)">{{tab.icon}}</button><button title="折叠侧栏" aria-label="折叠侧栏" @click="leftVisible=!leftVisible">‹</button></nav>
       <aside v-if="leftVisible" class="explorer" :style="{width:leftWidth+'px'}"><div class="pane-heading">{{({files:'资源管理器',search:'全局搜索',skills:'可用技能',mcp:'MCP 工具',knowledge:'项目知识库'} as any)[sidebar]}}</div>
         <div v-if="sidebar==='mcp'" class="resource"><label>服务<select v-model="mcpServerId" aria-label="MCP 服务" @change="mcpApproved=false;mcpTools=[];mcpTool=''"><option value="">手动输入 stdio 配置</option><option v-for="server in resources" :key="server.id" :value="server.id">{{server.name}} · {{server.transport}}</option></select></label><p v-if="mcpServerId" class="hint">将使用所选服务的本机配置；下面手动启动参数仅在未选择服务时生效。</p></div>
@@ -895,10 +910,10 @@ onBeforeUnmount(()=>{
       </main>
       <div class="resize vertical" role="separator" aria-label="调整智能体宽度" aria-orientation="vertical" tabindex="0" @pointerdown="resize($event,'right')" @keydown="keyboardResize($event,'right')"/>
       <aside class="agent-chat" :style="{width:rightWidth+'px'}">
-        <div class="pane-heading">智能体 <span>{{sessionId?'项目会话':'新会话'}}</span></div>
+        <div class="pane-heading">智能体 <span>{{sessionId?'项目会话':'新会话'}}</span><button type="button" :disabled="busy||!connectedRoot||fileIntentBlocked||runStatus==='provider_conflict'" title="新建独立项目会话" @click="newProjectConversation">＋ 新会话</button><button type="button" :aria-pressed="focusChat" @click="focusChat=!focusChat">{{focusChat?'恢复分屏':'专注聊天'}}</button></div>
         <div class="agent-phase"><strong aria-live="polite">{{phaseLabel}}</strong><button v-if="nextOperation&&!sessionRecoveryRequired" type="button" @click="locateOperation">定位操作 · {{nextOperation.id.slice(0,8)}}</button><span v-if="activeRunId" class="hint">Run {{activeRunId.slice(0,8)}}</span></div>
         <p v-if="runStatus==='provider_conflict'" class="hint" role="alert">提供方签名终态与既有结案记录冲突。原始回执和后续签名证据均已保留；该会话禁止继续执行、应用或归档，请先向提供方核对。</p>
-        <div class="agent-controls"><details><summary>会话恢复</summary><p class="hint">当前会话：{{sessionId||'未打开项目'}}</p><button :disabled="busy||!connectedRoot" @click="listSessions">刷新当前项目会话</button><p v-if="sessionsTruncated" class="hint">会话列表不完整：可能达到扫描上限，或有记录因密钥、权限或损坏无法读取；可输入已知 ID 核对。</p><div v-for="session in recentSessions" :key="session.session_id"><button :disabled="busy" @click="resumeId=session.session_id;resumeSession()">{{new Date(session.modified_ms).toLocaleString()}} · {{session.status}} · {{session.pending_changes}} 个变更 / {{session.pending_operations}} 个待审批</button><template v-if="session.can_archive&&session.session_id!==sessionId"><button :disabled="busy||sessionRecoveryRequired||mcpRunning" @click="archiveTarget=session.session_id">归档</button><template v-if="archiveTarget===session.session_id"><p class="hint">归档后仅可查看，不可恢复执行，原审批与记录保留。</p><button :disabled="busy||sessionRecoveryRequired||mcpRunning" @click="archiveInactiveSession(session.session_id)">确认归档</button><button @click="archiveTarget=''">取消</button></template></template></div><input v-model="resumeId" aria-label="恢复会话 ID" placeholder="输入已保存的会话 ID"><button :disabled="busy||!resumeId" @click="resumeSession">恢复</button><button :disabled="busy||!resumeId" @click="viewArchivedSession(resumeId)">查看归档</button><details><summary>只读归档记录</summary><p v-if="archivedTruncated" class="hint">归档列表不完整；可输入已知会话 ID 查看。</p><div v-for="session in archivedSessions" :key="session.session_id"><button :disabled="busy" @click="viewArchivedSession(session.session_id)">{{new Date(session.modified_ms).toLocaleString()}} · {{session.status}} · {{session.session_id.slice(0,8)}}</button></div><section v-if="archivedDetail"><p class="hint">会话 {{archivedDetail.session_id}} · {{archivedDetail.status}} · {{archivedDetail.runs?.length||0}} 次运行（只读）</p><details><summary>查看归档消息</summary><div v-for="(message,index) in sessionMessages(archivedDetail)" :key="index"><strong>{{message.role}}</strong><pre>{{message.content}}</pre></div></details><button @click="archivedDetail=null">关闭查看</button></section></details></details></div>
+        <div class="agent-controls"><details><summary>会话恢复</summary><label class="session-filter">筛选已加载会话<input v-model="sessionFilter" aria-label="搜索项目会话" placeholder="ID、状态或日期"/></label><p class="hint">仅筛选已读取的会话摘要，不解密全部历史。</p><p class="hint">当前会话：{{sessionId||'未打开项目'}}</p><button :disabled="busy||!connectedRoot" @click="listSessions">刷新当前项目会话</button><p v-if="sessionsTruncated" class="hint">会话列表不完整：可能达到扫描上限，或有记录因密钥、权限或损坏无法读取；可输入已知 ID 核对。</p><div v-for="session in filteredSessions" :key="session.session_id"><button :disabled="busy" @click="resumeId=session.session_id;resumeSession()">{{new Date(session.modified_ms).toLocaleString()}} · {{session.status}} · {{session.pending_changes}} 个变更 / {{session.pending_operations}} 个待审批</button><template v-if="session.can_archive&&session.session_id!==sessionId"><button :disabled="busy||sessionRecoveryRequired||mcpRunning" @click="archiveTarget=session.session_id">归档</button><template v-if="archiveTarget===session.session_id"><p class="hint">归档后仅可查看，不可恢复执行，原审批与记录保留。</p><button :disabled="busy||sessionRecoveryRequired||mcpRunning" @click="archiveInactiveSession(session.session_id)">确认归档</button><button @click="archiveTarget=''">取消</button></template></template></div><input v-model="resumeId" aria-label="恢复会话 ID" placeholder="输入已保存的会话 ID"><button :disabled="busy||!resumeId" @click="resumeSession">恢复</button><button :disabled="busy||!resumeId" @click="viewArchivedSession(resumeId)">查看归档</button><details><summary>只读归档记录</summary><p v-if="archivedTruncated" class="hint">归档列表不完整；可输入已知会话 ID 查看。</p><div v-for="session in filteredArchives" :key="session.session_id"><button :disabled="busy" @click="viewArchivedSession(session.session_id)">{{new Date(session.modified_ms).toLocaleString()}} · {{session.status}} · {{session.session_id.slice(0,8)}}</button></div><section v-if="archivedDetail"><p class="hint">会话 {{archivedDetail.session_id}} · {{archivedDetail.status}} · {{archivedDetail.runs?.length||0}} 次运行（只读）</p><details><summary>查看归档消息</summary><div v-for="(message,index) in sessionMessages(archivedDetail)" :key="index"><strong>{{message.role}}</strong><pre>{{message.content}}</pre></div></details><button @click="archivedDetail=null">关闭查看</button></section></details></details></div>
         <div class="conversation"><p v-if="!messages.length" class="hint">描述目标或问题。智能体可以读取项目与工具上下文，生成的代码变更在审核后应用。</p><article v-for="(message,index) in messages" :key="index" class="message" :class="message.role"><strong>{{message.role==='user'?'你':'智能体'}}</strong><ChatMessageContent v-if="message.role==='assistant'" :content="message.content"/><pre v-else>{{message.content}}</pre></article><article v-if="streamingText" class="message assistant streaming"><strong>智能体 · 实时预览（未写入会话）</strong><pre>{{streamingText}}</pre><small v-if="streamingPreview.truncated">实时预览达到 64 KiB 上限；最终内容以原生会话回执为准。</small></article><article v-for="(tool,index) in tools" :key="'tool'+index" class="tool-call"><strong>{{tool.tool}} · {{tool.ok?'完成':'失败'}}</strong><pre>{{tool.path}}</pre></article><section v-if="changes.length" class="changes"><h4>待审核变更 · 已确认 {{reviewedCount}} / {{changes.length}}</h4><p v-if="invalidatedProposals||proposalReviewRequired" class="hint" role="status">目标路径已变化或提案需要重新审核；原提案保留，请放弃后重新生成。</p><button v-for="change in changes" :key="change.path" :disabled="busy||invalidatedProposals||proposalReviewRequired" :aria-label="change.path" :aria-description="reviewedProposals.has(change)?'已确认':'未确认'" @click="previewChange(change)">{{change.path}} · {{reviewedProposals.has(change)?'已确认':'未确认'}}</button><button v-if="nextUnreviewed" type="button" :disabled="busy||previewLoading||invalidatedProposals||proposalReviewRequired" @click="previewChange(nextUnreviewed)">下一未确认文件</button><button v-if="preview" type="button" :disabled="busy||previewLoading||previewFailed||!previewReady||invalidatedProposals||proposalReviewRequired" @click="markProposalReviewed">确认已查看当前 Diff</button><p class="hint">原地应用将涉及上述 {{changes.length}} 个文件；未确认 {{changes.length-reviewedCount}} 个。仅查看、确认或导出不会写入文件。</p><button class="primary" :disabled="busy||previewLoading||previewFailed||invalidatedProposals||proposalReviewRequired" @click="applyChanges">原地应用（共享文件）</button><button :disabled="busy" @click="discardChanges">放弃本轮变更</button><p class="hint">共享工作区原地保存只能检测已观察到的冲突，无法排除不合作的外部编辑器。需要严格不覆盖时，导出独立变更集。</p><label>变更集相对路径 <input v-model="changesetPath" :disabled="busy" aria-label="独立变更集相对路径"/></label><button :disabled="busy||!changesetPath.trim()" @click="exportChangeset">导出变更集（不覆盖）</button></section></div>
         <section v-if="modelRequestRunning||nextPrompt" class="next-draft"><strong>下一条草稿（不会自动发送）</strong><small>{{connectedRoot}} · {{sessionId||'当前会话'}}</small><textarea v-model="nextPrompt" aria-label="下一条草稿" placeholder="本轮结束后再明确发送"/><div><button type="button" :disabled="!nextPrompt.trim()" @click="nextPrompt=''">清除草稿</button><button type="button" :disabled="busy||!!prompt.trim()||!nextPrompt.trim()" @click="useNextPrompt">放入输入框</button></div><p v-if="!busy&&prompt.trim()" class="hint">先处理当前输入框的草稿，再移入下一条。</p></section>
         <form class="composer" aria-label="项目 AI 对话输入框" @submit.prevent="send()">
@@ -972,4 +987,8 @@ onBeforeUnmount(()=>{
 .composer-picker{display:flex;flex-direction:column;gap:4px;max-height:160px;overflow:auto;border:1px solid #354156;border-radius:6px;padding:5px}
 .composer-picker button{text-align:left;overflow-wrap:anywhere}.composer-picker input{min-width:0}.composer-picker p{margin:2px 0}
 .custom-instruction{font-size:11px;color:#a8bad1}.custom-instruction textarea{min-height:44px;max-height:80px;margin-top:3px}
+.focus-chat>.activity-bar,.focus-chat>.explorer,.focus-chat>.editor-column,.focus-chat>.resize{display:none}
+.focus-chat>.agent-chat{width:100%!important;flex:1;min-width:0}.focus-chat .conversation,.focus-chat .composer{width:100%;max-width:900px;box-sizing:border-box;align-self:center}
+.agent-chat>.pane-heading{height:auto;min-height:40px;flex-wrap:wrap;padding-block:5px}.agent-chat>.pane-heading button{font-size:11px}
+.session-filter{display:flex;flex-direction:column;gap:4px;font-size:11px;margin:5px 0}
 </style>
