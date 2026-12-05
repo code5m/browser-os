@@ -58,7 +58,8 @@ fn exact_count(value: u64) -> Option<String> {
 // only for the exact completed engine object and requires explicit main-UI
 // confirmation. A history row is an observation, never an open grant.
 fn valid_destination(path: &Path) -> bool {
-    if !path.is_absolute() || path.file_name().is_none()
+    if !path.is_absolute()
+        || !path.file_name().and_then(|name| name.to_str()).is_some_and(|name| basename(name).as_deref() == Some(name))
         || path.to_str().is_none_or(|s| s.chars().any(char::is_control))
         || path.components().any(|part| matches!(part, Component::ParentDir | Component::CurDir))
     {
@@ -67,6 +68,7 @@ fn valid_destination(path: &Path) -> bool {
     #[cfg(target_os = "windows")]
     if !matches!(path.components().next(),
         Some(Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_)))
+        || path.components().any(|part| matches!(part, Component::Normal(name) if name.to_string_lossy().contains(':')))
     {
         return false;
     }

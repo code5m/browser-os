@@ -826,6 +826,50 @@ pub fn fire_now(app: &AppHandle, id: &str) -> Result<RunSnapshot, String> {
     }
 }
 
+/// Read-only projection of the scheduler's exact in-flight ownership.
+#[derive(serde::Serialize)]
+pub struct ActiveTaskRun {
+    task_id: String,
+    run_id: String,
+    trigger: TaskRunTrigger,
+    scheduled_at: DateTime<Utc>,
+    attempt: u32,
+    started_at: Option<DateTime<Utc>>,
+    state: &'static str,
+    cancel_available: bool,
+}
+
+/// Called under the existing task-store lock. No new process, command or timer.
+/// A missing process snapshot is unknown, not evidence of a running process.
+pub fn active_task_runs(app: &AppHandle) -> Vec<ActiveTaskRun> {
+    let entries: Vec<_> = in_flight().lock().unwrap_or_else(|p| p.into_inner())
+        .iter().map(|(id, flight)| (id.clone(), flight.clone())).collect();
+    let table = Arc::clone(&app.state::<AppState>().script_runs);
+    let mut rows: Vec<_> = entries.into_iter().map(|(task_id, flight)| {
+        let snapshot = table.snapshot(&flight.run_id);
+        let state = if flight.receipt.is_some() || snapshot.as_ref().is_some_and(|s| s.status.is_terminal()) {
+            "awaiting_history"
+        } else if snapshot.as_ref().is_some_and(|s| s.status == RunStatus::Running) {
+            "running"
+        } else {
+            "unknown"
+        };
+        ActiveTaskRun {
+            task_id,
+            run_id: flight.run_id,
+            trigger: flight.trigger,
+            scheduled_at: flight.scheduled_at,
+            attempt: flight.attempt,
+            started_at: snapshot.as_ref().map(|s| s.started_at)
+                .or_else(|| flight.receipt.as_ref().map(|r| r.started_at)),
+            state,
+            cancel_available: state == "running",
+        }
+    }).collect();
+    rows.sort_by(|a,b| b.scheduled_at.cmp(&a.scheduled_at).then_with(|| a.task_id.cmp(&b.task_id)));
+    rows
+}
+
 /// `task_remove` 前的收口：取消该任务的在飞运行（契约 §5.4）。
 /// 返回被取消的运行数。
 pub fn cancel_in_flight(app: &AppHandle, id: &str) -> usize {

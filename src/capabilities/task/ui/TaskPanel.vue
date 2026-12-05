@@ -44,7 +44,7 @@ onMounted(() => {
   if (!tasks.loading && tasks.backendReady) void tasks.loadAll();
   timer = window.setInterval(() => {
     now.value = Date.now();
-    if (!document.hidden && tasks.backendReady && !tasks.editorOpen && !pendingRun.value && !pendingRemove.value && (tasks.enabledCount > 0 || tasks.sortedRuns.some(r => !tasks.isPersistedRun(r.run_id) && r.status === "running"))) void tasks.refreshReceipts();
+    if (!document.hidden && tasks.backendReady && !tasks.editorOpen && !pendingRun.value && !pendingRemove.value && !pendingCancel.value && (tasks.enabledCount > 0 || tasks.activeRuns.length > 0 || tasks.sortedRuns.some(r => !tasks.isPersistedRun(r.run_id) && r.status === "running"))) void tasks.refreshReceipts();
   }, 60_000);
 });
 onUnmounted(() => {
@@ -55,7 +55,12 @@ onUnmounted(() => {
 // 避免不可测的浏览器对话框（M2-6 观察项同口径）。
 const pendingRemove = ref<string | null>(null);
 const pendingRun = ref<string | null>(null);
-watch([filter,query,() => tasks.editorOpen], () => { pendingRun.value=null; pendingRemove.value=null; });
+const pendingCancel = ref<string | null>(null);
+watch([filter,query,() => tasks.editorOpen], () => { pendingRun.value=null; pendingRemove.value=null; pendingCancel.value=null; });
+async function cancelActive(taskId: string, runId: string) {
+  pendingCancel.value = null;
+  await tasks.requestTaskCancel(taskId, runId);
+}
 
 function targetName(def: TaskDef): string {
   return tasks.targets.find((t) => t.id === def.target_id && t.kind === def.kind)?.name ?? def.target_id;
@@ -200,6 +205,28 @@ const selectedTargetRuns = computed(() =>
         </div>
       </li>
     </ul>
+
+    <section class="history" aria-label="当前运行">
+      <div class="hist-head"><strong>当前运行</strong><button type="button" :disabled="tasks.loading" @click="tasks.refreshReceipts()">刷新状态</button></div>
+      <p v-if="!tasks.activeRunsAvailable" class="muted" role="status">当前原生运行列表不可用，无法确认正在执行的任务。</p>
+      <p v-else-if="!tasks.activeRuns.length" class="muted">原生未返回在飞任务。</p>
+      <ul v-else class="run-list">
+        <li v-for="r in tasks.activeRuns" :key="r.run_id" class="run-row">
+          <strong>{{tasks.tasks.find(t=>t.id===r.task_id)?.name || "已删除或未知任务"}}</strong>
+          <span class="tag">{{r.state === "awaiting_history" ? "等待持久回执" : r.state === "unknown" ? "状态未知" : tasks.cancelRequested.includes(r.run_id) ? "取消请求已返回，等待终态" : "正在执行"}}</span>
+          <span class="muted">{{triggerLabelOf(r.trigger)}} · 第 {{r.attempt}} 次 · {{absoluteTime(r.started_at || r.scheduled_at)}}</span>
+          <div class="ops" v-if="r.cancel_available && !tasks.cancelRequested.includes(r.run_id)">
+            <template v-if="pendingCancel === r.run_id">
+              <button class="danger" :disabled="tasks.loading" @click="cancelActive(r.task_id,r.run_id)">确认停止此次运行</button>
+              <button @click="pendingCancel = null">返回</button>
+            </template>
+            <button v-else :disabled="tasks.loading" @click="pendingCancel = r.run_id">停止运行</button>
+          </div>
+        </li>
+      </ul>
+      <p v-if="tasks.cancelNotice" class="muted" role="status">{{tasks.cancelNotice}}</p>
+      <p class="muted">停止仅针对本次 Run，不修改未来计划；最终状态以原生记录为准。关闭应用后的调度与外部通知尚未接入。</p>
+    </section>
 
     <div v-if="recentResult && tasks.taskHistoryAvailable" class="result-notice" role="status" aria-live="polite">
       <strong>最近任务结果</strong><span>{{tasks.tasks.find(t=>t.id===recentResult?.task_id)?.name || "已删除或未知任务"}} · {{statusLabel(recentResult.status)}} · {{absoluteTime(recentResult.finished_at || recentResult.started_at)}}</span>

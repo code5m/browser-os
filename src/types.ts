@@ -628,6 +628,17 @@ export interface TaskAddArgs {
   enabled?: boolean;
 }
 
+/** Transient scheduler-owned Run, distinct from durable execution receipts. */
+export interface ActiveTaskRun {
+  task_id: string;
+  run_id: string;
+  trigger: TaskRunTrigger;
+  scheduled_at: string;
+  attempt: number;
+  started_at: string | null;
+  state: "running" | "awaiting_history" | "unknown";
+  cancel_available: boolean;
+}
 export interface TaskRunRecord {
   task_id: string;
   /// 与 ScriptRunRecord.run_id 同值（join key）

@@ -16,6 +16,7 @@ import type {
   ScriptRunRecord,
   TaskDef,
   TaskRunRecord,
+  ActiveTaskRun,
 } from "../../../types";
 import {
   emptyTaskDraft,
@@ -30,18 +31,23 @@ import {
   type TaskIssue,
   type TaskTargetOption,
 } from "../../../utils/taskUi";
-import { useScriptStore } from "../../script/public";
+import { useScriptStore, commandWorkbench } from "../../script/public";
 import { useSnippetStore } from "../../script/public";
 
 export const useTaskStore = defineStore("tasks", () => {
   const tasks = ref<TaskDef[]>([]);
   const persistedRuns = ref<TaskRunRecord[]>([]);
   const manualRuns = ref<TaskRunRecord[]>([]);
+  const activeRuns = ref<ActiveTaskRun[]>([]);
+  const activeRunsAvailable = ref(false);
+  const cancelRequested = ref<string[]>([]);
+  const cancelNotice = ref<string | null>(null);
   const taskHistoryAvailable = ref(false);
   const taskHistoryError = ref<string | null>(null);
   const runs = computed(() => {
     const recorded = new Set(persistedRuns.value.map(r => r.run_id));
-    return sortRuns([...persistedRuns.value, ...manualRuns.value.filter(r => !recorded.has(r.run_id))]).slice(0,550);
+    const active = new Set(activeRunsAvailable.value ? activeRuns.value.map(r => r.run_id) : []);
+    return sortRuns([...persistedRuns.value, ...manualRuns.value.filter(r => !recorded.has(r.run_id) && !active.has(r.run_id))]).slice(0,550);
   });
   const targets = ref<TaskTargetOption[]>([]);
   /// 选中任务（用于「执行历史」抽屉）；为空表示未选中。
@@ -108,14 +114,30 @@ export const useTaskStore = defineStore("tasks", () => {
   function applyTaskList(payload: unknown): void {
     if (Array.isArray(payload)) {
       tasks.value = payload as TaskDef[];
+      activeRuns.value = [];
+      activeRunsAvailable.value = false;
       persistedRuns.value = [];
       taskHistoryAvailable.value = false;
       taskHistoryError.value = "当前原生版本未返回精确任务历史。";
       return;
     }
-    const composite = payload as { tasks?: TaskDef[]; runs?: TaskRunRecord[] | null; history_error?: string | null } | null;
+    const composite = payload as { tasks?: TaskDef[]; runs?: TaskRunRecord[] | null; history_error?: string | null; active_runs?: unknown } | null;
     if (!Array.isArray(composite?.tasks)) throw new Error("任务列表回执格式不正确");
     tasks.value = composite.tasks;
+    const rows = composite.active_runs;
+    // An old native client or malformed response must not enable a cancel action.
+    const valid = Array.isArray(rows) && rows.every((r: any) =>
+      r && typeof r.task_id === "string" && r.task_id.length > 0 &&
+      typeof r.run_id === "string" && r.run_id.length > 0 &&
+      ["scheduled","manual","catch_up","retry"].includes(r.trigger) &&
+      typeof r.scheduled_at === "string" && Number.isInteger(r.attempt) && r.attempt > 0 &&
+      (r.started_at === null || typeof r.started_at === "string") &&
+      ["running","awaiting_history","unknown"].includes(r.state) &&
+      r.cancel_available === (r.state === "running")
+    ) && new Set(rows.map((r: any) => r.run_id)).size === rows.length;
+    activeRunsAvailable.value = valid;
+    activeRuns.value = valid ? rows as ActiveTaskRun[] : [];
+    if (valid) cancelRequested.value = cancelRequested.value.filter(id => activeRuns.value.some(r => r.run_id === id));
     if (Array.isArray(composite.runs) && !composite.history_error) {
       persistedRuns.value = composite.runs.slice(-500);
       const recorded = new Set(persistedRuns.value.map(row => row.run_id));
@@ -131,6 +153,7 @@ export const useTaskStore = defineStore("tasks", () => {
 
   async function refreshList(includeTargets: boolean): Promise<void> {
     if (!guard()) return;
+    activeRunsAvailable.value = false;
     applyTaskList(await bridge.taskList());
     if (selectedTaskId.value && !tasks.value.some(task => task.id === selectedTaskId.value)) {
       ++historyEpoch; selectedTaskId.value = null; targetRuns.value = [];
@@ -155,6 +178,33 @@ export const useTaskStore = defineStore("tasks", () => {
     try { await refreshList(false); }
     catch { taskHistoryAvailable.value = false; taskHistoryError.value = "任务记录刷新失败，已显示的记录可能过期。"; }
     finally { loading.value = false; }
+  }
+
+  /** Never cancel by target or task name. Re-read exact native ownership before
+   * using the existing script capability cancellation path. An acknowledged
+   * signal is not a terminal result. */
+  async function requestTaskCancel(taskId: string, runId: string): Promise<void> {
+    if (!guard() || loading.value || !activeRunsAvailable.value || cancelRequested.value.includes(runId)) return;
+    loading.value = true;
+    cancelNotice.value = null;
+    try {
+      await refreshList(false);
+      if (!activeRunsAvailable.value || !activeRuns.value.some(r =>
+        r.task_id === taskId && r.run_id === runId && r.state === "running" && r.cancel_available)) {
+        cancelNotice.value = "运行状态已变化或不可核对，未发送取消请求。";
+        return;
+      }
+      await commandWorkbench.cancel(runId);
+      cancelRequested.value = [...cancelRequested.value, runId];
+      cancelNotice.value = "已返回取消请求回执；等待原生终态，可能已先完成。";
+      try { await refreshList(false); } catch {
+        cancelNotice.value = "取消请求已返回，但最新状态读取失败；请刷新核对最终结果。";
+      }
+    } catch {
+      cancelNotice.value = "未确认取消请求或运行状态，请刷新后核对；不能视为已取消。";
+    } finally {
+      loading.value = false;
+    }
   }
 
   function openCreate(): void {
@@ -306,6 +356,11 @@ export const useTaskStore = defineStore("tasks", () => {
     runs,
     taskHistoryAvailable,
     taskHistoryError,
+    activeRuns,
+    activeRunsAvailable,
+    cancelRequested,
+    cancelNotice,
+    requestTaskCancel,
     isPersistedRun,
     targets,
     selectedTaskId,

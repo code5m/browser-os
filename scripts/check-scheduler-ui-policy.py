@@ -277,7 +277,7 @@ BAD_SAMPLES: list[tuple[str, str, str, str]] = [
     (
         "SCHEDUI_UNKNOWN_COMMAND",
         BRIDGE,
-        'invoke<TaskDef[] | { tasks: TaskDef[]; runs: TaskRunRecord[] | null; history_error?: string | null }>("task_list")',
+        'invoke<TaskDef[] | { tasks: TaskDef[]; runs: TaskRunRecord[] | null; history_error?: string | null; active_runs?: ActiveTaskRun[] }>("task_list")',
         'invoke<TaskDef[]>("task_history")',
     ),
     (

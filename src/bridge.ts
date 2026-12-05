@@ -428,6 +428,7 @@ import type {
   TaskAddArgs,
   TaskDef,
   TaskRunRecord,
+  ActiveTaskRun,
   DbConnectionConfig,
   DbConnectResult,
   DbQueryResult,
@@ -877,7 +878,7 @@ export const bridge = {
 
   // ====== M4-8 定时任务（命令名沿用 A1 冻结的 5 条，A6 契约 §6 定义 DTO）======
   // 后端实现归 A7（M4-6.b）；前端只在 TASK_COMMANDS_AVAILABLE 为 true 时调用。
-  taskList: () => invoke<TaskDef[] | { tasks: TaskDef[]; runs: TaskRunRecord[] | null; history_error?: string | null }>("task_list"),
+  taskList: () => invoke<TaskDef[] | { tasks: TaskDef[]; runs: TaskRunRecord[] | null; history_error?: string | null; active_runs?: ActiveTaskRun[] }>("task_list"),
 
   // M4-8 `task_add`：后端是**平铺命名参数**（非 TaskDef 结构体），且 Tauri 默认把参数名
   // 从 snake_case 转成 camelCase，故多词键必须是 camelCase（targetId / catchUpLimit …）。

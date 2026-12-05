@@ -68,6 +68,7 @@ pub struct TaskListView {
     tasks: Vec<TaskDef>,
     runs: Option<Vec<TaskRunRecord>>,
     history_error: Option<&'static str>,
+    active_runs: Vec<crate::scheduler::ActiveTaskRun>,
 }
 
 fn task_history_view(mut rows: Vec<TaskRunRecord>) -> Vec<TaskRunRecord> {
@@ -123,6 +124,7 @@ pub fn task_list(app: AppHandle, webview: Webview) -> Result<TaskListView, Strin
         tasks: list,
         runs,
         history_error,
+        active_runs: crate::scheduler::active_task_runs(&app),
     })
 }
 

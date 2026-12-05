@@ -655,6 +655,27 @@ bridge.taskList = async () => [roundTripDef];
 await store.refreshReceipts();
 assert(!store.taskHistoryAvailable && !!store.taskHistoryError, "TASKUX-07 旧数组回执明确降级");
 
+// Native ownership is required before cancellation; a target name is never
+// used to infer a Run, and cancellation acknowledgement is not a terminal result.
+const liveRun = {task_id:"t-1",run_id:"run-live",trigger:"scheduled",scheduled_at:"2026-01-01T00:00:00Z",attempt:1,started_at:"2026-01-01T00:00:00Z",state:"running",cancel_available:true};
+bridge.taskList = async () => ({tasks:[roundTripDef],runs:[],active_runs:[liveRun]});
+bridge.cancelScript = async id => { calls.push(["cancel_script", id]); };
+await store.refreshReceipts();
+assert(store.activeRunsAvailable && store.activeRuns.length===1, "TASKUX-07 原生在飞运行精确匹配");
+resetCalls();
+await store.requestTaskCancel("t-other","run-live");
+assert(!calls.some(c=>c[0]==="cancel_script"), "TASKUX-07 禁止错误 task/run 组合取消");
+await store.requestTaskCancel("t-1","run-live");
+assert(calls.filter(c=>c[0]==="cancel_script").length===1 && store.cancelRequested.includes("run-live"), "TASKUX-07 仅取消选中的在飞 Run，保留待终态标记");
+await store.requestTaskCancel("t-1","run-live");
+assert(calls.filter(c=>c[0]==="cancel_script").length===1, "TASKUX-07 不重复发送取消请求");
+bridge.taskList = async () => ({tasks:[roundTripDef],runs:[{...durable,run_id:"run-live",status:"cancelled"}],active_runs:[]});
+await store.refreshReceipts();
+assert(!store.cancelRequested.includes("run-live") && store.isPersistedRun("run-live"), "TASKUX-07 原生终态取代取消请求标记");
+bridge.taskList = async () => [roundTripDef];
+await store.refreshReceipts();
+assert(!store.activeRunsAvailable, "TASKUX-07 旧客户端不提供取消能力");
+
 // ---------------- 汇总 ----------------
 console.log(`\ncheck-scheduler-ui-logic: ${passed} assertions passed, ${failures.length} failed`);
 if (failures.length > 0) {
