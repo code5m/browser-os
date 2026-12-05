@@ -51,6 +51,28 @@ pub struct FileSnapshot {
     pub bytes: Vec<u8>,
 }
 
+// Shared streaming budget. Only native, already-authorized regular-file
+// handles reach this helper; never allocate a Vec proportional to file size.
+// Metadata checks are best effort, not a CAS against external writers.
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
+fn copy_stream_bounded(source: &mut std::fs::File, destination: &mut std::fs::File, limit: u64) -> std::io::Result<u64> {
+    use std::io::{self, Read};
+    let before = source.metadata()?;
+    if !before.is_file() || before.len() > limit {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "FILE_COPY_SIZE_LIMIT"));
+    }
+    let modified = before.modified()?;
+    let count = io::copy(&mut (&mut *source).take(limit.saturating_add(1)), destination)?;
+    if count > limit {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "FILE_COPY_SIZE_LIMIT"));
+    }
+    let after = source.metadata()?;
+    if count != before.len() || after.len() != before.len() || after.modified()? != modified {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "FILE_COPY_SOURCE_CHANGED"));
+    }
+    Ok(count)
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
@@ -454,6 +476,21 @@ mod linux {
         roots: &[PathBuf],
         content: &[u8],
     ) -> io::Result<()> {
+        create_new_file_with(path, roots, |stage| stage.write_all(content))
+    }
+
+    pub(super) fn copy_regular_new(src: &Path, dst: &Path, roots: &[PathBuf], limit: u64) -> io::Result<u64> {
+        let source_parent = open_allowed_dir(src.parent().ok_or_else(bad_path)?, roots)?;
+        let source_name = src.file_name().ok_or_else(bad_path)?;
+        let mut source = open_regular_at(&source_parent, source_name)?;
+        create_new_file_with(dst, roots, |stage| {
+            let copied = copy_stream_bounded(&mut source, stage, limit)?;
+            entry_still_matches(&source_parent, source_name, &source)?;
+            Ok(copied)
+        })
+    }
+
+    fn create_new_file_with<T>(path: &Path, roots: &[PathBuf], write: impl FnOnce(&mut File) -> io::Result<T>) -> io::Result<T> {
         if !path.is_absolute() {
             return Err(bad_path());
         }
@@ -465,12 +502,13 @@ mod linux {
         let mut staged = create_temp_at(&parent, &temp)?;
         let mut published = false;
         let result = (|| {
-            staged.write_all(content)?;
+            let value = write(&mut staged)?;
             staged.sync_all()?;
             entry_still_matches(&parent, &temp, &staged)?;
             rename_bound(&parent, &temp, &parent, filename)?;
             published = true;
-            sync_directory(&parent)
+            sync_directory(&parent)?;
+            Ok(value)
         })();
         if result.is_err() && !published && entry_still_matches(&parent, &temp, &staged).is_ok() {
             unlink_at(&parent, &temp);
@@ -1283,6 +1321,20 @@ pub fn entry_metadata(path: &Path, roots: &[PathBuf]) -> std::io::Result<std::fs
     {
         let _ = (path, roots);
         Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "secure adapter unavailable"))
+    }
+}
+
+/// Stream a regular file to an exclusive, staged destination using the same
+/// authorized OS handles and no-replace publication as create_new_file.
+pub fn copy_regular_new(src: &Path, dst: &Path, roots: &[PathBuf], limit: u64) -> std::io::Result<u64> {
+    #[cfg(target_os = "linux")]
+    { linux::copy_regular_new(src, dst, roots, limit) }
+    #[cfg(target_os = "windows")]
+    { windows::copy_regular_new(src, dst, roots, limit) }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = (src, dst, roots, limit);
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "secure copy unsupported"))
     }
 }
 

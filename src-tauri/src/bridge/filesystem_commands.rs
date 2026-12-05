@@ -662,21 +662,27 @@ mod file_properties_tests {
     }
 }
 
-const COPY_FILE_LIMIT: usize = 64 * 1024 * 1024;
-const COPY_TOTAL_LIMIT: usize = 256 * 1024 * 1024;
+// Streaming limits use u64 even on a 32-bit target. Bound disk work as well
+// as memory; this is not an unlimited copy or a cross-volume move fallback.
+const COPY_FILE_LIMIT: u64 = 4 * 1024 * 1024 * 1024;
+const COPY_TOTAL_LIMIT: u64 = 16 * 1024 * 1024 * 1024;
 const COPY_ENTRY_LIMIT: usize = 10_000;
-fn copy_error(e: std::io::Error) -> String { safe_fs::operation_error(e, "FILE_COPY_DENIED") }
+fn copy_error(e: std::io::Error) -> String {
+    match e.to_string().as_str() {
+        "FILE_COPY_SIZE_LIMIT" => "FILE_COPY_SIZE_LIMIT".into(),
+        "FILE_COPY_SOURCE_CHANGED" => "FILE_COPY_SOURCE_CHANGED".into(),
+        _ => safe_fs::operation_error(e, "FILE_COPY_DENIED"),
+    }
+}
 
-fn copy_regular_content(src: &std::path::Path, dst: &std::path::Path, roots: &[std::path::PathBuf], remaining: &mut usize) -> Result<(), String> {
+fn copy_regular_content(src: &std::path::Path, dst: &std::path::Path, roots: &[std::path::PathBuf], remaining: &mut u64) -> Result<(), String> {
     let limit = COPY_FILE_LIMIT.min(*remaining);
-    if limit == 0 { return Err("FILE_COPY_SIZE_LIMIT".into()); }
-    let bytes = safe_fs::read_regular(src, roots, limit).map_err(copy_error)?;
-    safe_fs::create_new_file(dst, roots, &bytes).map_err(copy_error)?;
-    *remaining -= bytes.len();
+    let copied = safe_fs::copy_regular_new(src, dst, roots, limit).map_err(copy_error)?;
+    *remaining -= copied;
     Ok(())
 }
 
-fn copy_directory_contents(src: &std::path::Path, dst: &std::path::Path, roots: &[std::path::PathBuf], remaining: &mut usize, entries_left: &mut usize, depth: usize) -> Result<(), String> {
+fn copy_directory_contents(src: &std::path::Path, dst: &std::path::Path, roots: &[std::path::PathBuf], remaining: &mut u64, entries_left: &mut usize, depth: usize) -> Result<(), String> {
     if depth > 64 { return Err("FILE_COPY_DEPTH_LIMIT".into()); }
     let source_id = safe_fs::directory_identity(src).map_err(copy_error)?;
     let dest_id = safe_fs::directory_identity(dst).map_err(copy_error)?;
@@ -772,6 +778,40 @@ mod copy_path_tests {
         let item = src.join("nested/data.bin");
         copy_path_blocking(item.to_str().unwrap(), dest.to_str().unwrap(), &roots).unwrap();
         assert_eq!(std::fs::read(dest.join("data.bin")).unwrap(), vec![0,255,1]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn streams_large_file_and_rejects_budget_without_publishing() {
+        use std::io::{Seek, SeekFrom, Write};
+        let root = std::env::temp_dir().join(format!("browseros-copy-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("dest")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let roots = [root.clone()];
+        let src = root.join("large.bin");
+        let mut input = std::fs::File::create(&src).unwrap();
+        input.write_all(&[0, 255, 1]).unwrap();
+        input.seek(SeekFrom::Start(65 * 1024 * 1024)).unwrap();
+        input.write_all(&[42]).unwrap();
+        drop(input);
+        let target = root.join("dest/large.bin");
+        assert!(safe_fs::copy_regular_new(&src, &target, &roots, 64 * 1024 * 1024).is_err());
+        assert!(!target.exists());
+        copy_path_blocking(src.to_str().unwrap(), root.join("dest").to_str().unwrap(), &roots).unwrap();
+        assert_eq!(std::fs::metadata(&target).unwrap().len(), 65 * 1024 * 1024 + 1);
+        use std::io::Read;
+        let mut output = std::fs::File::open(&target).unwrap();
+        let mut start = [0; 3];
+        output.read_exact(&mut start).unwrap();
+        assert_eq!(start, [0, 255, 1]);
+        output.seek(SeekFrom::End(-1)).unwrap();
+        let mut end = [0];
+        output.read_exact(&mut end).unwrap();
+        assert_eq!(end, [42]);
+        drop(output);
+        let empty = root.join("empty");
+        std::fs::write(&empty, []).unwrap();
+        assert_eq!(safe_fs::copy_regular_new(&empty, &root.join("dest/empty"), &roots, 0).unwrap(), 0);
+        assert!(safe_fs::copy_regular_new(&src, &target, &roots, COPY_FILE_LIMIT).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
     #[cfg(target_os = "linux")]

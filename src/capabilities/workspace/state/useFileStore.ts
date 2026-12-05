@@ -663,7 +663,7 @@ export const useFileStore = defineStore("files", () => {
     const rows=entry?[entry]:selectedFiles.value;
     if(!rows.length)return;
     if(mode==="copy"&&rows.some(item=>!item.is_dir&&(!Number.isFinite(item.size)||item.size<0||item.size>FILE_COPY_LIMIT))){
-      fileOperationStatus.value='单文件复制上限 64 MiB；超限请使用系统文件管理器。';
+      fileOperationStatus.value='单文件复制上限 4 GiB；超限请使用系统文件管理器。';
       closeFileCtx();return;
     }
     fileClipboard.value={mode,entries:rows.map(item=>({...item}))};pastePlan.value=null;deletePlan.value=null;

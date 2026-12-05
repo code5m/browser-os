@@ -282,6 +282,29 @@ pub(super) fn rename_no_replace(
 /// Never fall back to a raw path-based std::fs::write after authorization.
 pub(super) fn create_new_file(path: &Path, roots: &[PathBuf], content: &[u8]) -> io::Result<()> {
     use std::io::Write;
+    create_new_file_with(path, roots, |stage| stage.write_all(content))
+}
+
+pub(super) fn copy_regular_new(src: &Path, dst: &Path, roots: &[PathBuf], limit: u64) -> io::Result<u64> {
+    use windows_sys::Wdk::Storage::FileSystem::FILE_OPEN;
+    let parent_path = src.parent().ok_or_else(denied)?;
+    let root = open_authorized_root(parent_path, roots)?;
+    let parent = open(parent_path, true)?;
+    authorize_with_root(&parent, &root)?;
+    let mut source = open_object_at(&parent, src.file_name().ok_or_else(denied)?,
+        0x0000_0001 | 0x0000_0080, FILE_SHARE_READ_WRITE_DELETE, FILE_OPEN, false)?;
+    authorize_with_root(&source, &root)?;
+    let meta = source.metadata()?;
+    if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 { return Err(denied()); }
+    create_new_file_with(dst, roots, |stage| {
+        let copied = copy_stream_bounded(&mut source, stage, limit)?;
+        verify_path_handle(src, &source)?;
+        authorize_with_root(&source, &root)?;
+        Ok(copied)
+    })
+}
+
+fn create_new_file_with<T>(path: &Path, roots: &[PathBuf], write: impl FnOnce(&mut File) -> io::Result<T>) -> io::Result<T> {
     if !path.is_absolute() {
         return Err(denied());
     }
@@ -294,14 +317,14 @@ pub(super) fn create_new_file(path: &Path, roots: &[PathBuf], content: &[u8]) ->
     // Use the same private, nonshared staging handle as versioned writes.
     // Never reopen a temporary name for publish or cleanup.
     let mut stage = open_stage_at(&parent, &temp)?;
-    stage.write_all(content)?;
+    let value = write(&mut stage)?;
     stage.sync_all()?;
     stage.arm_cleanup().map_err(io::Error::other)?;
     stage.prepare_publish().map_err(io::Error::other)?;
     rename_at(&stage, &parent, filename, false)?;
     stage.published = true;
     let _ = parent.sync_all();
-    Ok(())
+    Ok(value)
 }
 
 /// Single-component create only: never call create_dir_all on user-supplied
