@@ -32,6 +32,7 @@ const isMd = computed(() => /\.(md|markdown)$/i.test(props.entry.name));
 const indent = computed(() => 8 + props.depth * 14 + "px");
 
 function onClick() {
+  if(props.ide&&ws.selectingFiles){ws.toggleFileSelection(props.entry);return;}
   if (props.entry.is_dir) {
     ws.toggleTreeDir(props.entry.path);
     if (props.ide) ws.openDirPreview(props.entry);
@@ -68,11 +69,12 @@ function onDrop(ev: DragEvent) {
 <template>
   <div
     class="tnode"
-    :class="{ active: sameDocumentPath(ws.inlineFile, entry.path), locate: sameDocumentPath(ws.locateTarget, entry.path), drop: sameDocumentPath(ws.dropTarget, entry.path) }"
+    :class="{ active: sameDocumentPath(ws.inlineFile, entry.path), locate: sameDocumentPath(ws.locateTarget, entry.path), drop: sameDocumentPath(ws.dropTarget, entry.path), 'batch-selected':props.ide&&ws.isFileSelected(entry) }"
     :style="{ paddingLeft: indent }"
     :title="entry.path"
     :data-path="entry.path"
-    draggable="true"
+    :draggable="!props.ide||!ws.selectingFiles"
+    :aria-pressed="props.ide&&ws.selectingFiles?ws.isFileSelected(entry):undefined"
     tabindex="0"
     role="button"
     :aria-expanded="entry.is_dir?expanded:undefined"
@@ -86,6 +88,7 @@ function onDrop(ev: DragEvent) {
     @dragleave="onDragLeave"
     @drop="onDrop"
   >
+    <span v-if="props.ide&&ws.selectingFiles" aria-hidden="true">{{ws.isFileSelected(entry)?'☑':'☐'}}</span>
     <span class="twisty">{{ entry.is_dir ? (expanded ? "▾" : "▸") : "" }}</span>
     <span class="icon">{{ entry.is_dir ? "📁" : isMd ? "📝" : "📄" }}</span>
     <span class="fname">{{ entry.name }}</span>

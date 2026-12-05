@@ -9,6 +9,7 @@ import { documentOwnership } from "../../../application/documentOwnership.mjs";
 import { documentPathKey, documentPathName, documentPathParent, joinDocumentPath, sameDocumentPath, containsDocumentPath, relativeDocumentPath, replaceDocumentPathPrefix } from "../../../application/documentPaths.mjs";
 import { persistDraftAfterSave } from "../model/draftRecovery.mjs";
 import { createProjectMarkerIndex } from "../model/projectMarkers.mjs";
+import { FILE_SELECTION_LIMIT, TEXT_COPY_LIMIT, planFilePaste, sameListedEntry } from "../model/fileOperations.mjs";
 
 // ============================================================
 // Phase 8C-0A — Files Domain Owner
@@ -130,9 +131,17 @@ export const useFileStore = defineStore("files", () => {
     entry: DirEntry | null;
     isDir: boolean;
     newName: string;
-    making: "" | "file" | "dir";
+    making: "" | "file" | "dir" | "rename" | "delete";
   }>({ show: false, serial: 0, x: 0, y: 0, entry: null, isDir: false, newName: "", making: "" });
 
+  const selectingFiles=ref(false);
+  const selectedFiles=ref<DirEntry[]>([]);
+  const fileClipboard=ref<{mode:"copy"|"cut";entries:DirEntry[]}|null>(null);
+  const pastePlan=ref<{mode:"copy"|"cut";destination:string;items:{entry:DirEntry;target:string}[]}|null>(null);
+  const pasteBusy=ref(false),fileOperationStatus=ref("");
+  const fileProperties=ref<{entry:DirEntry;state:"loading"|"ready"|"unknown";message:string}|null>(null);
+  const fileAi=ref<{path:string;state:"loading"|"ready"|"unknown";context:string;message:string}|null>(null);
+  let propertyGeneration=0,aiGeneration=0;
   // ===== 目录图片预览：加载内部状态（实现细节，非公开治理态） =====
   let previewRequest = 0;
   let inlineReadRequest = 0;
@@ -556,13 +565,13 @@ export const useFileStore = defineStore("files", () => {
     locateTarget.value = replacePathPrefix(locateTarget.value, from, to);
     layout.relocateDirectoryTabs(from, to);
   }
-  async function ctxDelete(entry: DirEntry) {
+  async function ctxDelete(entry: DirEntry, approved = false) {
     if (blocksDirtyPathMutation(entry.path, entry.is_dir)) return;
     const target = entry.path;
     const openPath = inlineFile.value;
     const containsOpenFile = containsDocument(target, openPath, entry.is_dir);
     if (containsOpenFile && !canDiscardInline()) return;
-    if (!confirm(`删除「${entry.name}」？此操作不可恢复`)) {
+    if (!approved && !confirm(`删除「${entry.name}」？此操作不可恢复`)) {
       closeFileCtx();
       return;
     }
@@ -594,9 +603,9 @@ export const useFileStore = defineStore("files", () => {
       layout.showToast(nativeErrorMessage(e, "删除结果未确认，请重新检查目录"));
     } finally { releaseMutation(); }
   }
-  async function ctxRename(entry: DirEntry) {
+  async function ctxRename(entry: DirEntry, suppliedName?: string) {
     if (blocksDirtyPathMutation(entry.path, entry.is_dir)) return;
-    const name = prompt("重命名为：", entry.name)?.trim();
+    const name = (suppliedName === undefined ? prompt("重命名为：", entry.name) : suppliedName)?.trim();
     if (!name || name === entry.name) {
       closeFileCtx();
       return;
@@ -625,6 +634,111 @@ export const useFileStore = defineStore("files", () => {
       layout.showToast(nativeErrorMessage(e, "重命名结果未确认，请重新检查目录"));
     } finally { releaseMutation(); }
   }
+  function setFileSelection(active:boolean){
+    if(pasteBusy.value)return;
+    selectingFiles.value=active;selectedFiles.value=[];closeFileCtx();
+  }
+  function isFileSelected(entry:DirEntry){return selectedFiles.value.some(item=>sameDocumentPath(item.path,entry.path));}
+  function toggleFileSelection(entry:DirEntry){
+    if(!selectingFiles.value||pasteBusy.value)return;
+    if(isFileSelected(entry)){selectedFiles.value=selectedFiles.value.filter(item=>!sameDocumentPath(item.path,entry.path));return;}
+    if(selectedFiles.value.length>=FILE_SELECTION_LIMIT){fileOperationStatus.value='最多选择 50 项；请分批操作。';return;}
+    try{documentPathKey("",entry.path);}catch{fileOperationStatus.value='无法识别此路径。';return;}
+    selectedFiles.value=[...selectedFiles.value,{...entry}];
+  }
+  function stageFileClipboard(mode:"copy"|"cut",entry?:DirEntry){
+    if(pasteBusy.value)return;
+    const rows=entry?[entry]:selectedFiles.value;
+    if(!rows.length)return;
+    if(mode==="copy"&&rows.some(item=>item.is_dir||item.size>TEXT_COPY_LIMIT)){
+      fileOperationStatus.value='复制暂仅支持不超过 1 MiB 的 UTF-8 文本；目录与其他文件可使用原生移动或系统文件管理器。';
+      closeFileCtx();return;
+    }
+    fileClipboard.value={mode,entries:rows.map(item=>({...item}))};pastePlan.value=null;
+    fileOperationStatus.value=(mode==="copy"?"已选择待复制":"已选择待移动")+" "+rows.length+" 项；尚未写入磁盘。";
+    closeFileCtx();
+  }
+  function clearFileClipboard(){if(!pasteBusy.value){fileClipboard.value=null;pastePlan.value=null;fileOperationStatus.value='';}}
+  function prepareFilePaste(destination?:string){
+    if(pasteBusy.value||!fileClipboard.value)return;
+    const target=destination||currentBaseDir();
+    try{
+      const {mode,entries}=fileClipboard.value;
+      pastePlan.value={mode,destination:target,items:planFilePaste(entries,target,mode)};
+      fileOperationStatus.value='';
+    }catch(error){pastePlan.value=null;fileOperationStatus.value=error instanceof Error?error.message:"无法核对目标目录";}
+    closeFileCtx();
+  }
+  function cancelFilePaste(){if(!pasteBusy.value)pastePlan.value=null;}
+  async function confirmFilePaste(){
+    const plan=pastePlan.value;if(!plan||pasteBusy.value)return;
+    pasteBusy.value=true;pastePlan.value=null;
+    let completed=0,failed="",nativeMoved=false;
+    try{
+      // Re-read actual destination and source entries; an observed name and size
+      // are not a filesystem identity CAS. The native no-replace owner is final.
+      const destinationRows=await bridge.listDir(plan.destination);
+      for(const item of plan.items){
+        if(destinationRows.some(row=>sameDocumentPath(row.path,item.target)))throw Error('目标已有同名项；未开始批量操作。');
+        if(blocksDirtyPathMutation(item.entry.path,item.entry.is_dir))throw Error('源路径存在未保存或正在写入的文档。');
+        if(blocksDirtyPathMutation(item.target,item.entry.is_dir))throw Error('目标路径存在未保存或正在写入的文档。');
+      }
+      for(const item of plan.items){
+        nativeMoved=false;
+        const {entry,target}=item;
+        if(blocksDirtyPathMutation(entry.path,entry.is_dir)||blocksDirtyPathMutation(target,entry.is_dir))throw Error('编辑器状态已改变，停止后续操作。');
+        const release=lockPathMutation([{path:entry.path,isDirectory:entry.is_dir},{path:target,isDirectory:entry.is_dir}]);
+        if(!release)throw Error('路径正在被编辑或移动，停止后续操作。');
+        try{
+          const sourceRows=await bridge.listDir(documentPathParent(entry.path));
+          if(!sourceRows.some(row=>sameListedEntry(entry,row)))throw Error('原目录条目已变化，停止后续操作。');
+          if(plan.mode==="cut"){
+            await bridge.movePath(entry.path,plan.destination);
+            nativeMoved=true;completed++;
+            documentOwnership.invalidatePath(entry.path,entry.is_dir,["workspace-overlay","workspace-inline"]);
+            updateOpenPaths(entry.path,target);
+          }else{
+            const text=await bridge.readFile(entry.path);
+            if(new TextEncoder().encode(text).byteLength>TEXT_COPY_LIMIT)throw Error('文本大小超过复制上限。');
+            await bridge.createFile(target,text);completed++;
+          }
+          selectedFiles.value=selectedFiles.value.filter(row=>!sameDocumentPath(row.path,entry.path));
+          if(plan.mode==="cut"&&fileClipboard.value)fileClipboard.value={...fileClipboard.value,entries:fileClipboard.value.entries.filter(row=>!sameDocumentPath(row.path,entry.path))};
+        }finally{release();}
+      }
+    }catch(error){failed=nativeMoved?'原生移动已返回，但编辑器路径状态更新未确认；请重新检查目录。':nativeErrorMessage(error,"操作未确认；请检查源与目标，不会自动重试");}
+    finally{
+      if(fileClipboard.value&&!fileClipboard.value.entries.length)fileClipboard.value=null;
+      try{await refreshTree();}catch{failed+=(failed?"；":"")+"目录刷新失败，请手动刷新。";}
+      pasteBusy.value=false;
+      fileOperationStatus.value="已确认 "+completed+" / "+plan.items.length+" 项。"+(failed?" "+failed:" 未覆盖任何同名目标。");
+      // An uncertain operation must be selected and reviewed again before retry.
+      if(failed)fileClipboard.value=null;
+    }
+  }
+  async function inspectFileProperties(entry:DirEntry){
+    const generation=++propertyGeneration,expected={...entry};
+    fileProperties.value={entry:expected,state:"loading",message:"正在读取父目录的原生元数据…"};closeFileCtx();
+    try{
+      if(sameDocumentPath(expected.path,documentPathParent(expected.path)))throw Error('根目录没有可核对的父目录条目');
+      const rows=await bridge.listDir(documentPathParent(expected.path));
+      const row=rows.find(item=>sameDocumentPath(item.path,expected.path));
+      if(generation!==propertyGeneration)return;
+      fileProperties.value=row?{entry:{...row},state:"ready",message:"原生目录列表返回的元数据"}:{entry:expected,state:"unknown",message:"当前目录未返回此条目；旧信息不可作为实时属性"};
+    }catch{if(generation===propertyGeneration)fileProperties.value={entry:expected,state:"unknown",message:"元数据不可用；不推断权限或修改时间"};}
+  }
+  function closeFileProperties(){++propertyGeneration;fileProperties.value=null;}
+  async function openFileAi(entry:DirEntry){
+    if(entry.is_dir)return;
+    const generation=++aiGeneration,path=entry.path;
+    fileAi.value={path,state:"loading",context:"",message:"正在读取磁盘文本，未发送给模型"};closeFileCtx();
+    try{
+      const content=await bridge.readFile(path);
+      if(generation!==aiGeneration)return;
+      fileAi.value={path,state:"ready",context:content.slice(0,12000),message:content.length>12000?"只提供前 12000 字符；发送前请检查并明确勾选上下文。":"磁盘文本（不是未保存草稿）；发送前请检查并明确勾选上下文。"};
+    }catch{if(generation===aiGeneration)fileAi.value={path,state:"unknown",context:"",message:"无法读取该文件为文本；未发送内容。"};}
+  }
+  function closeFileAi(){++aiGeneration;fileAi.value=null;}
   async function ctxFavorite(entry: DirEntry) {
     if (!entry.is_dir) return;
     // STAGE I-B：经 shared 窄缝 src/composables/homeNav.ts 触发 Home 公开意图，
@@ -1432,6 +1546,8 @@ export const useFileStore = defineStore("files", () => {
     dropTarget,
     moveConfirm,
     fileCtx,
+    selectingFiles, selectedFiles, fileClipboard, pastePlan, pasteBusy, fileOperationStatus, fileProperties, fileAi,
+    setFileSelection, isFileSelected, toggleFileSelection, stageFileClipboard, clearFileClipboard, prepareFilePaste, cancelFilePaste, confirmFilePaste, inspectFileProperties, closeFileProperties, openFileAi, closeFileAi,
     currentLocalPath,
     onFileContext,
     closeFileCtx,

@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {planFilePaste,sameListedEntry} from '../src/capabilities/workspace/model/fileOperations.mjs';
+const file={path:'/src/a.txt',name:'a.txt',is_dir:false,size:2};
+const folder={path:'/src',name:'src',is_dir:true,size:0};
+assert.equal(planFilePaste([file],'/dst','copy')[0].target,'/dst/a.txt');
+assert.throws(()=>planFilePaste([file],'/src','copy'));
+assert.throws(()=>planFilePaste([folder],'/src/child','cut'));
+assert.throws(()=>planFilePaste([folder,file],'/dst','cut'));
+assert.throws(()=>planFilePaste([folder],'/dst','copy'));
+assert.throws(()=>planFilePaste([{...file,size:1048577}],'/dst','copy'));
+assert.throws(()=>planFilePaste([file,{...file,path:'/other/a.txt'}],'/dst','cut'));
+const win={path:'C:\\Projects\\x.txt',name:'x.txt',is_dir:false,size:1};
+assert.equal(planFilePaste([win],'D:\\Copy','cut')[0].target,'D:\\Copy\\x.txt');
+assert.throws(()=>planFilePaste([win],'c:/projects','cut'));
+assert.equal(sameListedEntry(file,{...file,size:3}),false);
+assert.equal(sameListedEntry(file,{...file}),true);

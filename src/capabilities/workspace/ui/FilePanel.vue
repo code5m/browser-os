@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { CascadeContextMenu, ContextMenu, ContextMenuItem } from "../../../shared/ui";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch } from "vue";
+const AiAssistant=defineAsyncComponent(()=>import("../../../components/system/AiAssistant.vue"));
 import { contributionRegistry } from "../../../capability/contribution/registry";
 import { CONTRIBUTION_SLOTS } from "../../../capability/contribution/types";
 import { useFileStore } from "../state/useFileStore";
@@ -60,6 +61,9 @@ const virtualTreeView = ref<InstanceType<typeof VirtualFileTree>|null>(null);
 // Local presentation-only menu state; file operations remain owned by useFileStore.
 const fileActionsOpen = ref(false);
 const projectFinderOpen = ref(false);
+function startRename(){if(ws.fileCtx.entry){ws.fileCtx.newName=ws.fileCtx.entry.name;ws.fileCtx.making="rename";}}
+function confirmContextForm(){const entry=ws.fileCtx.entry;if(ws.fileCtx.making==="rename"&&entry)void ws.ctxRename(entry,ws.fileCtx.newName);else if(ws.fileCtx.making==="delete"&&entry)void ws.ctxDelete(entry,true);else if(ws.fileCtx.making==="file")void ws.ctxNewFile();else if(ws.fileCtx.making==="dir")void ws.ctxNewDir();}
+onBeforeUnmount(()=>{if(props.ide){ws.closeFileAi();ws.closeFileProperties();ws.cancelFilePaste();ws.setFileSelection(false);ws.closeFileCtx();}});
 const projectQuery = ref("");
 const projectKind = ref("all");
 const matchedProjects = computed(() => {
@@ -139,6 +143,9 @@ onMounted(async () => {
         <button title="查找已识别项目" aria-label="查找已识别项目" :aria-expanded="projectFinderOpen" @click="projectFinderOpen=!projectFinderOpen"><Crosshair :size="15" /></button>
         <button title="更多文件操作" aria-label="更多文件操作" :aria-expanded="fileActionsOpen" aria-controls="file-actions" @click="fileActionsOpen=!fileActionsOpen">···</button>
       </div>
+      <div v-if="props.ide" class="file-selection-tools"><button :aria-pressed="ws.selectingFiles" :disabled="ws.pasteBusy" @click="ws.setFileSelection(!ws.selectingFiles)">{{ws.selectingFiles?`取消多选 (${ws.selectedFiles.length})`:"多选"}}</button><template v-if="ws.selectingFiles&&ws.selectedFiles.length"><button :disabled="ws.pasteBusy" @click="ws.stageFileClipboard('cut')">剪切所选</button><button :disabled="ws.pasteBusy" @click="ws.stageFileClipboard('copy')">复制所选文本</button></template><template v-if="ws.fileClipboard"><button :disabled="ws.pasteBusy" @click="ws.prepareFilePaste()">粘贴到当前目录 ({{ws.fileClipboard.entries.length}})</button><button :disabled="ws.pasteBusy" @click="ws.clearFileClipboard()">清空</button></template></div>
+      <p v-if="props.ide&&ws.fileOperationStatus" class="file-operation-status" role="status">{{ws.fileOperationStatus}}</p>
+      <section v-if="props.ide&&ws.pastePlan" class="file-operation-panel" aria-label="确认文件操作"><strong>{{ws.pastePlan.mode==='cut'?'移动':'复制文本'}} {{ws.pastePlan.items.length}} 项</strong><small>目标目录：{{ws.pastePlan.destination}}</small><ul><li v-for="item in ws.pastePlan.items" :key="item.entry.path">{{item.entry.path}} → {{item.target}}</li></ul><small>不覆盖同名项；失败即停止，已完成项不自动撤销。</small><div><button :disabled="ws.pasteBusy" @click="ws.confirmFilePaste()">确认执行</button><button @click="ws.cancelFilePaste()">取消</button></div></section>
       <div v-if="fileActionsOpen" id="file-actions" class="file-actions" role="group" aria-label="文件操作">
         <button @click="ws.quickNew('dir');fileActionsOpen=false"><FolderPlus :size="14" /> 新建文件夹</button>
         <button @click="ws.locateCurrent();fileActionsOpen=false"><Crosshair :size="14" /> 定位当前目录</button>
@@ -198,6 +205,8 @@ onMounted(async () => {
 
     <!-- 右：预览 / 编辑（IDE 模式） -->
     <div v-if="props.ide" class="fedit">
+      <section v-if="ws.fileProperties" class="file-operation-panel" aria-label="文件属性"><header><strong>文件属性</strong><button @click="ws.closeFileProperties()">关闭</button></header><p role="status">{{ws.fileProperties.message}}</p><dl><dt>名称</dt><dd>{{ws.fileProperties.entry.name}}</dd><dt>路径</dt><dd>{{ws.fileProperties.entry.path}}</dd><dt>类型</dt><dd>{{ws.fileProperties.entry.is_dir?'目录':'文件'}}</dd><dt>大小</dt><dd>{{ws.fileProperties.state==='ready'&&!ws.fileProperties.entry.is_dir?ws.fileProperties.entry.size+' 字节':'未返回或不适用'}}</dd><dt>修改时间 / 权限</dt><dd>当前原生接口未返回</dd></dl></section>
+      <section v-if="ws.fileAi" class="file-operation-panel" aria-label="文件 AI 助手"><header><strong>文件 AI 助手 · {{ws.fileAi.path}}</strong><button @click="ws.closeFileAi()">关闭</button></header><p role="status">{{ws.fileAi.message}}</p><AiAssistant v-if="ws.fileAi.state==='ready'" :key="ws.fileAi.path" scope="workbench" :context="ws.fileAi.context"/></section>
       <template v-if="ws.inlineFile">
         <div class="fedit-head">
           <span class="fedit-name" :title="ws.inlineFile">{{ documentPathName(ws.inlineFile) }}</span>
@@ -282,7 +291,9 @@ onMounted(async () => {
                 :class="{ selected: ws.compareImages.some((it) => it.path === img.path) }"
                 :title="img.path"
                 v-lazy-thumb="() => ws.loadPreviewImage(img)"
-                @click="ws.toggleCompareImage(img)"
+                :aria-pressed="ws.selectingFiles?ws.isFileSelected(img):undefined"
+                @contextmenu="ws.onFileContext($event,img)"
+                @click="ws.selectingFiles?ws.toggleFileSelection(img):ws.toggleCompareImage(img)"
               >
                 <img v-if="ws.previewImages[img.path]" :src="ws.previewImages[img.path]" :alt="img.name" />
                 <span v-else-if="ws.previewImageErrors[img.path]" class="thumb-missing" :title="ws.previewImageErrors[img.path]">无法预览</span>
@@ -296,7 +307,10 @@ onMounted(async () => {
                 :key="entry.path"
                 class="dir-row"
                 :title="entry.path"
-                @click="entry.is_dir ? ws.openDirPreview(entry) : ws.openFileInline(entry)"
+                :aria-pressed="ws.selectingFiles?ws.isFileSelected(entry):undefined"
+                :class="{'batch-selected':ws.selectingFiles&&ws.isFileSelected(entry)}"
+                @contextmenu="ws.onFileContext($event,entry)"
+                @click="ws.selectingFiles?ws.toggleFileSelection(entry):entry.is_dir ? ws.openDirPreview(entry) : ws.openFileInline(entry)"
               >
                 <span>{{ entry.is_dir ? "📁" : "📄" }}</span>
                 <span class="dir-entry-name">{{ entry.name }}</span>
@@ -324,13 +338,13 @@ onMounted(async () => {
     >
       <template #default="{ active, openGroup }">
         <template v-if="ws.fileCtx.making">
-          <div class="ctx-title">{{ ws.fileCtx.making === "file" ? "新建文件" : "新建目录" }}</div>
-          <input v-model="ws.fileCtx.newName" class="ctx-input"
-            :placeholder="ws.fileCtx.making === 'file' ? '文件名' : '目录名'"
-            @keyup.enter="ws.fileCtx.making === 'file' ? ws.ctxNewFile() : ws.ctxNewDir()" />
+          <div class="ctx-title">{{ws.fileCtx.making==='rename'?'重命名':ws.fileCtx.making==='delete'?'确认删除':ws.fileCtx.making==='file'?'新建文件':'新建目录'}}</div>
+          <p v-if="ws.fileCtx.making==='delete'" class="file-operation-status">永久删除 {{ws.fileCtx.entry?.path}}？此操作不可恢复。</p>
+          <input v-else v-model="ws.fileCtx.newName" class="ctx-input" aria-label="新名称" @keydown.enter.prevent="confirmContextForm"/>
           <div class="cascade-form-actions">
-            <button type="button" @click="ws.fileCtx.making === 'file' ? ws.ctxNewFile() : ws.ctxNewDir()">确认</button>
-            <button type="button" @click="ws.fileCtx.making = ''">返回菜单</button>
+            <button v-if="ws.fileCtx.making==='delete'" type="button" @click="ws.fileCtx.making=''">返回菜单</button>
+            <button type="button" :disabled="ws.fileCtx.making!=='delete'&&!ws.fileCtx.newName.trim()" @click="confirmContextForm">{{ws.fileCtx.making==='delete'?'永久删除':'确认'}}</button>
+            <button v-if="ws.fileCtx.making!=='delete'" type="button" @click="ws.fileCtx.making=''">返回菜单</button>
           </div>
         </template>
         <template v-else>
@@ -359,8 +373,13 @@ onMounted(async () => {
               <Puzzle :size="15" /> 扩展操作 <ChevronRight class="menu-arrow" :size="14" />
             </ContextMenuItem>
             <div class="ctx-sep" role="separator"></div>
-            <ContextMenuItem @click="ws.ctxRename(ws.fileCtx.entry)"><Pencil :size="15" /> 重命名</ContextMenuItem>
-            <ContextMenuItem danger @click="ws.ctxDelete(ws.fileCtx.entry)"><Trash2 :size="15" /> 删除</ContextMenuItem>
+            <ContextMenuItem @click="startRename"><Pencil :size="15" /> 重命名</ContextMenuItem>
+            <ContextMenuItem @click="ws.stageFileClipboard('cut',ws.fileCtx.entry)">剪切</ContextMenuItem>
+            <ContextMenuItem v-if="!ws.fileCtx.entry.is_dir&&ws.fileCtx.entry.size<=1048576" @click="ws.stageFileClipboard('copy',ws.fileCtx.entry)">复制文本文件</ContextMenuItem>
+            <ContextMenuItem v-if="ws.fileClipboard&&ws.fileCtx.entry.is_dir" @click="ws.prepareFilePaste(ws.fileCtx.entry.path)">粘贴到此目录…</ContextMenuItem>
+            <ContextMenuItem @click="ws.inspectFileProperties(ws.fileCtx.entry)">文件属性</ContextMenuItem>
+            <ContextMenuItem v-if="!ws.fileCtx.entry.is_dir" @click="ws.openFileAi(ws.fileCtx.entry)">AI 助手 · 分析文件…</ContextMenuItem>
+            <ContextMenuItem danger @click="ws.fileCtx.making='delete'"><Trash2 :size="15" /> 删除</ContextMenuItem>
           </template>
         </template>
       </template>
@@ -469,6 +488,7 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.file-selection-tools{display:flex;gap:4px;flex-wrap:wrap;padding:6px}.file-operation-status,.file-operation-panel{padding:8px;font-size:12px;overflow-wrap:anywhere}.file-operation-panel{display:flex;flex-direction:column;gap:6px;border:1px solid var(--ui-border,#94a3b8);max-height:45vh;overflow:auto;flex-shrink:0}.file-operation-panel header{display:flex;justify-content:space-between;gap:6px}.file-operation-panel ul{padding-left:20px;max-height:120px;overflow:auto}.file-operation-panel dd{margin:0 0 6px;overflow-wrap:anywhere}.file-ide :deep(.batch-selected){outline:1px solid var(--home-accent,#1d70c9);background:var(--ui-hover-bg)}
 .cascade-form-actions { display:flex; gap:6px; padding:6px; flex-wrap:wrap; }
 .cascade-form-actions button { flex:1; min-width:0; padding:4px 8px; }
 
