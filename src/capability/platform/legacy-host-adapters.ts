@@ -1,6 +1,9 @@
 import { createClipboardCapability, clipboardContribution, type ClipboardPorts } from '@browser-os/capability-clipboard'
 import { createVaultCapability, vaultContribution, type VaultPorts } from '@browser-os/capability-vault'
 import { bridge } from '../../bridge'
+import { defineAsyncComponent } from 'vue'
+import { documentOwnership } from '../../application/documentOwnership.mjs'
+import { joinDocumentPath } from '../../application/documentPaths.mjs'
 import { useLayoutStore } from '../../stores/useLayoutStore'
 import { useWorkbenchStore } from '../../capabilities/workbench/public'
 import { useBrowserStore } from '../../capabilities/browser/public'
@@ -53,9 +56,49 @@ export function createLegacyHostAdapters(
   }
   services.register('browser-context', browserContext)
 
+  const vaultOwner='vault-workbench';
   const vaultPorts: VaultPorts = {
-    native: { openVault: (path: string) => services.require<typeof bridge>('bridge').vaultOpen(path), saveNote: (root, relativePath, expectedText, content) => services.require<typeof bridge>('bridge').vaultSaveNote(root, relativePath, expectedText, content), syncGraph: (root) => services.require<typeof bridge>('bridge').graphSyncVault(root) },
-    shell: { isWorkbenchCollapsed: () => services.require<typeof useWorkbenchStore>('workbench')().collapsed, requestedDirectory:requestedVaultDirectory, finishDirectoryRequest:finishVaultDirectory, reportDirectory:reportVaultDirectory },
+    native: {
+      openVault: (path: string) => services.require<typeof bridge>('bridge').vaultOpen(path),
+      async saveNote(root,relativePath,expectedText,content){
+        const path=joinDocumentPath(root,relativePath),release=documentOwnership.beginSave(vaultOwner,path);
+        try{
+          await services.require<typeof bridge>('bridge').vaultSaveNote(root,relativePath,expectedText,content);
+          documentOwnership.invalidatePath(path,false,[vaultOwner]);
+        }catch(err){
+          if(String(err).includes('VAULT_NOTE_SAVED_GRAPH_SYNC_PENDING'))documentOwnership.invalidatePath(path,false,[vaultOwner]);
+          throw err;
+        }finally{release();}
+      },
+      syncGraph: root=>services.require<typeof bridge>('bridge').graphSyncVault(root),
+      readResource:(root,path)=>services.require<typeof bridge>('bridge').vaultReadResource(root,path),
+      async renameNote(root,source,newName,revision,edits){
+        const destination=(source.includes('/')?source.slice(0,source.lastIndexOf('/')+1):'')+newName;
+        const paths=[...new Set([source,destination,...edits.map(edit=>edit.path)])].map(path=>joinDocumentPath(root,path));
+        const release=documentOwnership.beginMutation(paths.map(path=>({path,isDirectory:false})));
+        try{
+          const receipt=await services.require<typeof bridge>('bridge').vaultRenameNote(root,source,newName,revision,edits);
+          if(receipt.renamed)for(const path of paths)documentOwnership.invalidatePath(path,false,[vaultOwner]);
+          return receipt;
+        }catch(err){
+          // A lost response does not prove no effect. Invalidate other clean
+          // buffers; Vault will reopen the authoritative snapshot.
+          for(const path of paths)documentOwnership.invalidatePath(path,false,[vaultOwner]);
+          throw err;
+        }finally{release();}
+      },
+    },
+    documents:{
+      replace:(root,entries)=>documentOwnership.replace(vaultOwner,root?entries.map(entry=>({root,path:entry.path,dirty:entry.dirty})):[]),
+      reset:()=>documentOwnership.replace(vaultOwner,[]),
+    },
+    shell: {
+      isWorkbenchCollapsed: () => services.require<typeof useWorkbenchStore>('workbench')().collapsed,
+      requestedDirectory:requestedVaultDirectory, finishDirectoryRequest:finishVaultDirectory, reportDirectory:reportVaultDirectory,
+      editor:defineAsyncComponent(async()=> (await (await import('../../capabilities/agent/public')).loadSharedMarkdownEditor()).default),
+      openExternal:url=>services.require<typeof bridge>('bridge').openSource(url),
+      revealResource:(root,path)=>services.require<typeof bridge>('bridge').revealPath(joinDocumentPath(root,path)),
+    },
     graphLayout: { layoutGraph: (nodes, edges) => services.require<(nodes: unknown[], edges: unknown[]) => unknown>('graph-layout')(nodes as any, edges as any) },
   }
   const vault = createVaultCapability(vaultPorts)

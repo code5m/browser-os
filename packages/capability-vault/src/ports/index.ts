@@ -1,4 +1,6 @@
-import type { InjectionKey } from "vue";
+import type { Component, InjectionKey } from "vue";
+export interface VaultResource {path:string;kind:"image"|"canvas"|"attachment";size:number}
+export interface VaultRenameReceipt {renamed:boolean;applied:string[];failed_path:string|null;error:string|null}
 
 /**
  * Vault Host Port — 最小窄契约（Frontend M2 Pilot）。
@@ -15,6 +17,8 @@ export interface VaultNativePort {
   openVault(path: string): Promise<VaultOpenResult>;
   saveNote(root: string, relativePath: string, expectedText: string, content: string): Promise<void>;
   syncGraph(root: string): Promise<{node_count:number;edge_count:number}>;
+  readResource?(root:string,path:string):Promise<{kind:'image'|'canvas';content:string}>;
+  renameNote?(root:string,source:string,newName:string,revision:string,edits:{path:string;expected_text:string;content:string}[]):Promise<VaultRenameReceipt>;
 }
 
 export interface VaultOpenResult {
@@ -22,6 +26,9 @@ export interface VaultOpenResult {
   notes: { path: string; text: string }[];
   skipped: number;
   truncated: boolean;
+  resources?:VaultResource[];
+  resources_truncated?:boolean;
+  revision?:string|null;
 }
 
 /** Shell 表现层状态：工作区是否折叠（仅影响 Vault 面板布局，不进领域层）。 */
@@ -31,6 +38,9 @@ export interface VaultShellPort {
   requestedDirectory?(): {id:number;root:string}|null;
   finishDirectoryRequest?(id:number): void;
   reportDirectory?(root:string,hasLinks:boolean): void;
+  editor?:Component;
+  openExternal?(url:string):Promise<unknown>;
+  revealResource?(root:string,path:string):Promise<unknown>;
 }
 
 /** 图布局投影：把 Vault 局部笔记图节点/边投影为坐标（算法由 Host 提供，Vault 不复制 graphUi）。 */
@@ -58,6 +68,7 @@ export interface VaultPorts {
   native: VaultNativePort;
   shell: VaultShellPort;
   graphLayout: VaultGraphLayoutPort;
+  documents?: { replace(root:string,entries:{path:string;dirty:boolean}[]):void; reset():void };
 }
 
 /** 注入键（符号，非字符串键；类型安全；由 Host 经 app.provide 提供）。 */

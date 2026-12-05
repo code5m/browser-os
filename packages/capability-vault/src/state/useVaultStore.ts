@@ -1,8 +1,9 @@
 import { defineStore } from "pinia";
-import { computed, inject, ref } from "vue";
+import { computed, inject, ref, shallowRef, watchEffect } from "vue";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { buildVaultProjection, resolveNote, searchNotes } from "../internal/vault.mjs";
-import { VAULT_PORTS_KEY, type VaultPorts } from "../ports";
+import { buildVaultProjection, resolveNote, searchNotes, planNoteRename, type VaultRenamePlan } from "../internal/vault.mjs";
+import { parseVaultCanvas, resolveVaultResource, type VaultCanvas } from "../internal/resources.mjs";
+import { VAULT_PORTS_KEY, type VaultPorts, type VaultResource } from "../ports";
 
 // 领域层只经 inject(VAULT_PORTS_KEY) 取得 Host 提供的原生契约；不直接 import src/bridge.ts。
 // 缺失则 fail-fast（见 createVaultCapability assertVaultPorts + 此处守卫）。
@@ -15,7 +16,9 @@ export const useVaultStore = defineStore("vault", () => {
   const ports: VaultPorts = injectedPorts;
   const path = ref("");
   const root = ref("");
-  const notes = ref<{ path: string; text: string }[]>([]);
+  const notes = shallowRef<{ path: string; text: string }[]>([]);
+  const resources=shallowRef<VaultResource[]>([]),resourcesTruncated=ref(false);
+  const revision=ref<string|null>(null),needsReload=ref(false);
   const selected = ref("");
   const query = ref("");
   const line = ref(1);
@@ -43,9 +46,17 @@ export const useVaultStore = defineStore("vault", () => {
   const canBack=computed(()=>historyIndex.value>0);
   const canForward=computed(()=>historyIndex.value>=0&&historyIndex.value<history.value.length-1);
   const locked=computed(()=>busy.value||saving.value||syncing.value);
+  const renamePlan=shallowRef<(VaultRenamePlan&{revision:string})|null>(null);
+  const renameReport=ref('');
+  const resourcePreview=shallowRef<{path:string;kind:'image'|'canvas';content?:string;canvas?:VaultCanvas}|null>(null);
+  const resourceBusy=ref(false),resourceError=ref('');let resourceGeneration=0;
+  const currentMetadata=computed(()=>projection.value.metadata.get(selected.value));
+  const allTags=computed(()=>[...new Set([...projection.value.metadata.values()].flatMap(meta=>meta.tags))].sort());
+  const canRename=computed(()=>!!ports.native.renameNote&&!!root.value&&!snapshotIncomplete.value&&!needsReload.value&&!dirtyCount.value&&!locked.value);
+  watchEffect(()=>{ports.documents?.replace(root.value,openTabs.value.map(path=>({path,dirty:!!drafts.value.get(path)&&drafts.value.get(path)!.base!==drafts.value.get(path)!.text})));},{flush:'sync'});
   let generation=0;
   function publishDirectory(){
-    if(root.value)ports.shell.reportDirectory?.(root.value,projection.value.hasLinks);
+    if(root.value){try{ports.shell.reportDirectory?.(root.value,projection.value.hasLinks);}catch{/* Display evidence must not change file-save receipts. */}}
   }
   function canReplace(){
     if(locked.value)return false;
@@ -71,7 +82,9 @@ export const useVaultStore = defineStore("vault", () => {
       const snapshot=await ports.native.openVault(requested);
       if(generation!==request)return false;
       const sameRoot=root.value===snapshot.root;
+      ports.documents?.reset();closeResource();renamePlan.value=null;
       root.value=snapshot.root;path.value=snapshot.root;notes.value=snapshot.notes;
+      resources.value=snapshot.resources||[];resourcesTruncated.value=!!snapshot.resources_truncated;revision.value=snapshot.revision||null;needsReload.value=false;
       drafts.value=new Map();
       const known=new Set(notes.value.map(n=>n.path));
       if(!sameRoot){selected.value='';openTabs.value=[];query.value='';sourceMode.value=false;}
@@ -90,7 +103,7 @@ export const useVaultStore = defineStore("vault", () => {
     return opened;
   }
   async function saveExisting(relativePath:string,expectedText:string,content:string){
-    if(locked.value||!root.value||!notes.value.some(n=>n.path===relativePath&&n.text===expectedText))throw Error('VAULT_EDIT_CONFLICT');
+    if(locked.value||needsReload.value||!root.value||!notes.value.some(n=>n.path===relativePath&&n.text===expectedText))throw Error('VAULT_EDIT_CONFLICT');
     if(new TextEncoder().encode(content).length>512*1024)throw Error('VAULT_EDIT_LIMIT');
     const scope=root.value,request=generation;saving.value=true;
     try{
@@ -98,7 +111,7 @@ export const useVaultStore = defineStore("vault", () => {
       try{await ports.native.saveNote(scope,relativePath,expectedText,content);}
       catch(err){if(String(err).includes('VAULT_NOTE_SAVED_GRAPH_SYNC_PENDING'))graphPending=true;else throw err;}
       if(root.value!==scope||generation!==request)throw Error('VAULT_EDIT_SCOPE_CHANGED');
-      notes.value=notes.value.map(n=>n.path===relativePath?{...n,text:content}:n);
+      notes.value=notes.value.map(n=>n.path===relativePath?{...n,text:content}:n);revision.value=null;renamePlan.value=null;
       drafts.value.delete(relativePath);
       if(graphPending)indexStatus.value='文件已保存；全局图谱同步待处理，请手动同步。';
       else indexStatus.value='文件与对应的全局索引已更新。';
@@ -106,12 +119,13 @@ export const useVaultStore = defineStore("vault", () => {
     }finally{saving.value=false;}
   }
   function beginEdit(){
-    if(locked.value||!vaultCurrent.value||draft.value)return;
+    if(locked.value||needsReload.value||!vaultCurrent.value||draft.value)return;
     drafts.value.set(selected.value,{base:vaultCurrent.value.text,text:vaultCurrent.value.text});notice.value='';
   }
-  function setDraft(text:string){
-    if(!locked.value&&draft.value)draft.value.text=text;
+  function setDraftFor(path:string,scope:string|undefined,text:string){
+    const value=drafts.value.get(path);if(!locked.value&&!needsReload.value&&scope===root.value&&value)value.text=text;
   }
+  function setDraft(text:string){setDraftFor(selected.value,root.value,text);}
   function discardDraft(target=selected.value){if(!locked.value){drafts.value.delete(target);notice.value='已放弃该笔记的编辑稿。';}}
   async function saveDraft(){
     const current=draft.value,target=selected.value;
@@ -158,6 +172,64 @@ export const useVaultStore = defineStore("vault", () => {
     const index=historyIndex.value+delta,entry=history.value[index];
     if(entry&&applySelection(entry.path,entry.line,entry.anchor,false))historyIndex.value=index;
   }
+  function closeResource(){++resourceGeneration;resourcePreview.value=null;resourceBusy.value=false;resourceError.value='';}
+  async function previewResource(path:string){
+    const item=resources.value.find(r=>r.path===path);
+    if(!item||!root.value||locked.value||needsReload.value)return;
+    closeResource();
+    if(item.kind==='attachment'){resourceError.value='该附件类型不在内嵌预览白名单内，可在资源管理器中定位。';return;}
+    if(!ports.native.readResource){resourceError.value='当前客户端未提供原生附件预览。';return;}
+    const request=++resourceGeneration,scope=root.value;resourceBusy.value=true;
+    try{
+      const result=await ports.native.readResource(scope,path);
+      if(request!==resourceGeneration||scope!==root.value)return;
+      if(result.kind==='canvas'&&item.kind==='canvas')resourcePreview.value={path,kind:'canvas',canvas:parseVaultCanvas(result.content)};
+      else if(result.kind==='image'&&item.kind==='image'&&/^data:image\/(png|jpeg|gif|webp|bmp);base64,[A-Za-z0-9+/=]+$/.test(result.content))resourcePreview.value={path,kind:'image',content:result.content};
+      else throw Error('VAULT_RESOURCE_INVALID');
+    }catch{if(request===resourceGeneration)resourceError.value='预览不可用：文件格式、权限、大小或 Canvas 结构校验失败。';}
+    finally{if(request===resourceGeneration)resourceBusy.value=false;}
+  }
+  async function revealResource(path:string){
+    if(!resources.value.some(r=>r.path===path)||!ports.shell.revealResource||!root.value||needsReload.value)return;
+    try{await ports.shell.revealResource(root.value,path);}catch{resourceError.value='无法定位该附件。';}
+  }
+  function followResource(target:string){
+    const candidates=resolveVaultResource(target,selected.value,resources.value.map(r=>r.path));
+    if(candidates.length===1){void previewResource(candidates[0]);return;}
+    resourceError.value=candidates.length?'附件名称存在歧义，请在附件列表选择准确路径。':'附件未找到或未纳入当前快照。';
+  }
+  async function prepareRename(newName:string){
+    if(!canRename.value||!selected.value)return;
+    renamePlan.value=null;renameReport.value='';notice.value='';busy.value=true;
+    const scope=root.value,source=selected.value;
+    try{
+      const fresh=await ports.native.openVault(scope);
+      if(!fresh.revision||fresh.truncated||fresh.skipped||fresh.root!==scope||
+        fresh.notes.length!==notes.value.length||fresh.notes.some((note,i)=>note.path!==notes.value[i]?.path||note.text!==notes.value[i]?.text)){
+        needsReload.value=true;notice.value='磁盘知识库已变化，请刷新后重新预览。';return;
+      }
+      const plan=planNoteRename(fresh.notes,source,newName.trim());
+      if(plan.changes.length>128||plan.conflicts){notice.value='存在无法安全自动重写的链接歧义或超过 128 个修改文件；未执行改名。';return;}
+      renamePlan.value={...plan,revision:fresh.revision};
+    }catch(err){notice.value=String(err).includes('VAULT_RENAME_EXISTS')?'目标笔记已存在，禁止覆盖。':'无法生成重命名预览，请检查名称和知识库状态。';}
+    finally{busy.value=false;}
+  }
+  function cancelRename(){if(!locked.value)renamePlan.value=null;}
+  async function confirmRename(){
+    const plan=renamePlan.value,scope=root.value;
+    if(!plan||!canRename.value||!ports.native.renameNote)return;
+    busy.value=true;renamePlan.value=null;let report='',target='';
+    try{
+      const receipt=await ports.native.renameNote(scope,plan.source,plan.newName,plan.revision,plan.changes.map(edit=>({path:edit.path,expected_text:edit.before,content:edit.after})));
+      target=receipt.renamed?plan.destination:plan.source;
+      report=receipt.renamed?(receipt.error?'笔记已改名；已更新 '+receipt.applied.length+' / '+plan.changes.length+' 个引用文件，'+(receipt.failed_path||'后续步骤')+' 未完成，请核对后处理。':'笔记已改名；已更新 '+receipt.applied.length+' 个引用文件。'):'改名未获确认，请核对文件。';
+    }catch{report='重命名结果未确认，未自动重试。请核对实际文件及引用。';}
+    finally{busy.value=false;needsReload.value=true;}
+    path.value=scope;
+    if(await open()){if(target&&notes.value.some(n=>n.path===target))select(target);}
+    else report+=' 重新读取失败；保存已暂停，须刷新知识库。';
+    renameReport.value=report;
+  }
   async function pickDirectory() {
     if(!canReplace())return;
     error.value = "";
@@ -179,6 +251,8 @@ export const useVaultStore = defineStore("vault", () => {
   function select(path:string,row=1){if(!locked.value)applySelection(path,row,'',true);}
   function follow(target:string){
     if(locked.value||!selected.value)return;
+    const resourceMatches=resolveVaultResource(target,selected.value,resources.value.map(r=>r.path));
+    if(resourceMatches.length){followResource(target);return;}
     const matches=resolveNote(target,selected.value,notes.value.map(n=>n.path));
     if(matches.length===1){
       let heading='';try{heading=decodeURIComponent(target.split('#')[1]||'');}catch{}
@@ -204,7 +278,9 @@ export const useVaultStore = defineStore("vault", () => {
     vaultEdges,
     vaultBacklinks,
     vaultOutgoing,vaultUnresolved,projection,openTabs,drafts,draft,dirtyCount,saving,syncing,locked,snapshotIncomplete,indexStatus,notice,canBack,canForward,
-    beginEdit,setDraft,discardDraft,saveDraft,closeTab,navigateHistory,syncIndex,
+    beginEdit,setDraft,setDraftFor,discardDraft,saveDraft,closeTab,navigateHistory,syncIndex,
+    resources,resourcesTruncated,needsReload,currentMetadata,allTags,canRename,renamePlan,renameReport,prepareRename,cancelRename,confirmRename,
+    resourcePreview,resourceBusy,resourceError,previewResource,closeResource,revealResource,followResource,
     open,
     pickDirectory,
     select,

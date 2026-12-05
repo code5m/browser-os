@@ -6,3 +6,6 @@
 export { useAgentStore } from "./state/useAgentStore"
 export { agentManifest } from "./manifest"
 export type { AgentDef } from "../../types"
+
+// Host-provided shared editor surface; Vault never deep-imports Agent internals.
+export const loadSharedMarkdownEditor = () => import('./ui/CodingCodeEditor.vue');
