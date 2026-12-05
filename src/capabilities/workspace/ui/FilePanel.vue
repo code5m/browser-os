@@ -63,7 +63,7 @@ const fileActionsOpen = ref(false);
 const projectFinderOpen = ref(false);
 function startRename(){if(ws.fileCtx.entry){ws.fileCtx.newName=ws.fileCtx.entry.name;ws.fileCtx.making="rename";}}
 function confirmContextForm(){const entry=ws.fileCtx.entry;if(ws.fileCtx.making==="rename"&&entry)void ws.ctxRename(entry,ws.fileCtx.newName);else if(ws.fileCtx.making==="delete"&&entry)void ws.ctxDelete(entry,true);else if(ws.fileCtx.making==="file")void ws.ctxNewFile();else if(ws.fileCtx.making==="dir")void ws.ctxNewDir();}
-onBeforeUnmount(()=>{if(props.ide){ws.closeFileAi();ws.closeFileProperties();ws.closeProjectBuild();ws.cancelFilePaste();ws.setFileSelection(false);ws.closeFileCtx();}});
+onBeforeUnmount(()=>{if(props.ide){ws.closeFileAi();ws.closeFileProperties();ws.closeProjectBuild();ws.cancelFilePaste();ws.cancelBatchDelete();ws.setFileSelection(false);ws.closeFileCtx();}});
 const projectQuery = ref("");
 const projectKind = ref("all");
 const matchedProjects = computed(() => {
@@ -143,9 +143,14 @@ onMounted(async () => {
         <button title="查找已识别项目" aria-label="查找已识别项目" :aria-expanded="projectFinderOpen" @click="projectFinderOpen=!projectFinderOpen"><Crosshair :size="15" /></button>
         <button title="更多文件操作" aria-label="更多文件操作" :aria-expanded="fileActionsOpen" aria-controls="file-actions" @click="fileActionsOpen=!fileActionsOpen">···</button>
       </div>
-      <div v-if="props.ide" class="file-selection-tools"><button :aria-pressed="ws.selectingFiles" :disabled="ws.pasteBusy" @click="ws.setFileSelection(!ws.selectingFiles)">{{ws.selectingFiles?`取消多选 (${ws.selectedFiles.length})`:"多选"}}</button><template v-if="ws.selectingFiles&&ws.selectedFiles.length"><button :disabled="ws.pasteBusy" @click="ws.stageFileClipboard('cut')">剪切所选</button><button :disabled="ws.pasteBusy" @click="ws.stageFileClipboard('copy')">复制所选文本</button></template><template v-if="ws.fileClipboard"><button :disabled="ws.pasteBusy" @click="ws.prepareFilePaste()">粘贴到当前目录 ({{ws.fileClipboard.entries.length}})</button><button :disabled="ws.pasteBusy" @click="ws.clearFileClipboard()">清空</button></template></div>
+      <div v-if="props.ide" class="file-selection-tools"><button :aria-pressed="ws.selectingFiles" :disabled="ws.pasteBusy" @click="ws.setFileSelection(!ws.selectingFiles)">{{ws.selectingFiles?`取消多选 (${ws.selectedFiles.length})`:"多选"}}</button><template v-if="ws.selectingFiles&&ws.selectedFiles.length"><button :disabled="ws.pasteBusy" @click="ws.stageFileClipboard('cut')">剪切所选</button><button :disabled="ws.pasteBusy" @click="ws.stageFileClipboard('copy')">复制所选</button><button :disabled="ws.pasteBusy" @click="ws.prepareBatchDelete()">删除所选…</button></template><template v-if="ws.fileClipboard"><button :disabled="ws.pasteBusy" @click="ws.prepareFilePaste()">粘贴到当前目录 ({{ws.fileClipboard.entries.length}})</button><button :disabled="ws.pasteBusy" @click="ws.clearFileClipboard()">清空</button></template></div>
       <p v-if="props.ide&&ws.fileOperationStatus" class="file-operation-status" role="status">{{ws.fileOperationStatus}}</p>
-      <section v-if="props.ide&&ws.pastePlan" class="file-operation-panel" aria-label="确认文件操作"><strong>{{ws.pastePlan.mode==='cut'?'移动':'复制文本'}} {{ws.pastePlan.items.length}} 项</strong><small>目标目录：{{ws.pastePlan.destination}}</small><ul><li v-for="item in ws.pastePlan.items" :key="item.entry.path">{{item.entry.path}} → {{item.target}}</li></ul><small>不覆盖同名项；失败即停止，已完成项不自动撤销。</small><div><button :disabled="ws.pasteBusy" @click="ws.confirmFilePaste()">确认执行</button><button @click="ws.cancelFilePaste()">取消</button></div></section>
+      <section v-if="props.ide&&ws.deletePlan" class="file-operation-panel" aria-label="确认批量删除">
+        <strong>永久删除 {{ws.deletePlan.length}} 项</strong><ul><li v-for="entry in ws.deletePlan" :key="entry.path">{{entry.path}}</li></ul>
+        <small>目录及其中内容将被永久删除。失败即停止，不自动重试或撤销。</small>
+        <div><button @click="ws.cancelBatchDelete()">取消</button><button :disabled="ws.pasteBusy" @click="ws.confirmBatchDelete()">确认永久删除</button></div>
+      </section>
+      <section v-if="props.ide&&ws.pastePlan" class="file-operation-panel" aria-label="确认文件操作"><strong>{{ws.pastePlan.mode==='cut'?'移动':'复制'}} {{ws.pastePlan.items.length}} 项</strong><small>目标目录：{{ws.pastePlan.destination}}</small><ul><li v-for="item in ws.pastePlan.items" :key="item.entry.path">{{item.entry.path}} → {{item.target}}</li></ul><small>不覆盖同名项；失败即停止，已完成项不自动撤销。复制仅复制内容；单文件 64 MiB、单目录 256 MiB / 10000 项；拒绝特殊文件，失败可能保留暂存目录。</small><div><button :disabled="ws.pasteBusy" @click="ws.confirmFilePaste()">确认执行</button><button @click="ws.cancelFilePaste()">取消</button></div></section>
       <div v-if="fileActionsOpen" id="file-actions" class="file-actions" role="group" aria-label="文件操作">
         <button @click="ws.quickNew('dir');fileActionsOpen=false"><FolderPlus :size="14" /> 新建文件夹</button>
         <button @click="ws.locateCurrent();fileActionsOpen=false"><Crosshair :size="14" /> 定位当前目录</button>
@@ -376,10 +381,10 @@ onMounted(async () => {
             <div class="ctx-sep" role="separator"></div>
             <ContextMenuItem @click="startRename"><Pencil :size="15" /> 重命名</ContextMenuItem>
             <ContextMenuItem @click="ws.stageFileClipboard('cut',ws.fileCtx.entry)">剪切</ContextMenuItem>
-            <ContextMenuItem v-if="!ws.fileCtx.entry.is_dir&&ws.fileCtx.entry.size<=1048576" @click="ws.stageFileClipboard('copy',ws.fileCtx.entry)">复制文本文件</ContextMenuItem>
+            <ContextMenuItem @click="ws.stageFileClipboard('copy',ws.fileCtx.entry)">复制文件 / 目录</ContextMenuItem>
             <ContextMenuItem v-if="ws.fileClipboard&&ws.fileCtx.entry.is_dir" @click="ws.prepareFilePaste(ws.fileCtx.entry.path)">粘贴到此目录…</ContextMenuItem>
             <ContextMenuItem @click="ws.inspectFileProperties(ws.fileCtx.entry)">文件属性</ContextMenuItem>
-            <ContextMenuItem v-if="!ws.fileCtx.entry.is_dir" @click="ws.openFileAi(ws.fileCtx.entry)">AI 助手 · 分析文件…</ContextMenuItem>
+            <ContextMenuItem @click="ws.openFileAi(ws.fileCtx.entry)">AI 助手 · {{ws.fileCtx.entry.is_dir?'分析目录':'分析文件'}}…</ContextMenuItem>
             <ContextMenuItem danger @click="ws.fileCtx.making='delete'"><Trash2 :size="15" /> 删除</ContextMenuItem>
           </template>
         </template>

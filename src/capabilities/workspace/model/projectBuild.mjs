@@ -4,10 +4,15 @@ export function projectBuildCommands(entries,manifest,windows=false){
   const files=new Set(entries.filter(item=>!item.is_dir).map(item=>item.name));
   const commands=[];
   const add=(tool,command,detail)=>commands.push({tool,command,detail});
-  if(files.has("pom.xml"))add("Maven","mvn package","需要已安装 Maven 与适用 JDK；会运行项目配置");
+  if(files.has("pom.xml")){
+    const wrapper=windows?files.has("mvnw.cmd"):files.has("mvnw");
+    const executable=wrapper?(windows?".\\mvnw.cmd":"./mvnw"):"mvn";
+    for(const goal of ["package","test","clean","verify"])add("Maven",executable+" "+goal,"需要项目适用 JDK/Maven；执行前核对配置，clean 删除构建产物");
+  }
   if(files.has("build.gradle")||files.has("build.gradle.kts")){
     const wrapper=windows?files.has("gradlew.bat"):files.has("gradlew");
-    add("Gradle",wrapper?(windows?".\\gradlew.bat build":"./gradlew build"):"gradle build","需要项目适用的 Gradle/JDK；构建可能联网");
+    const executable=wrapper?(windows?".\\gradlew.bat":"./gradlew"):"gradle";
+    for(const goal of ["build","test","tasks","clean"])add("Gradle",executable+" "+goal,"需要项目适用的 Gradle/JDK；执行项目配置，clean 删除构建产物");
   }
   if(files.has("package.json")&&manifest&&typeof manifest==="object"){
     for(const name of ["build","test","lint","check"]){
