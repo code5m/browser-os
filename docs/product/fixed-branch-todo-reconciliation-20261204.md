@@ -294,3 +294,14 @@ PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白
 - [x] DBUX-15（P1 / 高 / 高）原生绑定源码：既有 `db_studio_call` 增 `execute_bound`，用户明确确认后只允许空闲会话的单条只读语句；沿用原始 SQL 分类、生产/权限门禁、原生连接 owner、只读事务和取消/超时/结果上限，内部事务回滚确认后返回结果。SQLite `params_from_iter`（匿名 `?` + 原生只读/数量检查）；MySQL 原生 prepare/exec_iter（`?`）；PostgreSQL 原生 prepare/query_raw（`$1...`，依据实际推断类型验证基础标量/NULL）。支持 1–64 项文本、i64、有限浮点、布尔和 NULL，参数总量 64 KiB、文本单项 16 KiB；i64 保留精确十进制，SQLite/MySQL 布尔按整数，PG 不支持类型拒绝，不插值、不允许参数模式写入，不扩展原生命令权限，不把结果中的值冒充脱敏。源码 [da35440](https://github.com/code5m/browser-os/commit/da3544006d14f3cc8a51a3a22c01f1101efaf1b7)。
 - [x] DBUX-15 前端审阅：当前/选中语句的「带参数运行」显示准确数据源和模板，手工增减类型和值，驱动最终核对数量，明确确认后发独立参数 DTO；编辑器、文档、数据源、事务或工作区页变化清除未发送参数，提交/取消清除输入，历史仅保留模板与参数模板标识，不保存值；旧原生版本不回退到字符串拼接。错误仅显示稳定参数校验码或脱敏提示。源码 [f4cbfc7](https://github.com/code5m/browser-os/commit/f4cbfc76b5641e214b19d8a8fb9468a86c83b216)。
 - [ ] DBUX-15 编译、SQLite/MySQL/PostgreSQL 隔离实际库、参数数量与类型、取消/超时/事务、键鼠、历史重开/导出、原生跨平台验收均 NOT_RUN。新增 Rust 与前端合成测试候选未运行；不宣称命名参数、复杂类型或跨平台真实连接已支持。原生连接适配器当前仍保留 Linux 限制。其他旧 P0/P1 功能缺口及 PERF/OS 验收仍保留。
+
+## 2026-12-05 构建日志专项后续：BUILD-04 / BUILD-07 / BUILD-08
+
+固定分支 `ci/browseros-v2-final-20261127`。本轮源码子项已交付，不重复派发；真实编译、测试、打包和性能验收仍 NOT_RUN。
+
+- [x] BUILD-04 分包策略：以 Rollup 实际静态依赖图、强连通分量和懒加载入口需求划分 Monaco 模块，480000 字节源代码分组目标，不拆循环分量、不强拉共享模块；生产 Vite 接入显式 manualChunks，生成产物阶段拒绝 Monaco 进入入口静态依赖及新增涉及 Monaco 分组的静态 chunk 循环。保留原 vendor 分类。[56596bc](https://github.com/code5m/browser-os/commit/56596bc59532bf82722423ca1caee4151d043deb)、[ee846dc](https://github.com/code5m/browser-os/commit/ee846dc5b733cca740aa8ebe19a688efdf7b33c4)。
+- [x] BUILD-07 局部 Rust dead_code：删除当前文件无调用的私有恢复辅助函数 present_hash/read_recovery_file，Unix 专用 Read 导入按平台编译；会话 flush 仅测试读取的 session_id、原始失败文字与跳过原因保留在 test cfg 中，生产仍保留原成功/失败/跳过分类、草稿变更对账、退出门禁和脱敏 DTO。[dc7365c](https://github.com/code5m/browser-os/commit/dc7365c0b63b444bce59984eb13a6529ea97f103)、[ab7c9bb](https://github.com/code5m/browser-os/commit/ab7c9bba1c504b968f86ba134961125e260dc2bb)。
+- [x] BUILD-08 构建参数及测量工具：Terser passes 8 调整为 4，仍使用 maxWorkers=1、原压缩选项、原质量与体积预算；新增 `npm run benchmark:frontend-build -- --rounds=3`，在同一干净 checkout 的隔离临时输出目录串行比较 legacy-8、split-8、split-4，记录 Vite 耗时中位数、实际输出字节、超 500 kB JS、Monaco 主图 chunk 清单与产物摘要，不覆盖 dist、不安装、不将失败当作测量。原有前端大小核验仍保留。图分组回归夹具已接入 check:coding-workbench。[4edd4f6](https://github.com/code5m/browser-os/commit/4edd4f62298e57880889518808024e81629dfff5)、[22da814](https://github.com/code5m/browser-os/commit/22da814d97121b2cba30bb9481ff1012262089dd)、[ecc700c](https://github.com/code5m/browser-os/commit/ecc700cebad645a2df00a7ac9e31f94de3feb855)。
+- [ ] BUILD-04/08 实际构建图及三组压缩产物、构建耗时、总字节预算、xterm 与其他 vendor 分组、Monaco 语言服务及真实 WebView 验收 NOT_RUN。480000 是分组启发值而非输出上限；单模块/循环分量可能仍大于 500 kB。基准仅测前端 Vite，排除 npm prebuild、Rust、安装、冷启动及 RSS；本轮没有耗时或提速数据。
+- [ ] BUILD-07 Windows/Linux 全量 cargo check、现有测试及剩余 native dead_code 调用图复核 NOT_RUN；未删除未证实无调用的原生公共/IPC/跨平台接口。
+- [ ] 本地 Desktop Commander 设备离线，无法执行用户机器构建。本轮没有启动 CI、测试、编译或安装；不得把源码提交记为 CODE_PASS、性能达标或零警告。真实结果若超原预算或出现运行回归须回调分组或压缩策略，不能抬高阈值。
