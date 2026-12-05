@@ -3,10 +3,12 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch} from 
 import {useDatabaseStore} from '../state/useDatabaseStore';
 import {buildResultView, truncateText} from '../../../utils/dbUi';
 import {decodeDbRows} from '../model/resultProjection.mjs';
-import {nextColumnOrder, sortResultRows, projectResultExport, describeGridValue, moveGridFocus, rovingCells, boundedGridPageSize, nextExpandedRows, rememberResultView, readResultView, restoreGridTabStop} from '../model/resultGrid.mjs';
+import {nextColumnOrder, sortResultRows, projectResultExport, describeGridValue, moveGridFocus, rovingCells, boundedGridPageSize, nextExpandedRows, rememberResultView, readResultView, restoreGridTabStop, pageSelectionState, updatePageSelection, fitGridColumnWidth} from '../model/resultGrid.mjs';
 import {exportRows, assertLosslessQueryExport} from '../model/studioSql.mjs';
 import {readDock, resizedOutput, writeDock, markdownResult} from '../model/ideaDock.mjs';
 import ColumnLayoutControls from './ColumnLayoutControls.vue';
+import GridPager from './GridPager.vue';
+import GridColumnResize from './GridColumnResize.vue';
 import {readColumnLayout,saveColumnLayout,gridColumns,gridColumnStyle} from '../model/columnLayout.mjs';
 
 const db = useDatabaseStore();
@@ -28,6 +30,7 @@ const sortOrder=ref<{column:number;descending:boolean}[]>([]);
 const pageSize=ref(50);
 const exportScope=ref<'matched'|'page'|'selected'>('matched');
 const includeHidden=ref(false);
+const exportOptions=ref(false);
 const selectedRows=ref<Set<number>>(new Set());
 const expandedResultRows=ref<Set<number>>(new Set());
 function toggleResultTree(row:unknown[],event:Event){
@@ -86,6 +89,12 @@ const rows=computed(()=>{
 const effectivePageSize=computed(()=>boundedGridPageSize(pageSize.value,view.value?.columns.length||1));
 const displayed=computed(()=>rows.value.slice(page.value*effectivePageSize.value,(page.value+1)*effectivePageSize.value));
 const rowIndices=computed(()=>new Map(rawRows.value.map((row,index)=>[row,index])));
+const pageKeys=computed(()=>displayed.value.map(row=>rowIndices.value.get(row)).filter((key):key is number=>key!==undefined));
+const pageSelection=computed(()=>pageSelectionState(selectedRows.value,pageKeys.value));
+function selectPage(checked:boolean){selectedRows.value=updatePageSelection(selectedRows.value,pageKeys.value,checked);}
+function resizeColumn(index:number,width:number){if(!view.value||index<0||index>=view.value.columns.length)return;const widths=[...columnLayout.value.widths];widths[index]=width;applyLayout({...columnLayout.value,widths});}
+function fitColumn(index:number){if(view.value)resizeColumn(index,fitGridColumnWidth(view.value.columns[index],rawRows.value.slice(0,64).map(row=>row[index])));}
+function focusGridCell(event:MouseEvent){if(event.target===event.currentTarget)(event.currentTarget as HTMLElement).focus();}
 const recordRow=computed(()=>recordIndex.value===null?null:rawRows.value[recordIndex.value]??null);
 function showRecord(row:unknown[]){recordIndex.value=rowIndices.value.get(row as any)??null;valueEditor.value=null;}
 function rowSelected(row:unknown[]){const index=rowIndices.value.get(row as any);return index!==undefined&&selectedRows.value.has(index);}
@@ -240,7 +249,7 @@ function openCell(name:string,value:unknown,origin?:Event){
   void nextTick(()=>valueText.value?.focus());
 }
 function closeCell(){const target=valueOrigin;valueEditor.value=null;valueOrigin=null;void nextTick(()=>{if(target?.isConnected)target.focus();});}
-function resultCellKey(event:KeyboardEvent,name:string,value:unknown){if(moveGridFocus(event))return;if(event.target===event.currentTarget&&event.key==='Enter'&&!event.isComposing){event.preventDefault();event.stopPropagation();openCell(name,value,event);}}
+function resultCellKey(event:KeyboardEvent,name:string,value:unknown){if(moveGridFocus(event))return;if(event.target===event.currentTarget&&['Enter','F2'].includes(event.key)&&!event.isComposing&&!event.ctrlKey&&!event.altKey&&!event.metaKey){event.preventDefault();event.stopPropagation();openCell(name,value,event);}}
 onMounted(()=>emit('maximize',resultMaximized.value));
 onBeforeUnmount(()=>{captureResultView(db.activeDocument,raw.value);outputDisposed=true;++outputGeneration;++copyGeneration;clearOutputDrag();emit('maximize',false);});
 </script>
@@ -267,6 +276,15 @@ onBeforeUnmount(()=>{captureResultView(db.activeDocument,raw.value);outputDispos
     <div v-if="resultOpen" class="ide-output-body">
       <section v-if="sourceOpen&&view" class="db-result-source" aria-label="本次结果的 SQL 来源"><strong>本次会话 · 实际执行语句</strong><pre v-if="db.resultSqlSource">{{db.resultSqlSource}}</pre><p v-else>此结果没有可验证的语句来源，不猜测或使用当前编辑器草稿。</p><small>只读查看，不自动执行、复制或持久化 SQL。</small></section>
       <nav class="db-result-toolbar" aria-label="数据结果操作">
+        <button type="button" :aria-expanded="exportOptions" @click="exportOptions=!exportOptions" title="选择数据导出格式与范围">{{exportFormat.toUpperCase()}} · 导出设置</button>
+        <span v-if="view" class="output-status">{{exportSourceRows.length}} 行 × {{exportIndices.length}} 列 · {{includeHidden?'含隐藏列':'可见列'}} · {{exportScope==='page'?'当前页':exportScope==='selected'?'勾选行':'已读匹配结果'}}</span>
+        <button type="button" :disabled="copyBusy||!view||!exportIndices.length||(exportScope==='selected'&&!exportSourceRows.length)" @click="copyData">{{copyBusy?'复制中…':'复制'}}</button>
+        <button type="button" :disabled="!view||!exportIndices.length||(exportScope==='selected'&&!exportSourceRows.length)" @click="downloadData">导出</button>
+        <span class="output-divider"></span>
+        <button v-for="mode in (['table','tree','text'] as const)" :key="mode" type="button" :aria-pressed="resultViewMode===mode" @click="resultViewMode=mode">{{mode==='table'?'Table':mode==='tree'?'Tree':'Text'}}</button>
+        <button type="button" :disabled="resultViewMode!=='table'||!view" :aria-pressed="transposed" title="交换字段和记录的方向" @click="transposed=!transposed">⇄ 转置</button>
+        <ColumnLayoutControls v-if="view" :names="view.columns" :model-value="columnLayout" @update:model-value="applyLayout" @locate="locateColumn"/>
+        <div v-show="exportOptions" class="grid-extract-options" aria-label="数据导出设置">
         <label>Data Extractors
           <select v-model="exportFormat" class="db-result-extractors" aria-label="数据导出器">
             <option value="csv">CSV</option><option value="tsv">TSV</option><option value="json">JSON</option>
@@ -276,17 +294,16 @@ onBeforeUnmount(()=>{captureResultView(db.activeDocument,raw.value);outputDispos
         <label v-if="view">导出范围 <select v-model="exportScope" aria-label="导出行范围"><option value="matched">已加载匹配结果</option><option value="page">当前页</option><option value="selected">勾选行</option></select></label>
         <label v-if="view"><input v-model="includeHidden" type="checkbox"/>包含隐藏列（显式选择）</label>
         <span v-if="view" class="output-status">复制／导出：{{exportSourceRows.length}} 行 × {{exportIndices.length}} 列；{{includeHidden?'含隐藏列':'仅可见列'}}；不是全库。列按原字段顺序导出；JSON 保留 NULL；Markdown 为展示格式。</span>
-        <button type="button" :disabled="copyBusy||!view||!exportIndices.length||(exportScope==='selected'&&!exportSourceRows.length)" @click="copyData">{{copyBusy?'复制中…':'复制'}}</button>
-        <button type="button" :disabled="!view||!exportIndices.length||(exportScope==='selected'&&!exportSourceRows.length)" @click="downloadData">导出</button>
-        <span class="output-divider"></span>
-        <button v-for="mode in (['table','tree','text'] as const)" :key="mode" type="button" :aria-pressed="resultViewMode===mode" @click="resultViewMode=mode">{{mode==='table'?'Table':mode==='tree'?'Tree':'Text'}}</button>
-        <button type="button" :disabled="resultViewMode!=='table'||!view" :aria-pressed="transposed" title="交换字段和记录的方向" @click="transposed=!transposed">⇄ 转置</button>
-        <ColumnLayoutControls v-if="view" :names="view.columns" :model-value="columnLayout" @update:model-value="applyLayout" @locate="locateColumn"/>
-        <span v-if="view" class="output-status">本地筛选／排序：仅已读取 {{rawRows.length}} 行</span>
+
+        </div>
+        <div class="grid-filter-bar">
+        <strong v-if="view" class="output-status">本地筛选／排序：仅已读取 {{rawRows.length}} 行</strong>
         <select v-if="view" v-model.number="filterColumn" aria-label="本地筛选字段"><option :value="-1">所有列</option><option v-for="(column,index) in view.columns" :key="index" :value="index">{{column}}（第 {{index+1}} 列）</option></select>
         <input v-model="filter" type="search" class="db-output-filter" aria-label="本地筛选已读取结果" placeholder="仅筛选已读取行…" />
         <span v-if="view" class="output-status">普通点击单列排序；Shift+点击追加，最多 8 列</span>
         <button v-for="(item,index) in sortOrder" :key="item.column" type="button" @click="removeSort(item.column)" :aria-label="'移除排序 '+view?.columns[item.column]">{{index+1}} {{view?.columns[item.column]}} {{item.descending?'DESC':'ASC'}} ×</button>
+        <button v-if="filter||filterColumn!==-1" type="button" @click="filter='';filterColumn=-1">清除筛选</button>
+        </div>
       </nav>
       <p v-if="view&&filter&&rows.length===0" class="output-note" role="status">当前已读取 {{rawRows.length}} 行无匹配；这不代表整个数据库无匹配。</p>
       <p v-if="notice" class="output-note" role="status">{{notice}}</p>
@@ -299,8 +316,8 @@ onBeforeUnmount(()=>{captureResultView(db.activeDocument,raw.value);outputDispos
         <p v-if="nativeIncomplete" class="output-note">当前结果可能不完整。需要更多数据时，请缩小只读查询范围并手动重新执行；本面板不会自动发起查询。</p>
         <div v-if="resultViewMode==='table'" v-roving-cells class="db-result-scroller">
           <table v-if="!transposed" class="db-result-table db-layout-grid">
-            <thead><tr><th class="db-row-number"># / 选择</th><th v-for="column in visibleColumns" :key="column.index" :data-column-index="column.index" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column,true)"><button type="button" @click="sort(column.index,$event.shiftKey)">{{column.name}}{{sortLabel(column.index)}}</button></th></tr></thead>
-            <tbody><tr v-for="(row,index) in displayed" :key="rowIndices.get(row)"><th class="db-row-number"><input type="checkbox" :checked="rowSelected(row)" :aria-label="'选择第 '+(page*effectivePageSize+index+1)+' 行'" @change="toggleRow(row)"/> <button type="button" :aria-label="'查看记录 '+(page*effectivePageSize+index+1)" @click="showRecord(row)">{{page*effectivePageSize+index+1}}</button></th><td v-for="column in visibleColumns" :key="column.index" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify([rowIndices.get(row),column.index])" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column)" :title="String(row[column.index]??'')" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
+            <thead><tr><th class="db-row-number"><input type="checkbox" :checked="pageSelection.all" :indeterminate.prop="pageSelection.partial" :disabled="!pageKeys.length" aria-label="选择当前显示页全部行" title="仅选择当前页" @change="selectPage(($event.target as HTMLInputElement).checked)"/> #</th><th v-for="column in visibleColumns" :key="column.index" :data-column-index="column.index" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column,true)"><div class="grid-column-heading"><button type="button" :title="column.name+' · 第 '+(column.index+1)+' 列'" @click="sort(column.index,$event.shiftKey)">{{column.name}}{{sortLabel(column.index)}}</button><GridColumnResize :key="column.index" :name="column.name+'（第 '+(column.index+1)+' 列）'" :width="column.width" @resize="resizeColumn(column.index,$event)" @fit="fitColumn(column.index)"/></div></th></tr></thead>
+            <tbody><tr v-for="(row,index) in displayed" :key="rowIndices.get(row)" :class="{'grid-row-selected':rowSelected(row)}"><th class="db-row-number"><input type="checkbox" :checked="rowSelected(row)" :aria-label="'选择第 '+(page*effectivePageSize+index+1)+' 行'" @change="toggleRow(row)"/> <button type="button" :aria-label="'查看记录 '+(page*effectivePageSize+index+1)" @click="showRecord(row)">{{page*effectivePageSize+index+1}}</button></th><td v-for="column in visibleColumns" :key="column.index" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify([rowIndices.get(row),column.index])" :class="{'db-pinned':column.pinned,'grid-null':row[column.index]==null}" :style="gridColumnStyle(column)" :title="row[column.index]==null?'NULL':row[column.index]===''?'空字符串':String(row[column.index]).slice(0,1000)" @click="focusGridCell" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
           </table>
           <table v-else class="db-result-table db-transposed">
             <thead><tr><th>字段 / 行</th><th v-for="(row,index) in displayed" :key="index"><button type="button" @click="showRecord(row)" :aria-label="'查看记录 '+(page*effectivePageSize+index+1)">{{page*effectivePageSize+index+1}}</button></th></tr></thead>
@@ -311,14 +328,9 @@ onBeforeUnmount(()=>{captureResultView(db.activeDocument,raw.value);outputDispos
           <details v-for="(row,index) in displayed" :key="rowIndices.get(row)" :open="expandedResultRows.has(rowIndices.get(row)??-1)" @toggle="toggleResultTree(row,$event)"><summary>▦ Row {{page*effectivePageSize+index+1}}</summary><dl v-if="expandedResultRows.has(rowIndices.get(row)??-1)"><div v-for="column in visibleColumns" :key="column.index"><dt>{{column.name}}</dt><dd tabindex="0" @keydown.enter.prevent="openCell(column.name,row[column.index],$event)" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</dd></div></dl></details>
         </div>
         <pre v-else class="db-result-text">{{textPreview}}</pre>
-        <footer class="db-result-footer">
-          <span>已读取 {{rawRows.length}} 行 · 匹配 {{rows.length}} 行 · 已选 {{selectedRows.size}} 行；仅本地。</span>
-          <label>每页 <select v-model.number="pageSize" aria-label="结果每页行数"><option :value="25">25</option><option :value="50">50</option><option :value="100">100</option></select></label>
-          <span v-if="effectivePageSize<pageSize">宽表保护：实际每页 {{effectivePageSize}} 行（最多约 4096 个数据格）</span><button type="button" :disabled="!selectedRows.size" @click="selectedRows=new Set()">清除选区</button>
-          <button type="button" :disabled="page===0" @click="page--">上一页</button>
-          <span>{{page+1}} / {{Math.max(1,Math.ceil(rows.length/effectivePageSize))}}</span>
-          <button type="button" :disabled="(page+1)*effectivePageSize>=rows.length" @click="page++">下一页</button>
-        </footer>
+        <GridPager :page="page" :total="rows.length" :size="pageSize" :effective-size="effectivePageSize" scope="已读匹配结果" @page="page=$event" @size="pageSize=$event">
+          <span>已读取 {{rawRows.length}} 行 · 已选 {{selectedRows.size}} 行</span><button type="button" class="grid-clear-selection" :disabled="!selectedRows.size" @click="selectedRows=new Set()">清除选区</button>
+        </GridPager>
       </div>
       <p v-else class="db-no-result">尚无查询结果。执行只读 SQL 后，这里显示真实结果；不会创建演示记录。</p>
       <details class="db-output-sessions"><summary>任务 / 会话信息</summary>
@@ -412,4 +424,11 @@ onBeforeUnmount(()=>{captureResultView(db.activeDocument,raw.value);outputDispos
 
 <style scoped>
 .record-field{display:grid;grid-template-columns:minmax(80px,1fr) minmax(0,2fr);gap:8px;align-items:start;padding:3px 0}.record-field dd{margin:0;min-width:0}.record-field button{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}.db-value-panel dl{max-height:180px;overflow:auto}
+</style>
+
+<style scoped>
+.db-result-dock{--grid-line:#364256;--grid-toolbar:#232c3a;--grid-text:#d6dfeb;--grid-muted:#a5b5ca;--grid-hover:#34475e;--grid-accent:#72acff}
+.grid-filter-bar,.grid-extract-options{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:4px 0;flex-basis:100%;border-top:1px solid var(--grid-line)}
+.grid-filter-bar .db-output-filter{flex:1 1 150px;max-width:none;min-width:80px;margin-left:0}.grid-column-heading{position:relative;min-height:22px;padding-right:10px;display:flex;align-items:center}.grid-column-heading>button:first-child{overflow:hidden;text-overflow:ellipsis;min-width:0;text-align:left}
+.db-result-table th,.db-result-table td{height:25px;padding:3px 7px;box-sizing:border-box;line-height:1.45}.db-result-table tbody tr:nth-child(even):not(.grid-row-selected) td:not(.db-pinned){background:#1c2533}.db-result-table tbody .grid-row-selected td,.db-result-table tbody .grid-row-selected th{background:#293e5c;color:#e4edfa}.db-result-table td.grid-null{color:#9baabf;font-style:italic}.db-result-table td:focus-visible{background:#36577f!important;outline:2px solid var(--grid-accent);outline-offset:-2px}.db-row-number input{margin:0 3px 0 0;vertical-align:middle}.grid-clear-selection{background:transparent;border:1px solid var(--grid-line);border-radius:3px;color:inherit;font:inherit;padding:2px 5px}.grid-clear-selection:disabled{opacity:.35}
 </style>

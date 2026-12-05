@@ -86,6 +86,19 @@ export function tableChanges(document) {
   if (result.length > 100 || size(JSON.stringify(result)) > 4 * 1024 * 1024) throw new Error('DB_TABLE_CHANGE_LIMIT');
   return result;
 }
+// Validate the complete prospective draft before changing deletion marks.
+// The selected keys refer only to originals from the current native batch.
+export function selectedDeleteDraft(document,keys,remove){
+  if(!document?.page||!Array.isArray(document.page.rows)||!keys.length)throw new Error('DB_TABLE_SELECTION_INVALID');
+  const known=new Map(document.page.rows.map(row=>[String(row.row_id),row.row_id]));
+  const requested=[...new Set(keys.map(String))];
+  if(requested.some(key=>!known.has(key)))throw new Error('DB_TABLE_SELECTION_INVALID');
+  const removed=new Set(document.removed);
+  for(const key of requested){const id=known.get(key);if(remove)removed.add(id);else removed.delete(id);}
+  const next=[...removed];
+  tableChanges({...document,removed:next});
+  return next;
+}
 export function dirtyTable(document) {
   return !!document && (document.cell !== null || document.ticket !== null || tableChanges(document).length !== 0);
 }

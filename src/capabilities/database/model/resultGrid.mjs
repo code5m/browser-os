@@ -178,3 +178,37 @@ export function nextExpandedRows(current,key,expanded){
   if(current.has(key)===expanded)return current;
   const next=new Set(current);if(expanded)next.add(key);else next.delete(key);return next;
 }
+
+
+// All page selection operations accept only the visible, supplied row IDs.
+export function pageSelectionState(selected,keys){
+  const ids=[...new Set(keys)];
+  const count=ids.filter(key=>selected.has(key)).length;
+  return {all:ids.length>0&&count===ids.length,partial:count>0&&count<ids.length,count};
+}
+export function updatePageSelection(selected,keys,checked){
+  const next=new Set(selected);
+  for(const key of keys){if(checked)next.add(key);else next.delete(key);}
+  return next;
+}
+export function gridPageBounds(total,size,requested){
+  total=Number.isSafeInteger(total)&&total>=0?total:0;
+  size=Number.isSafeInteger(size)&&size>0?size:1;
+  const count=Math.max(1,Math.ceil(total/size));
+  const page=Math.min(count-1,Math.max(0,Number.isFinite(requested)?Math.floor(requested):0));
+  return {page,count,start:total?page*size+1:0,end:Math.min(total,(page+1)*size)};
+}
+export function clampGridColumnWidth(value){
+  return Number.isFinite(value)?Math.max(72,Math.min(480,Math.round(value))):144;
+}
+export function fitGridColumnWidth(name,values){
+  const widthOf=value=>{
+    let max=0,current=0;
+    for(const ch of String(value??'NULL').slice(0,96)){
+      if(ch==='\r'||ch==='\n'){max=Math.max(max,current);current=0;}
+      else current+=ch.codePointAt(0)>255?14:7.5;
+    }
+    return Math.max(max,current);
+  };
+  return clampGridColumnWidth(Math.max(widthOf(name)+44,...values.slice(0,64).map(value=>widthOf(value)+26)));
+}

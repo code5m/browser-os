@@ -206,3 +206,25 @@ const {parseBoundParameters}=await import('../src/capabilities/database/model/bo
 const rawBound="x'); DROP TABLE fixture; --";
 assert.deepEqual(parseBoundParameters([{kind:'text',value:rawBound},{kind:'i64',value:'9223372036854775807'},{kind:'bool',value:'false'},{kind:'null',value:'unused'},{kind:'f64',value:'2.5'}]),[{kind:'text',value:rawBound},{kind:'i64',value:'9223372036854775807'},{kind:'bool',value:false},{kind:'null'},{kind:'f64',value:2.5}]);
 for(const invalid of [[{kind:'i64',value:'9223372036854775808'}],[{kind:'f64',value:'Infinity'}],[{kind:'bool',value:'1'}],[],[{kind:'text',value:'x'.repeat(16385)}],Array(65).fill({kind:'null',value:''})])assert.throws(()=>parseBoundParameters(invalid));
+
+
+// Shared DataGrid: selections remain scoped to supplied page/row IDs and
+// a rejected prospective deletion must leave all existing draft data intact.
+const {pageSelectionState,updatePageSelection,gridPageBounds,fitGridColumnWidth,clampGridColumnWidth}=await import('../src/capabilities/database/model/resultGrid.mjs');
+const {selectedDeleteDraft}=await import('../src/capabilities/database/model/studioTable.mjs');
+const gridPicked=new Set([99,1]);
+assert.deepEqual(pageSelectionState(gridPicked,[1,2]),{all:false,partial:true,count:1});
+const gridFull=updatePageSelection(gridPicked,[1,2],true);
+assert.deepEqual([...gridFull],[99,1,2]);assert.deepEqual([...gridPicked],[99,1]);
+assert.deepEqual(pageSelectionState(gridFull,[1,2]),{all:true,partial:false,count:2});
+assert.deepEqual([...updatePageSelection(gridFull,[1,2],false)],[99]);
+assert.deepEqual(gridPageBounds(0,25,9),{page:0,count:1,start:0,end:0});
+assert.deepEqual(gridPageBounds(51,25,9),{page:2,count:3,start:51,end:51});
+assert.equal(clampGridColumnWidth(900),480);assert.equal(clampGridColumnWidth(10),72);
+assert.equal(fitGridColumnWidth('name',['x'.repeat(300)]),480);assert.equal(fitGridColumnWidth('a',[]),72);
+const gridDeletionFixture={page:{table:{columns:[{name:'id'}]},rows:[{row_id:'a',values:['1']},{row_id:'b',values:['2']}]},edits:{},removed:[],inserts:[]};
+assert.deepEqual(selectedDeleteDraft(gridDeletionFixture,['a','a','b'],true),['a','b']);
+assert.deepEqual(gridDeletionFixture.removed,[]);
+assert.deepEqual(selectedDeleteDraft({...gridDeletionFixture,removed:['a','b']},['a'],false),['b']);
+assert.throws(()=>selectedDeleteDraft(gridDeletionFixture,['unloaded'],true),/DB_TABLE_SELECTION_INVALID/);
+assert.throws(()=>selectedDeleteDraft({...gridDeletionFixture,inserts:Array.from({length:100},()=>({values:{id:'3'}}))},['a'],true),/DB_TABLE_CHANGE_LIMIT/);
