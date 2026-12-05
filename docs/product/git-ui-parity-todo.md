@@ -262,3 +262,8 @@ Git Log：筛选与提交表 → 改动文件 → Diff / 提交详情
 
 - [x] FCTX-07 Git 入口子项：准确文件/目录范围、分支意图与原生仓库相对路径核对；显式退出文件/目录范围后才显示整个仓库历史。[e9ccf60](https://github.com/code5m/browser-os/commit/e9ccf60959f853297c6f7d7704b112302e29311f)。
 - [ ] Windows/Linux 真仓库、快速切换、历史改名分页及独立 GUI 验收 NOT_RUN；没有改变 GITUX-02 原生 Rebase 剩余范围。
+
+## 2026-12-05 17:40 北京 · 文件树发来的历史意图不应被读取忙碌吞掉（dot）
+
+- [ ] **FCTX-07 / GITUX-12 补验收 · P1 建议 · 交互 / UI · 重要性高 · 难度中。** [IDEA 的文件和目录历史](https://www.jetbrains.com/help/idea/investigate-changes.html)会按明确对象打开历史；这里借鉴目标可辨认，不要求复制多标签布局。[Rebased](https://github.com/DetachHead/rebased)仅作为 Log 工作台参考，未验证相同入口。BrowserOS 已有文件／目录历史与分支入口，不重复立项；[父视图传入序号](https://github.com/code5m/browser-os/blob/1b20ec01b0259d00dbfecef0f34a0ca7001ff926/src/capabilities/git/ui/GitHistory.vue#L3-L9)，但[接收分支](https://github.com/code5m/browser-os/blob/1b20ec01b0259d00dbfecef0f34a0ca7001ff926/src/capabilities/git/ui/GitStudio.vue#L890-L909)只观察模式、类型与序号，读取中、有预览或写入中直接返回。忙碌结束本身不触发该观察器；同一路径／同仓且不重新挂载时，源码上不能保证最后一次请求得到处理或明确拒绝。这是尚未实机复现的风险，不是已确认的故障。
+  - **验收（NOT_RUN）：** 用同仓合成数据将 A 文件历史读取人为延迟；期间对同一路径依次提出「分支」再「文件历史」，最新意图必须有明确反馈：安全时按最新一次进入，或明确说明未打开并提供手动重试；不能静默停在旧请求、悄悄扩大到全仓或让迟到 A 覆盖新视图。另用目录历史、预览未取消、写入中与换仓重复检验；旧意图不得跨仓，也不能取消审批、执行 Git 写入或强制重试。核对范围标签、键盘焦点和关闭后的返回位置。执行／独立复核待定。
