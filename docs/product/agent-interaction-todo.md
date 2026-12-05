@@ -132,3 +132,8 @@
 - [x] AGUX-19 DOCX 文本子项（P1 / 中 / 高）：用户显式选择最多 2 MiB 的 .docx 文件；只在内存读取 ZIP 的 word/document.xml，校验目录、本地头、CRC、解压上限 256 KiB，禁止 DTD/实体；只提取正文段落与表格中的段落文本，正文超过 8 KiB 明确拒绝；不发送原文件、图片、链接或宏，不自动上传。压缩 DOCX 依赖客户端 DecompressionStream deflate-raw；不支持的客户端明确提示另存文本，未承诺跨平台通过。图片、PDF、其他 Office 格式仍开放。
 - [x] AGUX-24/25 追加复核：受控命令输出绑定启动时会话，切换不额外销毁命令面板、不允许跨会话加入旧输出；编码输入框显示最终请求字节数；只有已确认处理状态且原草稿/上下文仍精确匹配才清理本轮数据，失败、中断、取消保留。普通聊天指令和回答要求在历史读取时禁用，计算包含附件的总预算。
 - [ ] DOCX 存储 ZIP、CRC、截断、超限、DTD 拒绝回归夹具已新增，NOT_RUN；真实压缩 DOCX、XML 正文、跨平台浏览器兼容、源消息与回执核对待实测。
+
+## 2026-12-05 22:10 北京 · 移除附件后继续用键盘整理草稿（dot）
+
+- [ ] **AGUX-24/25 补验收 · P1 建议 · 交互 / 无障碍 · 重要性中 · 难度低。** [ChatGPT 文件帮助](https://help.openai.com/en/articles/8555545-file-uploads-faq)只作聊天输入处管理附件的产品参考，未实测竞品移除焦点；按 [WAI 键盘焦点指南](https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/)核对移除控件之后的连续操作。BrowserOS [普通对话附件列表](https://github.com/code5m/browser-os/blob/9587c41cdd2b7051336baa422608c2fe64312b12/src/capabilities/agent/ui/GeneralChatPanel.vue#L315-L319)与[编码对话上下文列表](https://github.com/code5m/browser-os/blob/9587c41cdd2b7051336baa422608c2fe64312b12/src/capabilities/agent/ui/CodingWorkbench.vue#L949-L958)均按数组序号复用节点、用文件名生成移除按钮名称，点击仅执行 `splice`。同名项无法仅凭移除按钮名称区分；删除最后一项没有显式焦点落点。源码静态核对，不推定所有 WebView 的实际行为；不重复建设附件解析或多模态。
+  - **验收（NOT_RUN）：** 普通和编码对话各加入来自两个目录、同名但正文不同的纯文本，再加一份异名文件；用 Tab 定位及 Enter/Space 移除第一项、中间项、最后一项。需要能区分同名项（例如序号或可识别的标签，不展示本机绝对路径），只删目标；焦点优先到后一个移除按钮，其次前一个，没有剩余则到输入框或添加按钮，读屏可获知哪项被移除。不发送、不自动重新读取，不改另一个会话的草稿；并检查正在切换会话时不把焦点抢回旧对话。执行／独立复核待定。
