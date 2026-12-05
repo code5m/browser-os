@@ -8,7 +8,7 @@ import { useLayoutStore } from '../../stores/useLayoutStore'
 import { useWorkbenchStore } from '../../capabilities/workbench/public'
 import { useBrowserStore } from '../../capabilities/browser/public'
 import { useGridStore } from '../../capabilities/grid/public'
-import { layoutPositions } from '../../utils/graphUi'
+import { layoutPositions, layoutVaultPositions } from '../../utils/graphUi'
 import { requestedVaultDirectory, finishVaultDirectory, reportVaultDirectory } from '../../composables/vaultNavigation'
 import { redactSecrets } from '../../utils/redact'
 import { contributionRegistry, type ContributionRegistry } from '../contribution/registry'
@@ -99,7 +99,7 @@ export function createLegacyHostAdapters(
       openExternal:url=>services.require<typeof bridge>('bridge').openSource(url),
       revealResource:(root,path)=>services.require<typeof bridge>('bridge').revealPath(joinDocumentPath(root,path)),
     },
-    graphLayout: { layoutGraph: (nodes, edges) => services.require<(nodes: unknown[], edges: unknown[]) => unknown>('graph-layout')(nodes as any, edges as any) },
+    graphLayout: { layoutGraph: (nodes, edges, focus) => layoutVaultPositions(nodes,edges,focus) },
   }
   const vault = createVaultCapability(vaultPorts)
   vault.vaultCapability.lifecycle.onActivate = () => contributions.registerContribution(vaultContribution as any)

@@ -45,7 +45,7 @@ export interface VaultShellPort {
 
 /** 图布局投影：把 Vault 局部笔记图节点/边投影为坐标（算法由 Host 提供，Vault 不复制 graphUi）。 */
 export interface VaultGraphLayoutPort {
-  layoutGraph(nodes: GraphNodeLike[], edges: GraphEdgeLike[]): GraphPointLike[];
+  layoutGraph(nodes: GraphNodeLike[], edges: GraphEdgeLike[], focus?:string): GraphPointLike[];
 }
 
 export interface GraphNodeLike {

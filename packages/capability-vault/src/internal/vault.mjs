@@ -81,6 +81,7 @@ function* linkTokens(text){
       const target=rawTarget.trim();if(!target||target.length>512)continue;
       const local=m[0].indexOf(wiki?'[[':'](')+2+(wiki?0:m[2].startsWith('<')?1:0);
       const start=row.offset+m.index+local+rawTarget.indexOf(target);
+      if(text.slice(start,start+target.length)!==target)continue;
       yield {target,line:row.line,wiki,embedded:m[0].startsWith('!'),start,end:start+target.length};
     }
   }
@@ -96,7 +97,7 @@ function extractLinks(text){
 }
 export function noteLinks(text){return extractLinks(text).items.map(item=>item.target);}
 function isNoteTarget(item,file){return file!==null&&!ASSET_EXT.test(file)&&(item.wiki||!!file&&/\.md$/i.test(file));}
-export function noteMetadata(text){
+export function noteMetadata(text,extracted=extractLinks(text)){
   const tags=new Set(),properties=[],aliases=new Set(),attachments=new Map(),headings=[];
   const lines=text.split(/\r?\n/);let frontEnd=-1;
   if(lines[0]?.trim()==='---'){
@@ -126,7 +127,7 @@ export function noteMetadata(text){
     const h=/^(#{1,6})\s+(.{1,200})$/.exec(row.visible);
     if(h&&headings.length<100)headings.push({level:h[1].length,title:h[2].trim(),line:row.line});
   }
-  for(const item of extractLinks(text).items){
+  for(const item of extracted.items){
     const file=targetFile(item.target);
     if(file&&ASSET_EXT.test(file)&&attachments.size<128)attachments.set(item.target,{target:item.target,line:item.line,embedded:item.embedded});
   }
@@ -165,14 +166,21 @@ export function planNoteRename(notes,source,newName){
   return {source,destination,newName,sourceText:old.text,changes,conflicts};
 }
 
+// Cache by immutable note object; only the changed note is parsed again on a save.
+const parsedNotes=new WeakMap();
+function parsedNote(note){
+  const cached=parsedNotes.get(note);if(cached?.text===note.text)return cached;
+  const extracted=extractLinks(note.text),metadata=noteMetadata(note.text,extracted);
+  const result={text:note.text,extracted,metadata};parsedNotes.set(note,result);return result;
+}
 // Derived, bounded relation index; Markdown remains the source of truth.
 export function buildVaultProjection(notes,limit=5000){
   const index=pathIndex(notes.map(note=>note.path));
   const edges=[],outgoing=new Map(),incoming=new Map(),unresolved=new Map(),degree=new Map(),metadata=new Map();
   let truncated=false,hasLinks=false,unresolvedCount=0;
   for(const note of notes){
-    const extracted=extractLinks(note.text);truncated ||= extracted.limited;
-    metadata.set(note.path,noteMetadata(note.text));
+    const parsed=parsedNote(note),extracted=parsed.extracted;truncated ||= extracted.limited;
+    metadata.set(note.path,parsed.metadata);
     const seen=new Set();
     for(const item of extracted.items){
       const file=targetFile(item.target);

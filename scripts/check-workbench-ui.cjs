@@ -34,6 +34,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
   await page.getByRole('button',{name:'全库',exact:true}).click();
   assert.ok(await page.locator('.vault-graph circle').count()>=2);
   await page.getByRole('button',{name:'编辑 / 预览',exact:true}).click();
+  const lightweight=page.getByRole('button',{name:'轻量编辑',exact:true});if(await lightweight.count())await lightweight.click();
   await page.getByLabel('Markdown 笔记编辑器').fill('# Draft\n\n[[Home]]');
   await page.getByRole('button',{name:'关闭 notes/Plan.md',exact:true}).click();
   assert.equal(await page.getByLabel('Markdown 笔记编辑器').inputValue(),'# Draft\n\n[[Home]]');

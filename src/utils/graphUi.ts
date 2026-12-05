@@ -516,3 +516,29 @@ export function normalizeGraphQueryRequest(req: GraphQueryRequest): {
     request_id: req.request_id ?? newGraphRequestId(),
   };
 }
+
+// Deterministic, bounded layout for the Vault projection, kept with the
+// shared graph layout owner. Centered local hops / separated global clusters.
+export function layoutVaultPositions(nodes:{id:string}[],edges:{from:string;to:string}[],focus?:string):LayoutPoint[]{
+  const ids=new Set(nodes.map(n=>n.id)),adj=new Map<string,Set<string>>();
+  for(const id of ids)adj.set(id,new Set());
+  for(const e of edges){if(ids.has(e.from)&&ids.has(e.to)){adj.get(e.from)!.add(e.to);adj.get(e.to)!.add(e.from);}}
+  const seen=new Set<string>(),result:LayoutPoint[]=[];
+  if(focus&&ids.has(focus)){
+    const queue=[focus],depth=new Map([[focus,0]]),layers=new Map<number,string[]>();
+    seen.add(focus);
+    for(let i=0;i<queue.length;i++){const id=queue[i],d=depth.get(id)!;const layer=layers.get(d)||[];layer.push(id);layers.set(d,layer);for(const next of adj.get(id)||[]){if(!seen.has(next)){seen.add(next);depth.set(next,d+1);queue.push(next);}}}
+    let radius=0;for(const [d,layer] of layers){if(d===0){result.push({id:focus,x:0,y:0});continue;}radius=Math.max(radius+130,layer.length*28/(2*Math.PI));layer.forEach((id,i)=>{const angle=i/layer.length*Math.PI*2;result.push({id,x:Math.cos(angle)*radius,y:Math.sin(angle)*radius});});}
+    const rest=[...ids].filter(id=>!seen.has(id));rest.forEach((id,i)=>result.push({id,x:radius+150+(i%5)*100,y:Math.floor(i/5)*100}));return result;
+  }
+  const components:string[][]=[];
+  for(const id of ids){if(seen.has(id))continue;const queue=[id];seen.add(id);for(let i=0;i<queue.length;i++)for(const next of adj.get(queue[i])||[]){if(!seen.has(next)){seen.add(next);queue.push(next);}}components.push(queue);}
+  components.sort((a,b)=>b.length-a.length);
+  const cols=Math.max(1,Math.ceil(Math.sqrt(components.length)));let x=0,y=0,rowHeight=0;
+  components.forEach((group,i)=>{if(i%cols===0&&i){x=0;y+=rowHeight+90;rowHeight=0;}
+    const radius=group.length===1?25:Math.max(90,group.length*32/(2*Math.PI));
+    group.sort((a,b)=>(adj.get(b)?.size||0)-(adj.get(a)?.size||0)||a.localeCompare(b));
+    group.forEach((id,j)=>{const angle=j/group.length*Math.PI*2;result.push({id,x:x+radius+(group.length===1?0:Math.cos(angle)*radius),y:y+radius+(group.length===1?0:Math.sin(angle)*radius)});});
+    x+=radius*2+90;rowHeight=Math.max(rowHeight,radius*2);
+  });return result;
+}
