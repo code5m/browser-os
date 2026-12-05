@@ -190,3 +190,10 @@ assert.equal(pinned.raw.rows[0][0].text,'first');
 assert.equal(pinned.raw.truncated,true);
 assert.throws(()=>capturePinnedResult(Array(MAX_PINNED_RESULTS).fill(pinned),pinFixture));
 assert.throws(()=>capturePinnedResult([],pinFixture,8));
+
+const {comparePinnedSides}=await import('../src/capabilities/database/model/pinnedResults.mjs');
+const sideA={id:'a',raw:{rows:[[1]]}},sideB={id:'b',raw:{rows:[[2]]}};
+assert.equal(comparePinnedSides([sideA,sideB],'a','b').left,sideA);
+assert.equal(comparePinnedSides([sideA,sideB],'a','b').right,sideB);
+assert.equal(comparePinnedSides([sideA],'a','b').right,null,'removed side stays missing');
+assert.equal(comparePinnedSides([sideA,sideB],'a','a').right,null,'same snapshot cannot fill both sides');

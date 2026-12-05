@@ -9,3 +9,11 @@ export function capturePinnedResult(existing,entry,maxBytes=PINNED_RESULT_BYTES)
   if(bytes+existing.reduce((sum,item)=>sum+item.bytes,0)>maxBytes)throw Error('固定结果超过 8 MiB 会话预算，请先关闭其他结果或缩小查询范围。');
   return {...JSON.parse(serialized),bytes};
 }
+
+// A comparison refers to existing snapshots by identity. Missing sides stay
+// missing until the user makes another explicit selection.
+export function comparePinnedSides(pins,left,right){
+  const a=pins.find(item=>item.id===left)||null;
+  const b=left===right?null:pins.find(item=>item.id===right)||null;
+  return {left:a,right:b};
+}
