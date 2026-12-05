@@ -21,6 +21,8 @@ const source = Object.fromEntries(Object.entries(files).map(([name, path]) => {
 }));
 
 const checks = [
+  ['interactive rebase is no longer mislabeled Linux-only and uses repository-local Windows temp', source.rust.includes('execution_supported\":cfg!(any(target_os=\"linux\",target_os=\"windows\",target_os=\"macos\"))') && source.rust.includes('RebaseTempDirectory::create(root)') && source.vue.includes('交互式变基') && !source.vue.includes('交互式变基（Linux 候选）')],
+
   ['real history pane', source.vue.includes("pane==='log'")],
   ['commit inspector', source.vue.includes('提交详情、变更文件及差异预览')],
   ['commit files load', source.vue.includes("action:'commit_files'")],

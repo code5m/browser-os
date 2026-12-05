@@ -17,6 +17,8 @@ const source = Object.fromEntries(Object.entries(files).map(([key, path]) => {
 }));
 
 const checks = [
+  ['interactive rebase adapter admits Linux, Windows and macOS source paths', source.rust.includes('cfg!(any(target_os="linux",target_os="windows",target_os="macos"))') && source.rust.includes('RebaseTempDirectory::create(root)') && source.rust.includes('.env("TMPDIR",&temp.path).env("TEMP",&temp.path).env("TMP",&temp.path)')],
+
   ['contract declares read', source.contract.includes('git_studio_read')],
   ['contract declares preview', source.contract.includes('git_studio_preview')],
   ['contract declares confirm', source.contract.includes('git_studio_confirm')],

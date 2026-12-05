@@ -221,6 +221,23 @@ fn process(
     process_with_receipts(root,program,args,input,index,cancel,false,None)
 }
 struct InteractiveRebaseEnv<'a>{todo:&'a str,head:&'a str,source_ref:&'a str,ack:&'a str}
+struct RebaseTempDirectory { path:PathBuf, preserve:bool }
+impl RebaseTempDirectory {
+    fn create(root:&Path)->Result<Self,String>{
+        let repository=git2::Repository::open(root).map_err(|_|"GIT_STUDIO_REPOSITORY_MISSING")?;
+        let git_dir=repository.path().canonicalize().map_err(|_|"GIT_STUDIO_REBASE_TEMP_UNAVAILABLE")?;
+        let path=git_dir.join(format!("browseros-rebase-tmp-{}",uuid::Uuid::new_v4()));
+        fs::create_dir(&path).map_err(|_|"GIT_STUDIO_REBASE_TEMP_UNAVAILABLE")?;
+        Ok(Self{path,preserve:false})
+    }
+    fn preserve_if_rebase_in_progress(&mut self,root:&Path){
+        self.preserve=git2::Repository::open(root).ok()
+            .is_some_and(|repo|repo.state()!=git2::RepositoryState::Clean);
+    }
+}
+impl Drop for RebaseTempDirectory {
+    fn drop(&mut self){if !self.preserve{let _=fs::remove_dir(&self.path);}}
+}
 fn process_with_receipts(
     root: &Path,
     program: &str,
@@ -243,12 +260,27 @@ fn process_with_receipts(
         // still exits 0, silently skipping the rebase. The `apply` backend uses
         // the plain .git/rebase-apply state and reports conflicts correctly.
         if args.first().is_some_and(|a|a=="rebase") {
-            let continuing_merge=cfg!(target_os="linux")
+            let continuing_merge=cfg!(any(target_os="linux",target_os="windows",target_os="macos"))
                 && args.iter().any(|a|a=="--continue"||a=="--abort")
                 && git2::Repository::open(root).ok().is_some_and(|repo|matches!(repo.state(),
                     git2::RepositoryState::RebaseInteractive|git2::RepositoryState::RebaseMerge));
             command.args(["-c", if interactive.is_some()||continuing_merge {"rebase.backend=merge"}else{"rebase.backend=apply"}]);
         }
+    }
+    // Git for Windows may place TEMP/TMP on another volume than the
+    // repository's .git directory. The interactive merge backend then can
+    // report a zero exit while failing to create rebase-merge state. Pin all
+    // three temporary-directory variables to a unique directory under the
+    // actual Git directory for both start and continuation.
+    let mut rebase_temp=if cfg!(target_os="windows")&&program=="git"
+        && args.first().is_some_and(|arg|arg=="rebase")
+        && (interactive.is_some() || (args.iter().any(|arg|arg=="--continue"||arg=="--abort")
+            && git2::Repository::open(root).ok().is_some_and(|repo|matches!(repo.state(),
+                git2::RepositoryState::RebaseInteractive|git2::RepositoryState::RebaseMerge)))) {
+        Some(RebaseTempDirectory::create(root)?)
+    } else {None};
+    if let Some(temp)=rebase_temp.as_ref(){
+        command.env("TMPDIR",&temp.path).env("TEMP",&temp.path).env("TMP",&temp.path);
     }
     command
         .current_dir(root)
@@ -272,7 +304,7 @@ fn process_with_receipts(
         command.env("GIT_INDEX_FILE", index);
     }
     if let Some(plan)=interactive {
-        if !cfg!(target_os="linux")||program!="git" {return Err("GIT_STUDIO_INTERACTIVE_REBASE_PLATFORM_UNVERIFIED".into());}
+        if !cfg!(any(target_os="linux",target_os="windows",target_os="macos"))||program!="git" {return Err("GIT_STUDIO_INTERACTIVE_REBASE_PLATFORM_UNVERIFIED".into());}
         // The shell text is fixed; the only dynamic inputs are native-validated
         // env data. A changed branch, HEAD or worktree aborts the sequence editor.
         const SEQUENCE_EDITOR:&str=r#"sh -c 'head=$(git -c core.fsmonitor=false rev-parse --verify HEAD) && ref=$(git symbolic-ref -q HEAD) && dirty=$(git -c core.fsmonitor=false status --porcelain --untracked-files=all) && test "$head" = "$BROWSEROS_REBASE_HEAD" && test "$ref" = "$BROWSEROS_REBASE_REF" && test -z "$dirty" && printf "%s" "$BROWSEROS_REBASE_TODO" > "$1" && printf "%s\n" "$BROWSEROS_REBASE_ACK" >&2' --"#;
@@ -378,6 +410,7 @@ fn process_with_receipts(
     if overflow.load(Ordering::Relaxed) {
         return Err("GIT_STUDIO_OUTPUT_LIMIT".into());
     }
+    if let Some(temp)=rebase_temp.as_mut(){temp.preserve_if_rebase_in_progress(root);}
     if interrupted {
         return Err("GIT_STUDIO_INTERRUPTED_CHECK_REPOSITORY_STATE".into());
     }
@@ -698,8 +731,8 @@ fn push_preview_plan_with_remote(root: &Path, verify_remote: bool) -> Result<Val
     Ok(plan)
 }
 
-// Read-only plan. Normal rebase still uses the verified apply backend;
-// the new interactive merge-backend route is a Linux-only source candidate.
+// Read-only plan. Interactive execution uses the existing Git merge backend
+// and a fixed, environment-bound sequence editor on supported desktop OSes.
 fn rebase_read_plan(root: &Path, target: &str) -> Result<Value, String> {
     is_clean(root)?;
     let source_ref = git(root, &["symbolic-ref", "--quiet", "HEAD"])?;
@@ -724,12 +757,12 @@ fn rebase_read_plan(root: &Path, target: &str) -> Result<Value, String> {
         return Err("GIT_STUDIO_PUBLISHED_REBASE_DENIED".into());
     }
     Ok(json!({"source_ref":source_ref.trim(),"source_oid":head,"target":target,
-        "target_oid":upstream,"commits":rows,"execution_supported":cfg!(target_os="linux"),
+        "target_oid":upstream,"commits":rows,"execution_supported":cfg!(any(target_os="linux",target_os="windows",target_os="macos")),
         "remote_tracking_only":true}))
 }
 
 fn validate_interactive_rebase(root:&Path,input:&StudioInput)->Result<Value,String>{
-    if !cfg!(target_os="linux"){return Err("GIT_STUDIO_INTERACTIVE_REBASE_PLATFORM_UNVERIFIED".into());}
+    if !cfg!(any(target_os="linux",target_os="windows",target_os="macos")){return Err("GIT_STUDIO_INTERACTIVE_REBASE_PLATFORM_UNVERIFIED".into());}
     if !input.paths.is_empty(){return Err("GIT_STUDIO_REBASE_PLAN_INVALID".into());}
     let requested:Value=serde_json::from_str(input.content.as_deref().ok_or("GIT_STUDIO_REBASE_PLAN_INVALID")?)
         .map_err(|_|"GIT_STUDIO_REBASE_PLAN_INVALID")?;
@@ -2551,12 +2584,12 @@ mod tests {
         let before = snapshot(&root).unwrap();
         let plan = rebase_read_plan(&root, &initial).unwrap();
         assert_eq!(plan["commits"].as_array().unwrap().len(), 1);
-        assert_eq!(plan["execution_supported"], cfg!(target_os="linux"));
+        assert_eq!(plan["execution_supported"], cfg!(any(target_os="linux",target_os="windows",target_os="macos")));
         assert_eq!(snapshot(&root).unwrap(), before);
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(target_os="linux")]
+    #[cfg(any(target_os="linux",target_os="windows",target_os="macos"))]
     #[test]
     fn interactive_plan_reorders_and_rewords_without_interpreting_message_as_shell() {
         let root=fixture();
@@ -2587,7 +2620,7 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("b.txt")).unwrap(),"second\n");
         fs::remove_dir_all(root).unwrap();
     }
-    #[cfg(target_os="linux")]
+    #[cfg(any(target_os="linux",target_os="windows",target_os="macos"))]
     fn conflicting_interactive_rebase_fixture()->(PathBuf,String,String,String){
         let root=fixture();
         let base=oid(&root,"HEAD").unwrap();
@@ -2616,7 +2649,7 @@ mod tests {
         (root,original,upstream,base)
     }
 
-    #[cfg(target_os="linux")]
+    #[cfg(any(target_os="linux",target_os="windows",target_os="macos"))]
     #[test]
     fn interactive_conflict_abort_pins_todo_and_restores_original_branch(){
         let (root,original,_,_)=conflicting_interactive_rebase_fixture();
@@ -2637,7 +2670,7 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(target_os="linux")]
+    #[cfg(any(target_os="linux",target_os="windows",target_os="macos"))]
     #[test]
     fn interactive_conflict_continue_finishes_only_after_resolution(){
         let (root,_,upstream,_)=conflicting_interactive_rebase_fixture();

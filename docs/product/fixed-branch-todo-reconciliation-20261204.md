@@ -317,3 +317,9 @@ PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白
 - [x] DLUX-06（P1 / 中 / 高）已保存历史同会话定位：从现有原生 owner 返回 epoch 获取会话，核对历史 session、tab ID、PID、spawn epoch、native instance 及 transfer ID；先重新读取原生下载对象，定位及高亮同一项，仅允许使用该项当前返回的原生打开操作，并继续原显式确认流程；不直接以历史数据派发控制、不猜测路径、不自动打开。[6228c60](https://github.com/code5m/browser-os/commit/6228c60b7c5331f67cf29286687b72ac4e23ee78)。
 - [ ] DLUX-06 历史跨重启、宿主销毁后的文件打开仍未接入；历史仍不含可授权复用的文件路径/身份，不能从文件名推测。须先实现独立受信任文件回执与权限契约，真实 Linux/Windows/macOS 下载、文件关联、路径及 GUI 验收 NOT_RUN。
 - [ ] 仍未完成的旧范围：TASKUX-08 Agent 无人值守定时执行、TASKUX-09 系统/跨设备通知、GITUX-02 Windows/macOS 交互式 Rebase、FCTX-13 独立构建执行与结果管理、FCTX-09 系统文件剪贴板/超预算复制、DLUX-06 跨重启历史打开、PERF/OS/BUILD 实际验收。不可把上述源码子项结案等同项目全部完成。
+
+
+## 2026-12-05 · GITUX-02 Windows/macOS 交互式 Rebase 源码扩展
+
+- [x] GITUX-02（P0 / 高 / 高）交互式 Rebase 源码扩展至 Linux、Windows、macOS：统一复用既有 Git merge backend、固定序列编辑器、已审阅的 rebase todo、HEAD/分支/工作区复核、编辑器 ACK 与最终祖先/提交数验证；Windows 将 TMPDIR/TEMP/TMP 锚定在实际 .git 目录下的唯一临时目录，解决系统临时目录与仓库跨卷导致 rebase-merge 状态初始化失败/错误零退出的问题；冲突态保留临时目录并继续使用原有 Continue/Abort 状态机。未增加第二套 Git 运行时或新的 native command。源码候选已提交；不宣称三平台实机 PASS。
+- [ ] GITUX-02 Windows Git for Windows / macOS Git / Linux Git 实际版本矩阵、含空格/非 ASCII/符号路径、reword 注入边界、冲突继续/中止、取消子进程收口、worktree/submodule、真实桌面 GUI 与安装版验证 NOT_RUN。不得把源码平台门禁放行等同平台验收。

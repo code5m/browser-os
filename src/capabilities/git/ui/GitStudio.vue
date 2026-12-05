@@ -334,7 +334,7 @@ function applyInitialHistoryScope(){
     if(acceptedNavigation.value.pathKind==='file')fileHistoryContext.value=scope.value;
   }
 }
-const labels:Record<string,string> = {init:'创建 Git 仓库',stage:'暂存',unstage:'取消暂存',discard:'丢弃未暂存改动',rollback:'Rollback',commit:'提交',amend:'修改未发布提交',index_edit:'应用选中的变更',branch_create:'新建分支',branch_delete:'删除已合并分支',checkout:'切换分支',tag_create:'创建标签',revert:'撤销此提交',reset:'Reset 到此提交',fetch:'获取远端更新',update:'Update',push:'推送当前分支',merge:'合并分支',rebase:'变基未发布提交',rebase_interactive:'交互式变基（Linux 候选）',cherry_pick:'挑选提交',stash_save:'保存全部改动到暂存架',stash_apply:'应用暂存',stash_pop:'应用并移除暂存',stash_drop:'删除暂存',resolve:'保存冲突解决结果',worktree_add:'新建工作树',worktree_remove:'移除干净工作树',pr_create:'创建 PR',pr_comment:'评论 PR',pr_approve:'批准 PR',pr_request_changes:'请求修改',pr_merge:'合并 PR',merge_continue:'继续合并',merge_abort:'中止合并',rebase_continue:'继续变基',rebase_abort:'中止变基',cherry_pick_continue:'继续挑选',cherry_pick_abort:'中止挑选'};
+const labels:Record<string,string> = {init:'创建 Git 仓库',stage:'暂存',unstage:'取消暂存',discard:'丢弃未暂存改动',rollback:'Rollback',commit:'提交',amend:'修改未发布提交',index_edit:'应用选中的变更',branch_create:'新建分支',branch_delete:'删除已合并分支',checkout:'切换分支',tag_create:'创建标签',revert:'撤销此提交',reset:'Reset 到此提交',fetch:'获取远端更新',update:'Update',push:'推送当前分支',merge:'合并分支',rebase:'变基未发布提交',rebase_interactive:'交互式变基',cherry_pick:'挑选提交',stash_save:'保存全部改动到暂存架',stash_apply:'应用暂存',stash_pop:'应用并移除暂存',stash_drop:'删除暂存',resolve:'保存冲突解决结果',worktree_add:'新建工作树',worktree_remove:'移除干净工作树',pr_create:'创建 PR',pr_comment:'评论 PR',pr_approve:'批准 PR',pr_request_changes:'请求修改',pr_merge:'合并 PR',merge_continue:'继续合并',merge_abort:'中止合并',rebase_continue:'继续变基',rebase_abort:'中止变基',cherry_pick_continue:'继续挑选',cherry_pick_abort:'中止挑选'};
 const friendly = (value:unknown) => {
   const text=redactSecrets(value).slice(0,300);
   errorCode.value=text;
@@ -1003,7 +1003,7 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
     <button type="button" :disabled="blocked||!!preview||!branchTarget.trim()" @click="loadRebasePlan">读取计划</button>
     <template v-if="rebasePlan">
       <p>仓库 {{info.root}} · {{rebasePlan.source_ref}} · {{rebasePlan.source_oid}} → {{rebasePlan.target_oid}}</p>
-      <p>编辑计划不改历史。{{rebasePlan.execution_supported?'Linux 实际执行源码候选（尚未通过实机验收）；需生成预览并确认。':'此平台仅演练：真实交互式后端尚未验证。'}} 不自动推送。已发布判定来自本地远端跟踪引用，请先核对其时效。</p>
+      <p>编辑计划不改历史。{{rebasePlan.execution_supported?'当前平台已接入交互式变基源码；尚需该平台实机验收。':'此平台仅演练：真实交互式后端尚未验证。'}} 不自动推送。已发布判定来自本地远端跟踪引用，请先核对其时效。</p>
       <p>合并提交计划、全部丢弃和首条 squash 不受支持；squash 采用 Git 合并说明，reword 使用固定 amend 命令并正常执行既有 Hook。</p>
       <div v-for="(row,i) in planRows" :key="row.oid" class="rebase-plan-row">
         <code>{{row.oid.slice(0,12)}}</code><span>{{row.summary}}</span>

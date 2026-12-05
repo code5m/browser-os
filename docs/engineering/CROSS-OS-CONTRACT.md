@@ -167,3 +167,9 @@ DLUX-01/02/03/04/05/07/08 已提交共享 UI 候选 [2af3aa4](https://github.com
 - [ ] TASKUX-10 实际验收：编译、退出/强杀/磁盘故障/历史淘汰/迟到外部结果/并发手工及计划/重启/人工核对/平台验证 NOT_RUN。应用不能证明旧外部执行已结束，人工结果属于操作者核对声明；不宣称对任意脚本外部副作用或非调度入口提供全局 exactly-once。
 - [x] DLUX-06（P1 / 中 / 高）已保存历史同会话定位：从现有原生 owner 返回 epoch 获取会话，核对历史 session、tab ID、PID、spawn epoch、native instance 及 transfer ID；先重新读取原生下载对象，定位及高亮同一项，仅允许使用该项当前返回的原生打开操作，并继续原显式确认流程；不直接以历史数据派发控制、不猜测路径、不自动打开。[6228c60](https://github.com/code5m/browser-os/commit/6228c60b7c5331f67cf29286687b72ac4e23ee78)。
 - [ ] DLUX-06 历史跨重启、宿主销毁后的文件打开仍未接入；历史仍不含可授权复用的文件路径/身份，不能从文件名推测。须先实现独立受信任文件回执与权限契约，真实 Linux/Windows/macOS 下载、文件关联、路径及 GUI 验收 NOT_RUN。
+
+
+## 2026-12-05 · GITUX-02 交互式 Rebase 平台源码扩展
+
+- [x] 统一 Git 交互式 Rebase 的 Linux/Windows/macOS 源码路径；Windows 临时目录固定在实际 Git 目录卷，继续/中止沿用原状态与回执门禁。
+- [ ] Windows/macOS/Linux 真实 Git 版本、跨卷、路径字符、冲突恢复、取消和安装版验收 NOT_RUN；OS 平台矩阵不因源码扩展而改为 PASS。
