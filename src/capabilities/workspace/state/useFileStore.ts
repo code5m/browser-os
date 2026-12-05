@@ -8,6 +8,7 @@ import { renderMd } from "../../../utils/markdown";
 import { documentOwnership } from "../../../application/documentOwnership.mjs";
 import { documentPathKey, documentPathName, documentPathParent, joinDocumentPath, sameDocumentPath, containsDocumentPath, relativeDocumentPath, replaceDocumentPathPrefix } from "../../../application/documentPaths.mjs";
 import { persistDraftAfterSave } from "../model/draftRecovery.mjs";
+import { createProjectMarkerIndex } from "../model/projectMarkers.mjs";
 
 // ============================================================
 // Phase 8C-0A — Files Domain Owner
@@ -94,10 +95,16 @@ export const useFileStore = defineStore("files", () => {
   const treeLoading = reactive<Set<string>>(new Set());
   const treeErrors = reactive<Map<string, string>>(new Map());
   // Old reads cannot repopulate a refreshed tree or release a new read's loading state.
+  const projectMarkers = reactive(new Map<string, string[] | null>());
+  const projectScanRevision = ref(0);
+  const projectIndex = createProjectMarkerIndex(path => bridge.listDir(path), projectMarkers);
+  function requestProjectMarkers(path: string) { return projectIndex.request(path); }
   let treeEpoch = 0;
   const treeRequests = new Map<string, Promise<void>>();
   function invalidateTreeReads() {
     ++treeEpoch;
+    projectIndex.invalidate();
+    projectScanRevision.value++;
     treeRequests.clear();
     treeLoading.clear();
   }
@@ -666,7 +673,10 @@ export const useFileStore = defineStore("files", () => {
     treeLoading.add(path);
     treeErrors.delete(path);
     const task = Promise.resolve().then(() => bridge.listDir(path)).then(entries => {
-      if (epoch === treeEpoch) treeChildren.set(path, entries);
+      if (epoch === treeEpoch) {
+        treeChildren.set(path, entries);
+        projectIndex.remember(path, entries);
+      }
     }).catch(error => {
       if (epoch === treeEpoch) {
         treeChildren.delete(path);
@@ -1086,6 +1096,7 @@ export const useFileStore = defineStore("files", () => {
       clearPreviewImageQueue();
       previewDir.value = entry.path;
       previewEntries.value = entries;
+      projectIndex.remember(entry.path, entries);
       previewImages.value = {};
       previewImageErrors.value = {};
       compareImages.value = [];
@@ -1145,6 +1156,7 @@ export const useFileStore = defineStore("files", () => {
       fileEntries.value = entries;
       invalidateTreeReads();
       treeChildren.set(path, entries);
+      projectIndex.remember(path, entries);
       treeErrors.delete(path);
       treeRoots.value = [{ name: documentPathName(path), path, is_dir: true, size: 0 }];
       treeExpanded.add(path);
@@ -1206,6 +1218,7 @@ export const useFileStore = defineStore("files", () => {
     fileEntries.value = entries;
     invalidateTreeReads();
     treeChildren.set(path, entries);
+    projectIndex.remember(path, entries);
     treeErrors.delete(path);
     treeRoots.value = [{ name: documentPathName(path), path, is_dir: true, size: 0 }];
     treeExpanded.add(path);
@@ -1394,6 +1407,9 @@ export const useFileStore = defineStore("files", () => {
     inlineEdit,
     inlineHtml,
     treeRoots,
+    projectMarkers,
+    projectScanRevision,
+    requestProjectMarkers,
     treeChildren,
     treeExpanded,
     treeLoading,

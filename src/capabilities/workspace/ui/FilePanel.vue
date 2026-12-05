@@ -9,6 +9,7 @@ import { useWorkbenchStore } from "../../../stores/useWorkbenchStore";
 import { useLayoutStore } from "../../../stores/useLayoutStore";
 import FileTreeNode from "./FileTreeNode.vue";
 import VirtualFileTree from "./VirtualFileTree.vue";
+import ProjectDirectoryBadges from "./ProjectDirectoryBadges.vue";
 import { requestLocalGitIntent, type LocalGitMode } from "../../../composables/gitLocalNavigation";
 import { requestIdeaProjectScan } from "../../../composables/ideaProjectNavigation";
 import { Crosshair, ChevronsDownUp, ChevronsUpDown, FilePlus, FolderPlus, RefreshCw } from "@lucide/vue";
@@ -41,6 +42,15 @@ const virtualTree = ref(true);
 const virtualTreeView = ref<InstanceType<typeof VirtualFileTree>|null>(null);
 // Local presentation-only menu state; file operations remain owned by useFileStore.
 const fileActionsOpen = ref(false);
+const projectFinderOpen = ref(false);
+const projectQuery = ref("");
+const projectKind = ref("all");
+const matchedProjects = computed(() => {
+  const query = projectQuery.value.trim().toLocaleLowerCase();
+  return [...ws.projectMarkers.entries()]
+    .filter(([path, labels]) => labels?.length && (projectKind.value === "all" || labels.includes(projectKind.value)) && (!query || path.toLocaleLowerCase().includes(query) || labels.some(label => label.toLocaleLowerCase().includes(query))))
+    .sort(([a], [b]) => a.localeCompare(b));
+});
 const inlineConflictTarget = ref("");
 watch(() => ws.activeInlineConflict?.path, () => { inlineConflictTarget.value = ""; });
 function openIdeaProjectScan() {
@@ -109,6 +119,7 @@ onMounted(async () => {
         <span class="ftree-title">文件</span>
         <button title="新建文件" aria-label="新建文件" @click="ws.quickNew('file')"><FilePlus :size="15" /></button>
         <button title="刷新目录" aria-label="刷新目录" @click="ws.refreshTree"><RefreshCw :size="15" /></button>
+        <button title="查找已识别项目" aria-label="查找已识别项目" :aria-expanded="projectFinderOpen" @click="projectFinderOpen=!projectFinderOpen"><Crosshair :size="15" /></button>
         <button title="更多文件操作" aria-label="更多文件操作" :aria-expanded="fileActionsOpen" aria-controls="file-actions" @click="fileActionsOpen=!fileActionsOpen">···</button>
       </div>
       <div v-if="fileActionsOpen" id="file-actions" class="file-actions" role="group" aria-label="文件操作">
@@ -119,6 +130,21 @@ onMounted(async () => {
         <button type="button" :disabled="!!ws.dragSource" :aria-pressed="virtualTree" @click="virtualTree=!virtualTree;fileActionsOpen=false">{{virtualTree?'切换到分批文件树':'切换到虚拟滚动文件树'}}</button>
         <button @click="ws.toggleRecoveryPanel();fileActionsOpen=false">恢复加密草稿</button>
       </div>
+      <section v-if="projectFinderOpen" class="project-finder" aria-label="查找已识别项目">
+        <div class="project-finder-head"><strong>项目定位</strong><button type="button" aria-label="关闭项目定位" @click="projectFinderOpen=false">×</button></div>
+        <input v-model="projectQuery" placeholder="搜索名称或路径" aria-label="搜索已识别项目" />
+        <div class="project-filters" role="group" aria-label="项目类型">
+          <button v-for="kind in ['all','IDEA','Git']" :key="kind" type="button" :aria-pressed="projectKind===kind" @click="projectKind=kind">{{kind==='all'?'全部':kind}}</button>
+        </div>
+        <small>仅搜索本次浏览已识别的目录；展开更多目录可发现项目。不扫描全盘。</small>
+        <div class="project-results">
+          <button v-for="[path,labels] in matchedProjects.slice(0,100)" :key="path" type="button" :title="path" @click="ws.locateTo(path)">
+            <strong>{{documentPathName(path)}}</strong><span>{{labels?.join(' · ')}}</span><small>{{path}}</small>
+          </button>
+          <p v-if="!matchedProjects.length">暂无匹配的已识别项目</p>
+          <p v-else-if="matchedProjects.length>100">仅显示前 100 项，请缩小搜索范围。</p>
+        </div>
+      </section>
       <section v-if="ws.recoveryPanelOpen" class="draft-recovery" aria-label="加密草稿恢复">
         <div class="draft-recovery-heading">
           <strong>加密草稿</strong>
@@ -255,7 +281,8 @@ onMounted(async () => {
                 @click="entry.is_dir ? ws.openDirPreview(entry) : ws.openFileInline(entry)"
               >
                 <span>{{ entry.is_dir ? "📁" : "📄" }}</span>
-                <span>{{ entry.name }}</span>
+                <span class="dir-entry-name">{{ entry.name }}</span>
+                <ProjectDirectoryBadges v-if="entry.is_dir" :path="entry.path" />
               </button>
             </div>
             <div v-if="!ws.previewEntries.length" class="dir-preview-empty">空目录</div>
@@ -337,6 +364,20 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.project-finder{padding:8px;border-bottom:1px solid #e4eaf2;display:flex;flex-direction:column;gap:6px;min-width:0}
+.project-finder-head{display:flex;align-items:center;justify-content:space-between;font-size:12px}
+.project-finder input{width:100%;min-width:0;box-sizing:border-box;padding:5px 7px;font:inherit;border:1px solid #d2dbe7;border-radius:5px}
+.project-filters{display:flex;gap:4px}
+.project-filters button,.project-finder-head button{font:inherit;border:1px solid #d2dbe7;background:transparent;border-radius:4px;padding:3px 6px}
+.project-filters button[aria-pressed=true]{background:#dbeafe;color:#1d4ed8}
+.project-finder small{font-size:10px;color:#64748b;overflow-wrap:anywhere}
+.project-results{max-height:200px;overflow:auto;min-height:0}
+.project-results button{display:flex;flex-wrap:wrap;align-items:center;gap:4px;width:100%;text-align:left;border:0;background:transparent;padding:5px;min-width:0;font-size:11px;border-radius:4px}
+.project-results button:hover{background:#edf3fc}
+.project-results button strong{overflow-wrap:anywhere;min-width:0}
+.project-results button small{flex-basis:100%}
+.project-results p{font-size:11px;color:#64748b}
+.dir-entry-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .ftree { position:relative; background:#fafcff; }
 .ftree-head { background:#f7f9fc; gap:5px; padding:7px; }
 .ftree-head button { border:0; background:transparent; padding:5px; border-radius:7px; }

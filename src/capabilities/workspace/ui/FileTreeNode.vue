@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useFileStore } from "../state/useFileStore";
+import ProjectDirectoryBadges from "./ProjectDirectoryBadges.vue";
 import { sameDocumentPath, containsDocumentPath } from "../../../application/documentPaths.mjs";
 import { TREE_PAGE_SIZE, treePageCount, treePageForIndex, treePageSlice } from "../model/treePaging.mjs";
 
@@ -88,6 +89,7 @@ function onDrop(ev: DragEvent) {
     <span class="twisty">{{ entry.is_dir ? (expanded ? "▾" : "▸") : "" }}</span>
     <span class="icon">{{ entry.is_dir ? "📁" : isMd ? "📝" : "📄" }}</span>
     <span class="fname">{{ entry.name }}</span>
+    <ProjectDirectoryBadges v-if="entry.is_dir" :path="entry.path" />
   </div>
   <template v-if="!props.shallow && entry.is_dir && expanded">
     <div v-if="loading" class="tnode" :style="{ paddingLeft: 8 + (depth + 1) * 14 + 'px' }">
@@ -132,6 +134,7 @@ function onDrop(ev: DragEvent) {
   white-space: nowrap;
   user-select: none;
 }
+.tnode > .fname{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .tnode:focus-visible{outline:2px solid #3683cf;outline-offset:-2px}
 .tnode:hover {
   background: #edf3fa;
