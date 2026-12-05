@@ -294,3 +294,11 @@
 
 - [x] DBUX-18（P1 / 低 / 中）对象回源焦点：恢复搜索后再次核对连接和查询文档，原按钮仍可见且可用时优先返回；否则按当前工作区选中页签、精确查询页签和工作台容器寻找焦点，不切换连接、不执行 SQL；新定位、设置弹出或页签已变更时放弃回焦。[8d1aa06](https://github.com/code5m/browser-os/commit/8d1aa065e2021f71ce44d3c09c7f018b602cd236)。
 - [ ] DBUX-18 Query/Schema 切换、焦点与实际读屏、跨平台验收 NOT_RUN。
+
+## 2026-12-05 · DBUX-15 只读参数化控制台源码交付
+
+固定分支 `ci/browseros-v2-final-20261127`；执行 ChatGPT；独立复核待安排。本段覆盖 DBUX-15 旧源码状态，不表示编译/真实数据库/安装版验收通过。
+
+- [x] DBUX-15（P1 / 高 / 高）原生绑定源码：既有 `db_studio_call` 增 `execute_bound`，用户明确确认后只允许空闲会话的单条只读语句；沿用原始 SQL 分类、生产/权限门禁、原生连接 owner、只读事务和取消/超时/结果上限，内部事务回滚确认后返回结果。SQLite `params_from_iter`（匿名 `?` + 原生只读/数量检查）；MySQL 原生 prepare/exec_iter（`?`）；PostgreSQL 原生 prepare/query_raw（`$1...`，依据实际推断类型验证基础标量/NULL）。支持 1–64 项文本、i64、有限浮点、布尔和 NULL，参数总量 64 KiB、文本单项 16 KiB；i64 保留精确十进制，SQLite/MySQL 布尔按整数，PG 不支持类型拒绝，不插值、不允许参数模式写入，不扩展原生命令权限，不把结果中的值冒充脱敏。源码 [da35440](https://github.com/code5m/browser-os/commit/da3544006d14f3cc8a51a3a22c01f1101efaf1b7)。
+- [x] DBUX-15 前端审阅：当前/选中语句的「带参数运行」显示准确数据源和模板，手工增减类型和值，驱动最终核对数量，明确确认后发独立参数 DTO；编辑器、文档、数据源、事务或工作区页变化清除未发送参数，提交/取消清除输入，历史仅保留模板与参数模板标识，不保存值；旧原生版本不回退到字符串拼接。错误仅显示稳定参数校验码或脱敏提示。源码 [f4cbfc7](https://github.com/code5m/browser-os/commit/f4cbfc76b5641e214b19d8a8fb9468a86c83b216)。
+- [ ] DBUX-15 编译、SQLite/MySQL/PostgreSQL 隔离实际库、参数数量与类型、取消/超时/事务、键鼠、历史重开/导出、原生跨平台验收均 NOT_RUN。新增 Rust 与前端合成测试候选未运行；不宣称命名参数、复杂类型或跨平台真实连接已支持。原生连接适配器当前仍保留 Linux 限制。其他旧 P0/P1 功能缺口及 PERF/OS 验收仍保留。
