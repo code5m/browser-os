@@ -736,7 +736,11 @@ async function send(resume=false,explicitInstruction?:string){
       :{action:'chat',run_id:requestId,session_id:sessionId.value,model_id:selectedModel,mode:selectedMode.mode,message},stream);
     if(!ownsRun(runEpoch,requestId))return;
     updateSession(result);clearStreamingPreview();
-    if(!checkpoint&&explicitInstruction===undefined&&result.status!=='cancelled'&&prompt.value===text)prompt.value='';
+    // Keep failed/interrupted/cancelled drafts. Clear only a native-acknowledged
+    // submitted message and its exact explicit context, never the next draft.
+    if(!checkpoint&&explicitInstruction===undefined&&['complete','approval_required','operation_review','operation_unknown','step_limit'].includes(result.status)&&prompt.value===text&&composeProjectMessage(text,true)===message){
+      prompt.value='';context.value=[];customInstruction.value='';customOpen.value=false;
+    }
     notice.value=sessionNotice(result);
   }catch(error){
     if(error instanceof ProjectScopeChanged||!ownsRun(runEpoch,requestId))return;
@@ -932,7 +936,7 @@ onBeforeUnmount(()=>{
         <p v-if="current&&!preview" class="hint">{{settings.currentEditorKeymap.rename}} 重命名仅覆盖已打开的 TypeScript / JavaScript 文件；其他文件需另行检查。跨文件修改须逐个文件撤销或重做。</p>
         <div class="editor-area"><CodingCodeEditor v-if="preview" :key="'preview:'+preview.path+':'+previewInstance" :model-value="preview.content" :path="preview.path" :original="preview.original" diff read-only @ready="previewReady=$event"/><CodingCodeEditor v-if="current" v-show="!preview" ref="editorRef" :key="connectedRoot" :model-value="current.content" :scope="connectedRoot" :path="current.path" :read-only="bufferPathInvalidated(current)" :open-paths="buffers.map(buffer=>buffer.path)" :original="current.saved" :diff="diff" :lsp-request="lspEnabled&&!preview&&!bufferPathInvalidated(current)?requestLsp:undefined" :navigate-definition="navigateDefinition" :navigate-open-buffer="navigateOpenBuffer" :location="definitionLocation" @ready="editorReady=$event" @edit="updateBufferEdit" @save="save" @diagnostics="diagnostics=$event"/><div v-if="!current&&!preview" class="welcome"><span>⌘</span><h2>让想法成为可运行的代码</h2><p>打开项目，浏览文件，选择模型开始协作。</p><div>⌘/Ctrl F 查找　·　Alt + 点击 多光标　·　⌘/Ctrl S 保存</div></div></div>
         <div class="resize horizontal" role="separator" aria-label="调整输出面板高度" aria-orientation="horizontal" tabindex="0" @pointerdown="resize($event,'bottom')" @keydown="keyboardResize($event,'bottom')"/>
-        <section class="bottom-panel" :style="{height:bottomHeight+'px'}"><nav><button :class="{selected:bottomTab==='output'}" @click="bottomTab='output'">工具输出</button><button :class="{selected:bottomTab==='commands'}" @click="bottomTab='commands'">受控命令</button><button :class="{selected:bottomTab==='diagnostics'}" @click="bottomTab='diagnostics'">问题 {{diagnostics.length}}</button></nav><template v-if="bottomTab==='output'"><p class="hint">文件、MCP 和受控命令已接入。Rust 当前文件或模块树语言服务需批准；Cargo 外部依赖推断、调试器尚未接入。</p><pre>{{output||'工具与错误记录显示在这里'}}</pre></template><CodingCommandPanel v-else-if="bottomTab==='commands'"  :key="activeContextScope" @context="addComposerContext"/><pre v-else>{{diagnostics.join('\n')||'当前没有诊断。未启用语言服务或分析未完成，不代表编译通过。'}}</pre></section>
+        <section class="bottom-panel" :style="{height:bottomHeight+'px'}"><nav><button :class="{selected:bottomTab==='output'}" @click="bottomTab='output'">工具输出</button><button :class="{selected:bottomTab==='commands'}" @click="bottomTab='commands'">受控命令</button><button :class="{selected:bottomTab==='diagnostics'}" @click="bottomTab='diagnostics'">问题 {{diagnostics.length}}</button></nav><template v-if="bottomTab==='output'"><p class="hint">文件、MCP 和受控命令已接入。Rust 当前文件或模块树语言服务需批准；Cargo 外部依赖推断、调试器尚未接入。</p><pre>{{output||'工具与错误记录显示在这里'}}</pre></template><CodingCommandPanel v-else-if="bottomTab==='commands'" :scope="activeContextScope" @context="addComposerContext"/><pre v-else>{{diagnostics.join('\n')||'当前没有诊断。未启用语言服务或分析未完成，不代表编译通过。'}}</pre></section>
       </main>
       <div class="resize vertical" role="separator" aria-label="调整智能体宽度" aria-orientation="vertical" tabindex="0" @pointerdown="resize($event,'right')" @keydown="keyboardResize($event,'right')"/>
       <aside class="agent-chat" :style="{width:rightWidth+'px'}">
@@ -973,7 +977,7 @@ onBeforeUnmount(()=>{
             <button type="button" :disabled="busy||refreshingModels" @click="refreshModels()">刷新模型</button>
             <select v-model="responseStyle" :disabled="busy" aria-label="回答详略" title="提示词偏好，不是模型推理预算"><option v-for="style in responseStyles" :key="style.id" :value="style.id">{{style.label}}</option></select>
           </div>
-          <p class="hint composer-policy">{{mode==='build'?'Build 生成待审核变更；应用与工具仍需原有审批。':'Ask / Plan / Review / Debug 使用现有 Plan 路径，不增加原生权限。'}}</p>
+          <p class="hint composer-policy">{{utf8Bytes(composeProjectMessage(prompt,true))}} / 32000 字节 · 所选引用及附件会随发送请求传给当前模型。</p><p class="hint composer-policy">{{mode==='build'?'Build 生成待审核变更；应用与工具仍需原有审批。':'Ask / Plan / Review / Debug 使用现有 Plan 路径，不增加原生权限。'}}</p>
           <p v-if="resumeCheckpoint" class="hint">检查点续跑使用原模型及原模式。</p>
           <p v-if="sendDisabledReason" class="composer-hint">{{sendDisabledReason}}</p>
           <div class="composer-actions"><span>Ctrl / ⌘ Enter</span><button class="primary" :title="sendDisabledReason||'发送智能体指令'" :disabled="!!sendDisabledReason">{{busy?'运行中…':'发送 ↑'}}</button></div>

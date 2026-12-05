@@ -44,14 +44,14 @@ function addTextAttachment(item:{name:string;text:string}){
   attachments.value=candidate.items;error.value='';
 }
 function choosePlainCommand(command:(typeof chatCommands)[number]){
-  if(busy.value)return;
+  if(busy.value||loading.value||historyLoading.value)return;
   prompt.value=commandDraft(prompt.value,command);commandOpen.value=false;chatInput.value?.focus();
 }
 function applyResponsePreference(){
   const instruction=responseInstruction(responseStyle.value);
-  if(!instruction||busy.value)return;
+  if(!instruction||busy.value||loading.value||historyLoading.value)return;
   const next=prompt.value?instruction+'\n'+prompt.value:instruction;
-  if(next.length>12000||utf8Bytes(next)>24000){error.value='草稿超过消息限制，请精简后再添加。';return;}
+  if(plainComposerMessage(next,attachments.value).length>12000||utf8Bytes(plainComposerMessage(next,attachments.value))>24000){error.value='草稿超过消息限制，请精简后再添加。';return;}
   prompt.value=next;chatInput.value?.focus();
 }
 const canSend = computed(() => !modelSelectionRequired.value && models.value.some(model => model.id === modelId.value) && !!prompt.value.trim() && composedMessage.value.length <= 12000 && utf8Bytes(composedMessage.value) <= 24000 && !busy.value && !loading.value && !historyLoading.value

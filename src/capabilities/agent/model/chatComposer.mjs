@@ -1,4 +1,5 @@
 import {utf8Bytes} from './chatHistory.mjs';
+import {readDocxText} from './docxText.mjs';
 export function validReference(path) {
   return typeof path==='string' && path.length>0 && path.length<=1024 &&
     !/^[\/\\]|^[A-Za-z]:|[\\\x00-\x1f]/.test(path) &&
@@ -43,6 +44,7 @@ export function codingMessage(instruction,draft,activePath,items,style='default'
 }
 const textSuffix=/\.(?:txt|md|markdown|csv|tsv|json|ya?ml|xml|log|js|jsx|ts|tsx|vue|css|scss|html?|py|rs|java|kt|go|sql|sh|toml|ini|c|cpp|h|hpp)$/i;
 export async function readTextAttachment(file) {
+  if(file&&/\.docx$/i.test(file.name))return readDocxText(file);
   if(!file||!textSuffix.test(file.name)||file.size>8192)throw Error('仅支持不超过 8 KiB 的 UTF-8 文本、代码和纯文本数据文件。');
   const bytes=await file.arrayBuffer();
   if(bytes.byteLength>8192)throw Error('文件超过 8 KiB 限制。');

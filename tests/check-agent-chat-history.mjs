@@ -56,3 +56,21 @@ assert.equal(contextCandidate([{name:'a',text:'b'}],{name:'a',text:'b'}).status,
 assert.equal(contextCandidate([],{name:'a',text:'x'.repeat(24000)}).status,'limit')
 assert.equal(contextCandidate([],{name:'a',text:'b'}).status,'added')
 assert.ok(plainComposerMessage(' question ',[{name:'file',text:'content'}]).startsWith('question\n'))
+
+import {findDocxMainPart,decodeDocxMainPart,extractDocxParagraphs} from '../src/capabilities/agent/model/docxText.mjs'
+// Synthetic stored ZIP entry containing the exact main part. No filesystem use.
+const zipName=new TextEncoder().encode('word/document.xml'),zipData=new TextEncoder().encode('abc')
+const centralStart=30+zipName.length+zipData.length,centralLen=46+zipName.length,end=centralStart+centralLen
+const archive=new Uint8Array(end+22),v=new DataView(archive.buffer)
+const w16=(o,x)=>v.setUint16(o,x,true),w32=(o,x)=>v.setUint32(o,x,true)
+w32(0,0x04034b50);w32(14,0x352441c2);w32(18,3);w32(22,3);w16(26,zipName.length)
+archive.set(zipName,30);archive.set(zipData,30+zipName.length)
+w32(centralStart,0x02014b50);w32(centralStart+16,0x352441c2);w32(centralStart+20,3);w32(centralStart+24,3);w16(centralStart+28,zipName.length);archive.set(zipName,centralStart+46)
+w32(end,0x06054b50);w16(end+8,1);w16(end+10,1);w32(end+12,centralLen);w32(end+16,centralStart)
+assert.equal(await decodeDocxMainPart(findDocxMainPart(archive)),'abc')
+const corrupt=archive.slice();corrupt[30+zipName.length]=0
+await assert.rejects(decodeDocxMainPart(findDocxMainPart(corrupt)))
+assert.throws(()=>findDocxMainPart(archive.slice(0,-1)))
+const oversized=archive.slice();new DataView(oversized.buffer).setUint32(centralStart+24,262145,true)
+assert.throws(()=>findDocxMainPart(oversized))
+assert.throws(()=>extractDocxParagraphs('<!DOCTYPE doc [<!ENTITY x SYSTEM "file:///etc/passwd">]>',class {parseFromString(){throw Error('parser must not run')}}),/DOCX/)

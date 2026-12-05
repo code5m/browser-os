@@ -19,8 +19,8 @@ async function pick(event:Event){
 }
 </script>
 <template><div class="text-attachment">
-  <input ref="fileInput" type="file" hidden accept=".txt,.md,.markdown,.csv,.tsv,.json,.yaml,.yml,.xml,.log,.js,.jsx,.ts,.tsx,.vue,.css,.scss,.html,.htm,.py,.rs,.java,.kt,.go,.sql,.sh,.toml,.ini,.c,.cpp,.h,.hpp" @change="pick"/>
-  <button type="button" :disabled="disabled||busy" title="用户选择的 UTF-8 文本，最多 8 KiB；加入草稿，不自动发送" @click="fileInput?.click()">{{busy?'读取中…':'+ 文本附件'}}</button>
+  <input ref="fileInput" type="file" hidden accept=".docx,.txt,.md,.markdown,.csv,.tsv,.json,.yaml,.yml,.xml,.log,.js,.jsx,.ts,.tsx,.vue,.css,.scss,.html,.htm,.py,.rs,.java,.kt,.go,.sql,.sh,.toml,.ini,.c,.cpp,.h,.hpp" @change="pick"/>
+  <button type="button" :disabled="disabled||busy" title="UTF-8 文本或 DOCX 正文，提取内容最多 8 KiB；加入草稿，不自动发送" @click="fileInput?.click()">{{busy?'读取中…':'+ 文档 / 文本'}}</button>
   <span v-if="error" role="status">{{error}}</span>
 </div></template>
 <style scoped>.text-attachment{display:flex;gap:5px;align-items:center;flex-wrap:wrap}.text-attachment span{font-size:11px;color:#e8ad83;overflow-wrap:anywhere}.text-attachment button{font:inherit;color:inherit;background:#1d2431;border:1px solid #394b62;border-radius:6px;padding:5px 8px;cursor:pointer}</style>
