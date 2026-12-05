@@ -6,6 +6,7 @@ import { useWorkbenchStore } from '../../capabilities/workbench/public'
 import { useBrowserStore } from '../../capabilities/browser/public'
 import { useGridStore } from '../../capabilities/grid/public'
 import { layoutPositions } from '../../utils/graphUi'
+import { requestedVaultDirectory, finishVaultDirectory, reportVaultDirectory } from '../../composables/vaultNavigation'
 import { redactSecrets } from '../../utils/redact'
 import { contributionRegistry, type ContributionRegistry } from '../contribution/registry'
 import { hostServices, type BrowserContextPort, type HostServiceRegistry } from './host-services'
@@ -54,7 +55,7 @@ export function createLegacyHostAdapters(
 
   const vaultPorts: VaultPorts = {
     native: { openVault: (path: string) => services.require<typeof bridge>('bridge').vaultOpen(path), saveNote: (root, relativePath, expectedText, content) => services.require<typeof bridge>('bridge').vaultSaveNote(root, relativePath, expectedText, content), syncGraph: (root) => services.require<typeof bridge>('bridge').graphSyncVault(root) },
-    shell: { isWorkbenchCollapsed: () => services.require<typeof useWorkbenchStore>('workbench')().collapsed },
+    shell: { isWorkbenchCollapsed: () => services.require<typeof useWorkbenchStore>('workbench')().collapsed, requestedDirectory:requestedVaultDirectory, finishDirectoryRequest:finishVaultDirectory, reportDirectory:reportVaultDirectory },
     graphLayout: { layoutGraph: (nodes, edges) => services.require<(nodes: unknown[], edges: unknown[]) => unknown>('graph-layout')(nodes as any, edges as any) },
   }
   const vault = createVaultCapability(vaultPorts)

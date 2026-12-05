@@ -14,6 +14,7 @@ import VirtualFileTree from "./VirtualFileTree.vue";
 import ProjectDirectoryBadges from "./ProjectDirectoryBadges.vue";
 import { requestLocalGitIntent, type LocalGitMode } from "../../../composables/gitLocalNavigation";
 import { requestIdeaProjectScan } from "../../../composables/ideaProjectNavigation";
+import { requestVaultDirectory, finishVaultDirectory, observedVaultLinks } from "../../../composables/vaultNavigation";
 import { requestCodingFileIntent, finishCodingFileIntent } from "../../../composables/codingFileNavigation.mjs";
 import { isCapabilityActive } from "../../../capability/runtimeSingleton";
 import { Crosshair, ChevronsDownUp, ChevronsUpDown, FilePlus, FolderPlus, RefreshCw, ChevronRight, ExternalLink, GitBranch, Database, Copy, Folder, Star, Pencil, Trash2, Terminal, Puzzle } from "@lucide/vue";
@@ -75,12 +76,21 @@ const projectQuery = ref("");
 const projectKind = ref("all");
 const matchedProjects = computed(() => {
   const query = projectQuery.value.trim().toLocaleLowerCase();
-  return [...ws.projectCatalog.entries()]
+  return [...ws.projectCatalog.entries()].map(([path,labels])=>[path,observedVaultLinks(path)?["双链知识库",...labels.filter(label=>label!=="Markdown")]:labels] as [string,string[]])
     .filter(([path, labels]) => labels?.length && (projectKind.value === "all" || labels.includes(projectKind.value)) && (!query || path.toLocaleLowerCase().includes(query) || labels.some(label => label.toLocaleLowerCase().includes(query))))
     .sort(([a], [b]) => a.localeCompare(b));
 });
 const inlineConflictTarget = ref("");
 watch(() => ws.activeInlineConflict?.path, () => { inlineConflictTarget.value = ""; });
+function openKnowledgeVault(){
+  const entry=ws.fileCtx.entry;
+  if(!entry?.is_dir||!isCapabilityActive('vault'))return;
+  try{
+    const intent=requestVaultDirectory(entry.path);
+    if(!intent){layout.showToast('已有待处理的知识库打开请求，请先确认或取消。');return;}
+    if(layout.activateView('vault'))ws.closeFileCtx();else finishVaultDirectory(intent.id);
+  }catch{layout.showToast('目录身份无法核对，未打开知识库。');}
+}
 function openIdeaProjectScan() {
   const entry=ws.fileCtx.entry;
   if(!entry)return;
@@ -184,7 +194,7 @@ onMounted(async () => {
         <div class="project-finder-head"><strong>项目定位</strong><button type="button" aria-label="关闭项目定位" @click="projectFinderOpen=false">×</button></div>
         <input v-model="projectQuery" placeholder="搜索名称或路径" aria-label="搜索已识别项目" />
         <div class="project-filters" role="group" aria-label="项目类型">
-          <button v-for="kind in ['all','IDEA','Git']" :key="kind" type="button" :aria-pressed="projectKind===kind" @click="projectKind=kind">{{kind==='all'?'全部':kind}}</button>
+          <button v-for="kind in ['all','IDEA','Git','Obsidian','双链知识库','Markdown']" :key="kind" type="button" :aria-pressed="projectKind===kind" @click="projectKind=kind">{{kind==='all'?'全部':kind}}</button>
         </div>
         <small>仅搜索本次浏览已识别的项目，最多保留 2048 项；展开更多目录可发现项目。不扫描全盘。</small>
         <p v-if="ws.projectCatalogLimited" role="status">已达到项目索引上限，部分较早发现已移出。重新浏览相应目录可再次识别。</p>
@@ -470,6 +480,7 @@ onMounted(async () => {
         <template v-else-if="ws.fileCtx.entry">
           <template v-if="active === 'open'">
             <ContextMenuItem @click="ws.ctxOpenInNewTab(ws.fileCtx.entry)"><ExternalLink :size="15" /> {{ ws.fileCtx.entry.is_dir ? "新标签打开目录" : "打开文件 / 编辑" }}</ContextMenuItem>
+            <ContextMenuItem v-if="ws.fileCtx.entry.is_dir&&isCapabilityActive('vault')" @click="openKnowledgeVault">打开为双链知识库 / Obsidian</ContextMenuItem>
             <ContextMenuItem @click="ws.ctxOpenInExplorer(ws.fileCtx.entry)"><Folder :size="15" /> 系统文件管理器</ContextMenuItem>
             <ContextMenuItem @click="ws.ctxOpenInTerminal(ws.fileCtx.entry)"><Terminal :size="15" /> 在终端打开</ContextMenuItem>
           </template>
@@ -524,6 +535,7 @@ onMounted(async () => {
         <template v-if="ws.fileCtx.entry">
           <div class="ctx-sep"></div>
           <ContextMenuItem @click="ws.ctxOpenInNewTab(ws.fileCtx.entry)">📑 新标签打开</ContextMenuItem>
+          <ContextMenuItem v-if="ws.fileCtx.entry.is_dir&&isCapabilityActive('vault')" @click="openKnowledgeVault">打开为双链知识库 / Obsidian</ContextMenuItem>
           <ContextMenuItem @click="ws.ctxOpenInExplorer(ws.fileCtx.entry)">🗂 资源管理器打开</ContextMenuItem>
           <ContextMenuItem @click="ws.ctxOpenInTerminal(ws.fileCtx.entry)">💻 命令行终端打开</ContextMenuItem>
           <div class="ctx-sep"></div>

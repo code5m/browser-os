@@ -44,3 +44,8 @@ assert.equal(catalog.size,2,"negative scans cannot evict discovered project hint
 bounded.remember("/project-c",[dir(".idea")]);
 assert.equal(catalog.size,2);assert.equal(limited,1);
 bounded.invalidate();assert.equal(catalog.size,0);
+
+assert.deepEqual(detectProjectMarkers([dir(".obsidian"),file("Home.md"),dir(".git")]),["Obsidian","Git"]);
+assert.deepEqual(detectProjectMarkers([file(".obsidian"),file("Home.md")]),["Markdown"]);
+assert.deepEqual(detectProjectMarkers([file("README.txt")]),[]);
+assert.deepEqual(detectProjectMarkers([file("README.MD")]),["Markdown"]);

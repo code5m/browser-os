@@ -10,6 +10,8 @@ export function detectProjectMarkers(entries) {
   if (hasFile("package.json")) result.push("Node.js");
   if (hasFile("Cargo.toml")) result.push("Rust");
   if (hasDir(".vscode")) result.push("VS Code");
+  if (hasDir(".obsidian")) result.unshift("Obsidian");
+  else if (entries.some(e=>!e.is_dir&&/\.md$/i.test(e.name))) result.push("Markdown");
   if (hasFile("pyproject.toml")) result.push("Python");
   if (hasFile("go.mod")) result.push("Go");
   return result;
