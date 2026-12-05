@@ -146,6 +146,63 @@ export const useFileStore = defineStore("files", () => {
   let propertyGeneration=0,aiGeneration=0;
   const fileBuild=ref<{path:string;state:"loading"|"ready"|"unknown";commands:ReturnType<typeof projectBuildCommands>;message:string}|null>(null);
   let buildGeneration=0;
+  const buildRun=ref<Awaited<ReturnType<typeof bridge.projectBuild>>["active"]>(null);
+  const buildHistory=ref<Awaited<ReturnType<typeof bridge.projectBuild>>["history"]>([]);
+  const buildBusy=ref(false),buildStatus=ref(""),buildReview=ref<string|null>(null);
+  let buildTimer: ReturnType<typeof setTimeout>|null=null;
+  function stopBuildPolling(){if(buildTimer!==null){clearTimeout(buildTimer);buildTimer=null;}}
+  function scheduleBuildPoll(gen:number){
+    stopBuildPolling();
+    if(gen!==buildGeneration||!fileBuild.value||!buildRun.value||buildRun.value.status!=="running")return;
+    buildTimer=setTimeout(()=>{void refreshProjectBuild(gen);},1000);
+  }
+  async function refreshProjectBuild(gen=buildGeneration){
+    const current=fileBuild.value;if(!current||gen!==buildGeneration||buildBusy.value)return;
+    buildBusy.value=true;
+    try{
+      const view=await bridge.projectBuild(current.path,"history");
+      if(gen!==buildGeneration)return;
+      buildHistory.value=view.history;
+      if(view.active){buildRun.value=view.active;buildStatus.value="原生构建运行中";}
+      else if(buildRun.value?.status==="running"){
+        const runId=buildRun.value.run_id;
+        const terminal=view.history.find(row=>row.run_id===runId);
+        if(terminal){buildRun.value={...terminal,output_seq:0};buildStatus.value="已收到原生终态回执";}
+        else{try{const result=await bridge.scriptStatus(runId);if(gen!==buildGeneration)return;buildRun.value=result;buildStatus.value=result.status==="running"?"原生构建运行中":"已收到原生终态回执";}
+        catch{if(gen!==buildGeneration)return;buildStatus.value="运行结果未知，未确认结束；不会自动重试。";}}
+      }else buildStatus.value="已读取项目构建历史";
+    }catch{if(gen===buildGeneration)buildStatus.value="构建状态读取失败，保留已知回执。";}
+    finally{buildBusy.value=false;if(gen===buildGeneration)scheduleBuildPoll(gen);else if(fileBuild.value)void refreshProjectBuild();}
+  }
+  function canRunProjectBuild(command:string){
+    const current=fileBuild.value;
+    if(!current||current.state!=="ready")return false;
+    const windows=/^[a-z]:\//i.test(documentPathKey("",current.path));
+    return !windows||command==="cargo build"||command==="go build ./...";
+  }
+  function reviewProjectBuild(command:string){
+    if(buildBusy.value||buildRun.value?.status==="running"||!canRunProjectBuild(command)||!fileBuild.value?.commands.some(row=>row.command===command))return;
+    buildReview.value=command;
+  }
+  async function startProjectBuild(){
+    const current=fileBuild.value,command=buildReview.value,gen=buildGeneration;
+    if(!current||!command||buildBusy.value||!canRunProjectBuild(command)||!current.commands.some(row=>row.command===command)||buildRun.value?.status==="running")return;
+    buildReview.value=null;buildBusy.value=true;buildStatus.value="正在请求原生执行…";
+    try{
+      const view=await bridge.projectBuild(current.path,"start",command,true);
+      if(gen!==buildGeneration)return;
+      buildHistory.value=view.history;buildRun.value=view.started??view.active;
+      buildStatus.value=buildRun.value?"已收到原生运行回执":"运行结果未知，请刷新核对";
+    }catch{if(gen===buildGeneration)buildStatus.value="未确认构建启动；请刷新历史，不自动重试。";}
+    finally{buildBusy.value=false;if(gen===buildGeneration)void refreshProjectBuild(gen);else if(fileBuild.value)void refreshProjectBuild();}
+  }
+  async function cancelProjectBuild(){
+    const run=buildRun.value,gen=buildGeneration;if(!run||run.status!=="running"||buildBusy.value)return;
+    buildBusy.value=true;
+    try{await bridge.cancelScript(run.run_id);if(gen===buildGeneration)buildStatus.value="取消已请求，等待原生终态。";}
+    catch{if(gen===buildGeneration)buildStatus.value="取消回执未知，等待原生核对。";}
+    finally{buildBusy.value=false;if(gen===buildGeneration)scheduleBuildPoll(gen);else if(fileBuild.value)void refreshProjectBuild();}
+  }
   // ===== 目录图片预览：加载内部状态（实现细节，非公开治理态） =====
   let previewRequest = 0;
   let inlineReadRequest = 0;
@@ -827,7 +884,7 @@ export const useFileStore = defineStore("files", () => {
   }
   function closeFileAi(){++aiGeneration;fileAi.value=null;}
   async function inspectProjectBuild(entry:DirEntry){
-    const gen=++buildGeneration;
+    const gen=++buildGeneration;stopBuildPolling();buildRun.value=null;buildHistory.value=[];buildReview.value=null;buildStatus.value="";
     let path:string;
     try{path=entry.is_dir?entry.path:documentPathParent(entry.path);documentPathKey("",path);}
     catch{fileOperationStatus.value="无法核对项目路径，未读取配置。";closeFileCtx();return;}
@@ -848,9 +905,10 @@ export const useFileStore = defineStore("files", () => {
       if(gen!==buildGeneration)return;
       const commands=projectBuildCommands(entries,manifest,/^[a-z]:\//i.test(documentPathKey("",path)));
       fileBuild.value={path,state:"ready",commands,message:manifestWarning||(commands.length?"已按实际目录标记生成构建命令建议；未执行。":"当前目录未识别到支持的构建入口。")};
+      void refreshProjectBuild(gen);
     }catch{if(gen===buildGeneration)fileBuild.value={path,state:"unknown",commands:[],message:"无法读取项目配置，未生成构建命令。"};}
   }
-  function closeProjectBuild(){++buildGeneration;fileBuild.value=null;}
+  function closeProjectBuild(){++buildGeneration;stopBuildPolling();fileBuild.value=null;buildReview.value=null;buildRun.value=null;buildHistory.value=[];}
   async function copyProjectBuildCommand(command:string){
     if(fileBuild.value?.state!=="ready"||!fileBuild.value.commands.some(item=>item.command===command))return;
     try{await bridge.clipboardWrite(command);layout.showToast("命令已复制；未执行");}catch(error){layout.showToast(nativeErrorMessage(error,"复制命令失败"));}
@@ -1670,6 +1728,7 @@ export const useFileStore = defineStore("files", () => {
     fileCtx,
     selectingFiles, selectedFiles, fileClipboard, pastePlan, deletePlan, pasteBusy, fileOperationStatus, fileProperties, fileAi, fileBuild,
     inspectProjectBuild, closeProjectBuild, copyProjectBuildCommand, openProjectBuildTerminal,
+    buildRun, buildHistory, buildBusy, buildStatus, buildReview, canRunProjectBuild, reviewProjectBuild, startProjectBuild, cancelProjectBuild, refreshProjectBuild,
     setFileSelection, isFileSelected, toggleFileSelection, prepareBatchDelete, cancelBatchDelete, confirmBatchDelete, stageFileClipboard, exportSystemFileClipboard, importSystemFileClipboard, clearFileClipboard, prepareFilePaste, cancelFilePaste, confirmFilePaste, inspectFileProperties, closeFileProperties, openFileAi, closeFileAi,
     currentLocalPath,
     onFileContext,

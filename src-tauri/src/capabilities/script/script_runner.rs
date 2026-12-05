@@ -311,6 +311,16 @@ impl ScriptProcessTable {
             .map(|e| e.state.lock().unwrap_or_else(|p| p.into_inner()).clone())
     }
 
+    /// Exact project owner, never infer an active run from a history row.
+    pub(crate) fn active_project_run(&self, project_id: &str) -> Option<RunSnapshot> {
+        let runs = self.lock_runs();
+        runs.values().filter(|entry| entry.script_id == project_id)
+            .find_map(|entry| {
+                let state = entry.state.lock().unwrap_or_else(|p| p.into_inner());
+                (!state.status.is_terminal()).then(|| state.clone())
+            })
+    }
+
     /// Pin the existing supervisor's state, even if the table later evicts a
     /// finished entry. Only the supervisor publishes a terminal state.
     pub(crate) fn wait_for_supervisor(
@@ -981,6 +991,32 @@ fn start_argv_run_owned(
     owned_id: Option<uuid::Uuid>,
     before_spawn: impl FnOnce() -> Result<(), RunError>,
 ) -> Result<StartedRun, RunError> {
+    start_argv_run_inner(table, script_id, timeout_secs, argv, cwd, home_dir, app, records_file, owned_id, before_spawn, false)
+}
+
+pub(crate) fn start_project_build(
+    table: &Arc<ScriptProcessTable>, project_id: &str, argv: Vec<String>, cwd: PathBuf,
+    home_dir: &Path, app: AppHandle, records_file: PathBuf,
+) -> Result<StartedRun, RunError> {
+    start_argv_run_inner(table, project_id, MAX_TIMEOUT_SECS, argv, cwd, home_dir,
+        Some(app), Some(records_file), None, || Ok(()), true)
+}
+
+fn start_argv_run_inner(
+    table: &Arc<ScriptProcessTable>,
+    script_id: &str,
+    timeout_secs: u32,
+    argv: Vec<String>,
+    cwd: PathBuf,
+    home_dir: &Path,
+    app: Option<AppHandle>,
+    records_file: Option<PathBuf>,
+    owned_id: Option<uuid::Uuid>,
+    before_spawn: impl FnOnce() -> Result<(), RunError>,
+    project_build: bool,
+) -> Result<StartedRun, RunError> {
+    #[cfg(not(windows))]
+    let _ = project_build;
     let timeout = effective_timeout(timeout_secs)?;
 
     // --- 1) 并发检查 + 占位注册（同一锁内，原子） ---
@@ -1053,6 +1089,7 @@ fn start_argv_run_owned(
             "python3.exe",
         ]
         .contains(&executable.as_str())
+            && !(project_build && ["cargo.exe", "go.exe"].contains(&executable.as_str()))
         {
             table.lock_runs().remove(&run_id);
             return Err(RunError::UnsupportedPlatform);

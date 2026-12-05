@@ -251,7 +251,34 @@ onMounted(async () => {
         <small v-if="ws.fileProperties.entry.is_dir">最多统计 10000 项、64 层；遇到链接、无权限项或超限不返回不完整总数。统计不是文件系统快照。</small>
       </section>
       <section v-if="ws.fileAi" class="file-operation-panel" aria-label="文件 AI 助手"><header><strong>文件 AI 助手 · {{ws.fileAi.path}}</strong><button @click="ws.closeFileAi()">关闭</button></header><p role="status">{{ws.fileAi.message}}</p><AiAssistant v-if="ws.fileAi.state==='ready'" :key="ws.fileAi.path" scope="workbench" :context="ws.fileAi.context"/></section>
-      <section v-if="ws.fileBuild" class="file-operation-panel" aria-label="项目构建工具"><header><strong>项目构建工具</strong><button @click="ws.closeProjectBuild()">关闭</button></header><small>{{ws.fileBuild.path}}</small><p role="status">{{ws.fileBuild.message}}</p><template v-if="ws.fileBuild.state==='ready'"><div v-for="command in ws.fileBuild.commands" :key="command.command"><strong>{{command.tool}}</strong> <code>{{command.command}}</code> <button @click="ws.copyProjectBuildCommand(command.command)">复制命令</button><small>{{command.detail}}</small></div><button @click="ws.openProjectBuildTerminal()">打开项目终端</button><small>只打开现有终端；不会执行上述命令、下载依赖或自动修改项目。</small></template></section>
+      <section v-if="ws.fileBuild" class="file-operation-panel" aria-label="项目构建工具">
+        <header><strong>项目构建工具</strong><button @click="ws.closeProjectBuild()">关闭</button></header>
+        <small>{{ws.fileBuild.path}}</small><p role="status">{{ws.fileBuild.message}}</p>
+        <template v-if="ws.fileBuild.state==='ready'">
+          <div v-for="command in ws.fileBuild.commands" :key="command.command">
+            <strong>{{command.tool}}</strong> <code>{{command.command}}</code>
+            <button @click="ws.copyProjectBuildCommand(command.command)">复制命令</button>
+            <button v-if="ws.canRunProjectBuild(command.command)" :disabled="ws.buildBusy||ws.buildRun?.status==='running'" @click="ws.reviewProjectBuild(command.command)">独立运行…</button>
+            <small v-else>当前原生平台仅支持终端手工运行该工具。</small>
+            <small>{{command.detail}}</small>
+          </div>
+          <div v-if="ws.buildReview" role="group" aria-label="确认项目构建">
+            <strong>确认执行 {{ws.buildReview}}？</strong><small>项目：{{ws.fileBuild.path}}。构建脚本可执行项目代码、联网及写入文件；不是沙箱。仅在信任此项目时执行，最长 600 秒。</small>
+            <button :disabled="ws.buildBusy" @click="ws.startProjectBuild()">确认运行</button><button @click="ws.buildReview=null">取消</button>
+          </div>
+          <button @click="ws.openProjectBuildTerminal()">打开项目终端</button>
+          <button :disabled="ws.buildBusy" @click="ws.refreshProjectBuild()">刷新运行及历史</button>
+          <p role="status">{{ws.buildStatus}}</p>
+          <div v-if="ws.buildRun">
+            <strong>运行 {{ws.buildRun.run_id}}</strong><small>{{ws.buildRun.status}} · exit {{ws.buildRun.exit_code??'—'}}</small>
+            <button v-if="ws.buildRun.status==='running'" :disabled="ws.buildBusy" @click="ws.cancelProjectBuild()">请求取消</button>
+            <small v-if="ws.buildRun.truncated">输出已截断</small>
+            <pre style="max-height:220px;overflow:auto;white-space:pre-wrap">{{ws.buildRun.output_tail}}</pre>
+          </div>
+          <details v-for="run in ws.buildHistory" :key="run.run_id"><summary>{{run.finished_at}} · {{run.status}} · {{run.run_id}}</summary><small>exit {{run.exit_code??'—'}}<template v-if="run.truncated"> · 输出已截断</template></small><pre style="max-height:220px;overflow:auto;white-space:pre-wrap">{{run.output_tail}}</pre></details>
+          <small>运行与历史复用现有原生进程监管；关闭面板不会取消执行。</small>
+        </template>
+      </section>
       <template v-if="ws.inlineFile">
         <div class="fedit-head">
           <span class="fedit-name" :title="ws.inlineFile">{{ documentPathName(ws.inlineFile) }}</span>

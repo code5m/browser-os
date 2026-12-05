@@ -1144,6 +1144,8 @@ export const bridge = {
     invoke<void>("copy_path", { src, dstDir }),
   fileClipboardRead: () => invoke<DirEntry[]>("file_clipboard_read"),
   fileClipboardWrite: (paths: string[]) => invoke<void>("file_clipboard_write", { paths }),
+  projectBuild: (path: string, action: "history" | "start", command: string | null = null, confirmed = false) =>
+    invoke<{project_id:string;active:RunSnapshot|null;history:ScriptRunRecord[];started:RunSnapshot|null}>("project_build", { path, action, command, confirmed }),
   fileProperties: (path: string, includeDirectoryStats = false) =>
     invoke<{
       is_dir: boolean; size: number | null; modified_ms: number | null; created_ms: number | null;

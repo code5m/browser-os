@@ -2428,6 +2428,7 @@ fn main() {
             bridge::copy_path,
             bridge::file_clipboard_read,
             bridge::file_clipboard_write,
+            bridge::project_build,
             bridge::file_properties,
             bridge::create_dir,
             bridge::delete_path,

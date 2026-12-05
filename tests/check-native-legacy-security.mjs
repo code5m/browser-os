@@ -44,7 +44,7 @@ for(const [path,source] of sourceFiles){
     assert.ok(defaultCommands.has(name),`${path}: ${name} is guarded but absent from the main-window ACL`);
   }
 }
-for(const name of ['list_dir','read_file','read_image_data_url','write_file','create_file','copy_path','file_clipboard_read','file_clipboard_write','file_properties','create_dir','delete_path','rename_path','reveal_artifact','open_source','launch_app','fill_browser_credential']){
+for(const name of ['list_dir','read_file','read_image_data_url','write_file','create_file','copy_path','file_clipboard_read','file_clipboard_write','project_build','file_properties','create_dir','delete_path','rename_path','reveal_artifact','open_source','launch_app','fill_browser_credential']){
   assert.ok(reviewed.has(name)&&defaultCommands.has(name),`missing reviewed main-window command: ${name}`);
 }
 assert.ok(guardedNames.size>=56,'runtime caller audit must not regress to an empty scan');

@@ -1296,6 +1296,17 @@ commands:
     permission: "fs.read + clipboard.write"
     current_boundary: "workspace owner and shared native clipboard adapter"
     target_boundary: "capability-owned native adapter module (declare + gate)"
+  project_build:
+    runtime_guard: "legacy-main"
+    file: "src-tauri/src/bridge/filesystem_commands.rs"
+    owner: "workspace"
+    category: "CAPABILITY_NATIVE_ADAPTER"
+    callers: "src/capabilities/workspace/state/useFileStore.ts"
+    side_effect: "explicit fixed project build command; existing process supervisor and bounded run receipts"
+    resource: "FILESYSTEM"
+    permission: "fs.read + process.spawn"
+    current_boundary: "workspace owner and existing script runner"
+    target_boundary: "capability-owned native adapter module (declare + gate)"
   copy_path:
     runtime_guard: "legacy-main"
     file: "src-tauri/src/bridge/filesystem_commands.rs"

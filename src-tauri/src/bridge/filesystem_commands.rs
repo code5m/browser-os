@@ -198,6 +198,117 @@ mod file_clipboard_tests {
     }
 }
 
+// Project build plans accept only fixed native tool/goal combinations. The
+// project itself may execute arbitrary build hooks: the main UI must show
+// the exact command and obtain an explicit user decision before starting.
+fn project_build_argv(root: &std::path::Path, roots: &[std::path::PathBuf], command: &str) -> Result<Vec<String>, String> {
+    let regular = |name: &str| safe_fs::entry_metadata(&root.join(name), roots).is_ok_and(|m| m.is_file());
+    let argv = match command {
+        "cargo build" if regular("Cargo.toml") => vec![if cfg!(windows) {"cargo.exe"} else {"cargo"}, "build"],
+        "go build ./..." if regular("go.mod") => vec![if cfg!(windows) {"go.exe"} else {"go"}, "build", "./..."],
+        _ if !cfg!(windows) => {
+            let (program, goal) = command.split_once(' ').ok_or("PROJECT_BUILD_COMMAND_DENIED")?;
+            match (program, goal) {
+                ("mvn" | "./mvnw", "package" | "test" | "clean" | "verify") if regular("pom.xml")
+                    && (program == if regular("mvnw") {"./mvnw"} else {"mvn"}) => vec![program, goal],
+                ("gradle" | "./gradlew", "build" | "test" | "tasks" | "clean")
+                    if (regular("build.gradle") || regular("build.gradle.kts"))
+                    && (program == if regular("gradlew") {"./gradlew"} else {"gradle"}) => vec![program, goal],
+                ("npm", "run build" | "run test" | "run lint" | "run check") if regular("package.json") => {
+                    let bytes = safe_fs::read_regular(&root.join("package.json"), roots, 1024*1024)
+                        .map_err(|_| "PROJECT_BUILD_MANIFEST_UNAVAILABLE")?;
+                    let manifest: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| "PROJECT_BUILD_MANIFEST_INVALID")?;
+                    let script = goal.strip_prefix("run ").ok_or("PROJECT_BUILD_COMMAND_DENIED")?;
+                    if !manifest["scripts"][script].is_string() { return Err("PROJECT_BUILD_COMMAND_DENIED".into()); }
+                    vec!["npm", "run", script]
+                }
+                _ => return Err("PROJECT_BUILD_COMMAND_DENIED".into()),
+            }
+        }
+        _ => return Err("PROJECT_BUILD_PLATFORM_UNSUPPORTED".into()),
+    };
+    Ok(argv.into_iter().map(str::to_owned).collect())
+}
+
+#[derive(serde::Serialize)]
+pub struct ProjectBuildView {
+    project_id: String,
+    active: Option<crate::script_runner::RunSnapshot>,
+    history: Vec<crate::script_runner::ScriptRunRecord>,
+    started: Option<crate::script_runner::RunSnapshot>,
+}
+
+/// Separate build output, exact run identity, bounded native history and
+/// cancel via the existing script supervisor. No arbitrary frontend argv,
+/// shell concatenation, second process owner, or automatic build execution.
+#[tauri::command]
+pub async fn project_build(app: AppHandle, webview: tauri::Webview, path: String,
+    action: String, command: Option<String>, confirmed: bool) -> Result<ProjectBuildView, String> {
+    crate::shared::native_legacy_policy::require_main(&webview, "project_build")?;
+    safe_fs::require_secure_adapter()?;
+    if path.len() > 4096 || path.chars().any(char::is_control) {return Err("PROJECT_BUILD_PATH_INVALID".into());}
+    crate::capabilities::workspace::FILESYSTEM_IO.run(move || {
+        use sha2::{Digest, Sha256};
+        let roots = workspace::allowed_roots(&app);
+        let raw = std::path::Path::new(&path);
+        if !raw.is_absolute() || raw.components().any(|c|matches!(c,std::path::Component::ParentDir)) {
+            return Err("PROJECT_BUILD_PATH_INVALID".into());
+        }
+        if !safe_fs::entry_metadata(raw,&roots).map_err(|_|"PROJECT_BUILD_PATH_DENIED")?.is_dir() {
+            return Err("PROJECT_BUILD_PATH_DENIED".into());
+        }
+        let root = crate::security_policy::check_path_within_roots(&path,&roots).map_err(safe_fs::policy_error)?;
+        let key = root.to_str().ok_or("PROJECT_BUILD_PATH_INVALID")?;
+        // 128-bit project key fits existing script ID grammar; this is a
+        // routing identifier, not authorization or a durable path grant.
+        let digest = format!("{:x}",Sha256::digest(key.as_bytes()));
+        let project_id = format!("build-{}",&digest[..32]);
+        let table=std::sync::Arc::clone(&app.state::<AppState>().script_runs);
+        let records=workspace::script_runs_file(&app);
+        let started = match action.as_str() {
+            "history" if command.is_none() && !confirmed => None,
+            "start" if confirmed => {
+                if app.state::<AppState>().shutdown_requested.load(std::sync::atomic::Ordering::Acquire) {
+                    return Err("PROJECT_BUILD_STOPPING".into());
+                }
+                let command=command.as_deref().filter(|s|s.len()<=64).ok_or("PROJECT_BUILD_COMMAND_DENIED")?;
+                let argv=project_build_argv(&root,&roots,command)?;
+                let home=app.path().home_dir().map_err(|_|"HOME_UNAVAILABLE")?;
+                let run=crate::script_runner::start_project_build(&table,&project_id,argv,root,&home,app.clone(),records.clone())
+                    .map_err(|e|e.code().to_owned())?;
+                Some(run.snapshot())
+            }
+            _ => return Err("PROJECT_BUILD_CONFIRMATION_REQUIRED".into()),
+        };
+        let mut history=crate::script_runner::load_run_records(&records);
+        history.retain(|row|row.script_id==project_id);
+        history.sort_by(|a,b|b.finished_at.cmp(&a.finished_at));
+        history.truncate(10);
+        let active=table.active_project_run(&project_id);
+        Ok(ProjectBuildView{project_id,active,history,started})
+    }).await
+}
+
+#[cfg(all(test, target_os="linux"))]
+mod project_build_tests {
+    use super::*;
+    #[test]
+    fn only_existing_fixed_build_entries_are_admitted() {
+        let root=std::env::temp_dir().join(format!("browseros-build-plan-{}",uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let root=root.canonicalize().unwrap();
+        let roots=[root.clone()];
+        std::fs::write(root.join("package.json"),br#"{"scripts":{"build":"echo candidate"}}"#).unwrap();
+        assert_eq!(project_build_argv(&root,&roots,"npm run build").unwrap(),vec!["npm","run","build"]);
+        assert!(project_build_argv(&root,&roots,"npm run test").is_err());
+        assert!(project_build_argv(&root,&roots,"npm run build; touch x").is_err());
+        assert!(project_build_argv(&root,&roots,"cargo build").is_err());
+        std::fs::write(root.join("Cargo.toml"),"").unwrap();
+        assert_eq!(project_build_argv(&root,&roots,"cargo build").unwrap(),vec!["cargo","build"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
 /// 列出指定路径的目录内容（不递归）
 #[tauri::command]
 pub async fn list_dir(

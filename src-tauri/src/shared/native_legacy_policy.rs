@@ -85,6 +85,7 @@ pub fn authorize_label(label: &str, command: &str) -> Result<(), String> {
             | "copy_path"
             | "file_clipboard_read"
             | "file_clipboard_write"
+            | "project_build"
             | "file_properties"
             | "create_dir"
             | "delete_path"
@@ -180,6 +181,8 @@ mod tests {
         assert!(authorize_label("tab-1", "clipboard_write").is_err());
         assert!(authorize_label("tab-1", "file_clipboard_read").is_err());
         assert!(authorize_label("grid-2", "file_clipboard_write").is_err());
+        assert!(authorize_label("tab-1", "project_build").is_err());
+        assert!(authorize_label("main", "project_build").is_ok());
         assert!(authorize_label("grid-2", "eval_in_tab").is_err());
         assert!(authorize_label("main", "nonexistent_native_command").is_err());
         assert!(authorize_label("main", "session_delete").is_ok());
