@@ -251,3 +251,14 @@
 
 - [ ] **DBUX-05 补技术验收 · P1 · 功能 / 交互 · 重要性高 · 难度中：以实际导出的文件为准。** 已有「发起下载不等于保存」条目，本处补证据，不另立项。[数据库导出](https://github.com/code5m/browser-os/blob/c50941fe21c4f5ef95b40182e74f2023d731bcfb/src/capabilities/database/ui/DatabaseOutput.vue#L167-L178)由主工作台触发 Blob 下载，[主窗口创建](https://github.com/code5m/browser-os/blob/c50941fe21c4f5ef95b40182e74f2023d731bcfb/src-tauri/src/main.rs#L2183-L2195)没有显式下载回调。[Linux 浏览器标签观察器](https://github.com/code5m/browser-os/blob/c50941fe21c4f5ef95b40182e74f2023d731bcfb/tauri-browser-tabs/crates/tauri-plugin-browser-tabs/src/native_downloads.rs#L241-L281)按发起网页视图匹配，[独立浏览网格](https://github.com/code5m/browser-os/blob/c50941fe21c4f5ef95b40182e74f2023d731bcfb/src-tauri/src/main.rs#L491-L510)上报计数但无目标文件路径。不能用这些网页下载记录为数据库导出签收。[当前依赖 Tauri 2.11.5 的事件定义](https://github.com/tauri-apps/tauri/blob/tauri-v2.11.5/crates/tauri/src/webview/mod.rs#L74-L103)可提供成功标识及可选路径；是否对 Ubuntu 主工作台的 Blob 可用，仍待实测，不用缺失事件推断下载失败。
   - **验收（NOT_RUN）：** 沿用 MON-01 的 51 行 JSON，只按实际落盘文件读回列、条数和末 ID；如果安装版确有保存交互，另记一次取消不能算成功。若以后评审批准改为直接保存，保留 [当前 CSV／TSV／JSON 5 MiB 序列化上限](https://github.com/code5m/browser-os/blob/c50941fe21c4f5ef95b40182e74f2023d731bcfb/src/capabilities/database/model/studioSql.mjs#L117-L129)，不可直接以 [1 MiB 的通用授权文本写入](https://github.com/code5m/browser-os/blob/c50941fe21c4f5ef95b40182e74f2023d731bcfb/src-tauri/src/bridge/filesystem_commands.rs#L270-L299)代替。用合成的 1 MiB 以上、5 MiB 内结果另验，不放宽已批准目录、覆盖或权限门禁。不改源码，未安装、未查库、未读回。执行／独立复核待定。
+
+### 2026-12-05 · 用户要求继续全部整改：本轮源码交付
+
+固定分支 `ci/browseros-v2-final-20261127`；执行人 ChatGPT，独立复核待安排。下列勾选仅指明确源码子项，不代表 CODE_PASS/PACKAGE_PASS/GUI_PASS。已交付子项禁止重复实施，发现真实回归再定点打开。所有本轮测试夹具、编译、CI、安装、GUI 和跨平台实测 NOT_RUN。
+
+- [x] DBUX-05 源码子项：仅验证实际选中原始行列的二进制占位保护，复制回执按结果与请求代次及实际行列范围核对；Blob 下载明确是请求，不冒充磁盘保存。[bc82caa](https://github.com/code5m/browser-os/commit/bc82caa015ca3382269dae98be63505a3e9692d4)、[c0fdb3b](https://github.com/code5m/browser-os/commit/c0fdb3ba19fca04e4a31e763ae84afe7bca1bfbd)。
+- [x] DBUX-09 源码子项：收起的 Output 点击 SQL 来源主动展开，收起后同步来源显示与 aria 状态；bc82caa。
+- [x] DBUX-12 源码子项：按文档及查询 ID 单飞取消，连接准备时可阻止尚未派发的查询；已派发仅接受原生取消回执，未知允许明确重请求，不自动关闭会话/事务；最大化 Output 有取消入口与结果/错误提示。[28fc7d2](https://github.com/code5m/browser-os/commit/28fc7d211f542888315b386c99a2a74feeb2a4b9)、bc82caa。
+- [x] DBUX-16 源码子项：按精确原生结果对象与文档恢复本地筛选、排序、分页、选区、滚动位置和网格 Tab 入口；新结果不继承旧选区；同批结果编号 aria-pressed，分隔条像素数值范围、查询页与工作区方向键、SQL 编辑器按文档 ID 隔离撤销。[af63e60](https://github.com/code5m/browser-os/commit/af63e602f2ea7b0f0cc65bdaac11586c14cefecf)、c0fdb3b、[8546034](https://github.com/code5m/browser-os/commit/85460344ae00c7e4335016c432a31a7cdcdadd6b)。
+- [x] DBUX-07 源码子项：只读记录详情明确原始返回行索引，不把排序显示序号冒充原始身份；bc82caa。
+- [ ] DBUX-05 真实文件写盘回执、DBUX-12 真正停止/数据库事务语义、DBUX-16 多页/多批次/焦点与表页卸载重挂等真实回归，以及 DBUX-15 参数绑定、DBUX-17 固定结果、DBUX-18 对象回源剩余范围未结案。回归候选 [1b0b521](https://github.com/code5m/browser-os/commit/1b0b52110ffae5fc7faf9d7774b4b90d8e3db004)；NOT_RUN。
