@@ -150,3 +150,43 @@ export function appendCodingPreview(current,delta,limit=65536){
   while(end>0&&(bytes[end]&0xc0)===0x80)end--;
   return {text:current.text+new TextDecoder().decode(bytes.subarray(0,end)),bytes:current.bytes+end,truncated:true};
 }
+
+
+// A UI review is tied to the exact proposal object, not just the filename.
+// Native application still verifies the actual path, source hash and conflicts.
+export function reviewedProposalCount(changes, reviewed) {
+  return changes.filter(change => reviewed.has(change)).length;
+}
+
+export function previewMatchesBaseline(change, file) {
+  return change.expected_hash === null ? file === null :
+    typeof change.expected_hash === 'string' && !!file &&
+    file.hash === change.expected_hash && typeof file.content === 'string';
+}
+
+export function workbenchPhase({recovery,status,pending,changes,running,busy,cancel,checkpoint,connected}) {
+  if(recovery || status==='provider_conflict')return '需要核对会话';
+  if(pending.some(item=>item.status==='unknown'))return '外部结果待核对';
+  if(running && cancel==='unknown')return '停止回执未知';
+  if(running && cancel!=='idle')return '停止请求中 / 等待终态';
+  if(running)return '模型执行中';
+  if(pending.some(item=>item.status==='executing'))return '外部操作执行中';
+  if(pending.some(item=>item.status==='result_ready'))return '待确认原生回执';
+  if(pending.length)return '等待人工审批';
+  if(changes)return '待审核文件变更';
+  if(busy)return '处理当前请求';
+  if(checkpoint)return '等待显式续跑';
+  if(status==='cancelled')return '本轮已停止';
+  if(status==='step_limit')return '达到步数上限';
+  if(status==='complete')return '本轮已完成';
+  if(['error','failed','provider_error','response_denied','interrupted'].includes(status))return '本轮未正常结束';
+  return connected?'等待指令':'未打开项目';
+}
+
+export function approvalStatusLabel(status, consumed = false) {
+  if(status==='unknown')return '结果待核对';
+  if(status==='result_ready')return '待确认原生回执';
+  if(status==='executing')return '执行已受理 / 待核对';
+  if(status==='pending')return consumed?'请求已提交 / 待核对':'等待审批';
+  return '状态待核对';
+}
