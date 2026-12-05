@@ -22,10 +22,11 @@ export function useGridSurface(options:{
   const size=computed(()=>gridRangeSize(rect.value));
   const windowRange=computed(()=>enabled.value?gridVirtualWindow(rows.value.length,top.value,height.value,header.value):{start:0,end:rows.value.length,before:0,after:0});
   let pointer:number|null=null,version=0,focusTicket=0,observer:ResizeObserver|null=null;
+  let dragPosition:{x:number;y:number}|null=null,scrollFrame=0;
   function allowed(){return enabled.value&&!options.blocked?.value;}
   function selected(row:string,column:number){return gridRangeContains(rect.value,rowIndex.value.get(row)??-1,columnIndex.value.get(column)??-1);}
   function selection(){return gridRangeSlice(rows.value,columns.value,rect.value);}
-  function clear(){pointer=null;range.value=null;menu.value=null;++focusTicket;}
+  function clear(){stopPointer();range.value=null;menu.value=null;++focusTicket;}
   function reset(resetScroll=true){
     const epoch=++version;clear();
     if(resetScroll){
@@ -99,17 +100,50 @@ export function useGridSurface(options:{
     closeMenu(false);
     if(!point)return;
     if(event.ctrlKey||event.metaKey||event.altKey)return;
-    ++focusTicket;pointer=event.pointerId;
+    ++focusTicket;stopPointer();pointer=event.pointerId;
     setRange(point,event.shiftKey);
     // Do not capture the pointer: ordinary double-click and existing value
     // editor activation must still reach the original data cell.
     cell?.focus({preventScroll:true});
   }
   function onPointerMove(event:PointerEvent){
-    if(pointer!==event.pointerId||!(event.buttons&1)||!allowed())return;
+    if(pointer!==event.pointerId)return;
+    if(!(event.buttons&1)||!allowed()){stopPointer();return;}
+    dragPosition={x:event.clientX,y:event.clientY};
     const point=pointFor(cellFrom(event));if(point)setRange(point,true);
+    if(!scrollFrame)scrollFrame=requestAnimationFrame(scrollDragEdge);
   }
-  function stopPointer(){pointer=null;}
+  function onWindowMove(event:PointerEvent){
+    if(pointer===event.pointerId&&!host.value?.contains(event.target as Node))onPointerMove(event);
+  }
+  function scrollDragEdge(){
+    scrollFrame=0;
+    const root=host.value,pos=dragPosition,activePointer=pointer,epoch=version;
+    if(!root||!pos||activePointer===null||!allowed()||!range.value)return;
+    const bounds=root.getBoundingClientRect();
+    const left=bounds.left,topEdge=bounds.top+header.value,right=left+root.clientWidth,bottom=bounds.top+root.clientHeight;
+    if(bottom<=topEdge||right<=left||pos.x<left-36||pos.x>right+36||pos.y<topEdge-36||pos.y>bottom+36)return;
+    const speed=(value:number,low:number,high:number)=>value<low+24?-Math.min(24,Math.ceil((low+24-value)/2)):value>high-24?Math.min(24,Math.ceil((value-high+24)/2)):0;
+    const oldTop=root.scrollTop,oldLeft=root.scrollLeft;
+    root.scrollTop+=speed(pos.y,topEdge,bottom);
+    root.scrollLeft+=speed(pos.x,left,right);
+    if(root.scrollTop===oldTop&&root.scrollLeft===oldLeft)return;
+    refresh();
+    void nextTick(()=>{
+      if(activePointer!==pointer||epoch!==version||root!==host.value||!allowed()||!range.value)return;
+      const current=dragPosition;if(!current)return;
+      const x=Math.max(left+2,Math.min(right-2,current.x)),y=Math.max(topEdge+2,Math.min(bottom-2,current.y));
+      const cell=(root.ownerDocument.elementFromPoint(x,y) as HTMLElement|null)?.closest?.<HTMLElement>('[data-grid-row][data-grid-col]')||null;
+      const point=pointFor(cell);
+      if(point)setRange(point,true);
+      else if(rows.value.length){
+        const at=Math.max(0,Math.min(rows.value.length-1,Math.floor((root.scrollTop+Math.max(0,y-topEdge))/GRID_ROW_HEIGHT)));
+        setRange({row:rows.value[at],column:range.value.end.column},true);
+      }
+      if(!scrollFrame)scrollFrame=requestAnimationFrame(scrollDragEdge);
+    });
+  }
+  function stopPointer(){pointer=null;dragPosition=null;if(scrollFrame){cancelAnimationFrame(scrollFrame);scrollFrame=0;}}
   function openMenu(point:GridPoint,x:number,y:number){
     const root=host.value;if(!root||!allowed())return;
     if(!selected(point.row,point.column))setRange(point);
@@ -157,7 +191,7 @@ export function useGridSurface(options:{
     }
     void nextTick(refresh);
   },{flush:'post'});
-  onMounted(()=>{window.addEventListener('pointerup',stopPointer);window.addEventListener('pointercancel',stopPointer);window.addEventListener('blur',stopPointer);document.addEventListener('pointerdown',onOutside,true);});
-  onBeforeUnmount(()=>{++version;++focusTicket;observer?.disconnect();window.removeEventListener('pointerup',stopPointer);window.removeEventListener('pointercancel',stopPointer);window.removeEventListener('blur',stopPointer);document.removeEventListener('pointerdown',onOutside,true);});
+  onMounted(()=>{window.addEventListener('pointermove',onWindowMove,{passive:true});window.addEventListener('pointerup',stopPointer);window.addEventListener('pointercancel',stopPointer);window.addEventListener('blur',stopPointer);document.addEventListener('pointerdown',onOutside,true);});
+  onBeforeUnmount(()=>{++version;++focusTicket;stopPointer();observer?.disconnect();window.removeEventListener('pointermove',onWindowMove);window.removeEventListener('pointerup',stopPointer);window.removeEventListener('pointercancel',stopPointer);window.removeEventListener('blur',stopPointer);document.removeEventListener('pointerdown',onOutside,true);});
   return {range,rect,size,menu,windowRange,selected,selection,setRange,clear,reset,selectAll,selectRow,selectColumn,elementFor,focusPoint,closeMenu,onScroll,onPointerDown,onPointerMove,onContext,onKey,refresh};
 }
