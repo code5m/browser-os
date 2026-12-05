@@ -1000,6 +1000,43 @@ fn pr_pin(root: &Path, number: u32) -> Result<String, String> {
     }
     Ok(head.into())
 }
+fn parse_compare_paths(records: &str) -> Result<Vec<Value>, String> {
+    if !records.is_empty() && !records.ends_with('\0') {
+        return Err("GIT_STUDIO_COMPARE_FILES_FORMAT".into());
+    }
+    let parts = records.split_terminator('\0').collect::<Vec<_>>();
+    if parts.len() > FILE_CAP * 3 {
+        return Err("GIT_STUDIO_COMPARE_FILES_FORMAT".into());
+    }
+    let mut files = Vec::new();
+    let mut index = 0;
+    while index < parts.len() {
+        let status = parts[index];
+        index += 1;
+        let mut bytes = status.bytes();
+        let kind = bytes.next().ok_or("GIT_STUDIO_COMPARE_FILES_FORMAT")?;
+        if !b"ACDMRTUXB".contains(&kind) || !bytes.all(|b| b.is_ascii_digit()) {
+            return Err("GIT_STUDIO_COMPARE_FILES_FORMAT".into());
+        }
+        let previous = if matches!(kind, b'R' | b'C') {
+            let path = *parts.get(index).ok_or("GIT_STUDIO_COMPARE_FILES_FORMAT")?;
+            safe_path(path)?;
+            index += 1;
+            Some(path)
+        } else {
+            None
+        };
+        let path = *parts.get(index).ok_or("GIT_STUDIO_COMPARE_FILES_FORMAT")?;
+        safe_path(path)?;
+        index += 1;
+        files.push(json!({"status":status,"path":path,"previous_path":previous}));
+        if files.len() > FILE_CAP {
+            return Err("GIT_STUDIO_COMPARE_FILES_FORMAT".into());
+        }
+    }
+    Ok(files)
+}
+
 fn read(root: &Path, input: &StudioInput) -> Result<Value, String> {
     let selected = input.paths.first().map(String::as_str);
     if let Some(p) = selected {
@@ -1180,10 +1217,18 @@ fn read(root: &Path, input: &StudioInput) -> Result<Value, String> {
                 root,
                 input.other.as_deref().ok_or("GIT_STUDIO_COMPARE_TARGET")?,
             )?;
+            // Compare the exact endpoints, with NUL-separated rename records.
+            // If the UI selects a renamed file it passes both original paths;
+            // literal pathspecs prevent filename syntax from selecting other files.
+            if input.paths.len() > 2 {
+                return Err("GIT_STUDIO_COMPARE_PATH_LIMIT".into());
+            }
             let mut diff_args = vec![
+                "--literal-pathspecs",
                 "diff",
                 "--no-ext-diff",
                 "--no-textconv",
+                "--find-renames",
                 before.as_str(),
                 after.as_str(),
                 "--",
@@ -1194,8 +1239,11 @@ fn read(root: &Path, input: &StudioInput) -> Result<Value, String> {
             }
             let patch = git(root, &diff_args)?;
             let mut name_args = vec![
+                "--literal-pathspecs",
                 "diff",
                 "--name-status",
+                "-z",
+                "--find-renames",
                 before.as_str(),
                 after.as_str(),
                 "--",
@@ -1205,19 +1253,7 @@ fn read(root: &Path, input: &StudioInput) -> Result<Value, String> {
                 name_args.push(path);
             }
             let names = git(root, &name_args)?;
-            let files = names
-                .lines()
-                .filter_map(|line| {
-                    let mut parts = line.splitn(2, '\t');
-                    let status = parts.next()?.trim();
-                    let path = parts.next()?.trim();
-                    if path.is_empty() {
-                        None
-                    } else {
-                        Some(json!({"status":status,"path":path}))
-                    }
-                })
-                .collect::<Vec<_>>();
+            let files = parse_compare_paths(&names)?;
             Ok(json!({"before":before,"after":after,"patch":patch,"files":files}))
         }
         "commit_diff" => {
@@ -2277,6 +2313,17 @@ pub fn git_studio_cancel(app: AppHandle, webview: Webview, job_id: String) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compare_rename_records_keep_both_exact_paths_and_fail_closed() {
+        let rows = parse_compare_paths("R100\0old name.txt\0new name.txt\0M\0plain.txt\0").unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["previous_path"], "old name.txt");
+        assert_eq!(rows[0]["path"], "new name.txt");
+        assert!(rows[1]["previous_path"].is_null());
+        assert!(parse_compare_paths("R100\0old.txt\0").is_err());
+        assert!(parse_compare_paths("M\0plain.txt").is_err());
+        assert!(parse_compare_paths("R100\0.git/config\0new.txt\0").is_err());
+    }
     #[test]
     fn studio_check_states_fail_closed() {
         for x in [
