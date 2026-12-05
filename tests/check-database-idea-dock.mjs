@@ -180,3 +180,13 @@ assert.equal(readResultView('doc-A',null),null);
 assert.match(output,/assertLosslessQueryExport\(projected\)/,'binary refusal covers the actual raw selected projection');
 assert.match(output,/实际文件是否保存尚未确认/,'a download request is not a native save receipt');
 assert.match(output,/toggleSqlSource/,'SQL provenance can open a collapsed result panel');
+
+// DBUX-17: the fixed view keeps its own snapshot, bounded in count and bytes.
+const {capturePinnedResult,MAX_PINNED_RESULTS}=await import('../src/capabilities/database/model/pinnedResults.mjs');
+const pinFixture={id:'a',origin:'run-a',docId:'doc-a',connId:'db-a',sql:'SELECT 1',raw:{columns:['x'],rows:[[{text:'first'}]],truncated:true}};
+const pinned=capturePinnedResult([],pinFixture);
+pinFixture.raw.rows[0][0].text='second';
+assert.equal(pinned.raw.rows[0][0].text,'first');
+assert.equal(pinned.raw.truncated,true);
+assert.throws(()=>capturePinnedResult(Array(MAX_PINNED_RESULTS).fill(pinned),pinFixture));
+assert.throws(()=>capturePinnedResult([],pinFixture,8));

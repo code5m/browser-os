@@ -11,7 +11,8 @@ import {readColumnLayout,saveColumnLayout,gridColumns,gridColumnStyle} from '../
 
 const db = useDatabaseStore();
 const vRovingCells=rovingCells;
-const emit = defineEmits<{(e:'maximize', value:boolean):void}>();
+const emit = defineEmits<{(e:'maximize', value:boolean):void;(e:'pin',id:string):void}>();
+function pinResult(){const id=db.pinCurrentResult();if(id)emit('pin',id);}
 type ViewMode = 'table'|'tree'|'text';
 const saved=readDock();
 const resultOpen=ref(saved.resultOpen);
@@ -255,10 +256,12 @@ onBeforeUnmount(()=>{captureResultView(db.activeDocument,raw.value);outputDispos
       <button v-if="view" type="button"  :aria-expanded="resultOpen&&sourceOpen" @click="toggleSqlSource">SQL 来源</button>
       <span v-if="db.document.queryId" class="output-status" role="status">{{db.document.cancelNotice||'当前查询进行中；已有结果不代表本轮成功'}}</span>
       <button v-if="db.document.queryId" type="button" :disabled="db.document.cancelState==='requesting'||db.document.cancelState==='requested'" @click="db.cancelQuery()">{{db.document.cancelState==='requested'?'已请求取消':db.document.cancelState==='requesting'?'请求中…':db.document.cancelState==='unknown'?'重新请求取消':'取消当前查询'}}</button>
+      <button v-if="view&&view.columns.length" type="button" @click="pinResult">固定结果</button>
       <span class="output-spacer"></span>
       <button type="button" :aria-pressed="resultMaximized" :title="resultMaximized?'退出最大化':'最大化 Output'" @click="toggleMaximized">{{resultMaximized?'▣ 还原':'□ 最大化'}}</button>
       <button type="button" :aria-expanded="resultOpen" @click="toggleResults">{{resultOpen?'⌄ 收起':'⌃ 展开'}}</button>
     </header>
+    <p v-if="db.pinNotice" class="output-note" role="status">{{db.pinNotice}}</p>
     <p v-if="!db.document.queryId&&db.document.cancelNotice" class="output-note" role="status">{{db.document.cancelNotice}}</p>
     <p v-if="resultMaximized&&db.document.error" class="output-warning" role="alert">{{db.document.error}}</p>
     <div v-if="resultOpen" class="ide-output-body">

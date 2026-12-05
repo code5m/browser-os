@@ -397,6 +397,37 @@ const visibleSchema = computed(() => db.schema.filter(object =>
 const tables = computed(() => visibleSchema.value.filter(object => !object.type.toLowerCase().includes("view")));
 const views = computed(() => visibleSchema.value.filter(object => object.type.toLowerCase().includes("view")));
 const objectFocus=ref('tables');
+const locateNotice=ref('');
+const locateContext=ref<{connId:string;documentId:string;objectFilter:string;connectionFilter:string;origin:HTMLElement|null}|null>(null);
+function clearObjectLocation(restore:boolean){
+  const context=locateContext.value;locateContext.value=null;locateNotice.value='';
+  if(!context||!restore||db.activeId!==context.connId||db.activeDocument!==context.documentId)return;
+  objectFilter.value=context.objectFilter;connectionFilter.value=context.connectionFilter;
+  void nextTick(()=>{if(context.origin?.isConnected)context.origin.focus();});
+}
+async function locateTableObject(request:{connId:string;name:string;documentId:string;origin:HTMLElement|null}){
+  if(connectionDialogOpen.value){locateNotice.value='请先关闭连接设置。';return;}
+  if(request.connId!==db.activeId||request.documentId!==db.activeDocument||db.document.tableData?.name!==request.name){locateNotice.value='工作页已改变，不能猜测对象来源。';return;}
+  if(db.schemaBusy||!db.schemaLoaded){locateNotice.value='当前对象树元数据尚未读取完成，请稍后重试或手动刷新。';return;}
+  const matches=db.schema.filter(item=>item.name===request.name);
+  if(matches.length!==1){locateNotice.value=matches.length?'对象名称不唯一，无法确认准确身份。':'对象不在当前已读取的元数据中，请手动刷新后核对。';return;}
+  const folder=matches[0].type.toLowerCase().includes('view')?'views':'tables';
+  const key=objectNodeKey(folder,request.name);
+  if(!locateContext.value)locateContext.value={connId:request.connId,documentId:request.documentId,objectFilter:objectFilter.value,connectionFilter:connectionFilter.value,origin:request.origin};
+  if(workbench.collapsed)workbench.toggleTools();
+  dbNavigatorOpen.value=true;dbConnectionsOpen.value=true;expandedSource.value=request.connId;
+  objectFilter.value='';connectionFilter.value='';
+  if(folder==='tables')tablesOpen.value=true;else viewsOpen.value=true;
+  objectFocus.value=key;
+  locateNotice.value='已定位 '+request.name+'（当前数据源）。未切换查询或执行 SQL；Esc 可返回并恢复搜索。';
+  await nextTick();
+  if(db.activeId!==request.connId||db.activeDocument!==request.documentId)return;
+  const tree=workspaceHost.value?.querySelector<HTMLElement>('[data-connection-tree="'+CSS.escape(request.connId)+'"]');
+  const target=tree&&Array.from(tree.querySelectorAll<HTMLElement>('[data-object-key]')).find(item=>item.dataset.objectKey===key);
+  if(target){target.scrollIntoView({block:'nearest'});target.focus();}
+  else locateNotice.value='未找到可见对象节点；请核对资源树。';
+}
+watch(()=>[db.activeId,db.activeDocument],()=>clearObjectLocation(false),{flush:'sync'});
 const objectNodes=computed(()=>visibleObjectNodes(tables.value,views.value,tablesOpen.value,viewsOpen.value));
 watch(()=>db.activeId,()=>{objectFilter.value='';objectFocus.value='tables';});
 watch(objectNodes,nodes=>{
@@ -423,6 +454,7 @@ function objectTreeKey(event:KeyboardEvent,connId:string){
   const node=objectNodes.value.find(item=>item.key===key);
   if(!node)return;
   const press=event.key;
+  if(press==='Escape'&&locateContext.value){event.preventDefault();event.stopPropagation();clearObjectLocation(true);return;}
   if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End','Enter',' '].includes(press))return;
   event.preventDefault();event.stopPropagation();
   const setExpanded=(value:boolean)=>{if(node.folder==='tables')tablesOpen.value=value;else viewsOpen.value=value;};
@@ -518,6 +550,7 @@ function deleteConnection() {
       <button class="close" @click="layout.setSidebarOpen(false)">✕</button>
     </div>
 
+    <div v-if="locateNotice" class="gate" role="status">{{locateNotice}} <button v-if="locateContext" @click="clearObjectLocation(true)">返回工作页并恢复搜索</button></div>
     <div v-if="!db.backendReady" class="gate">后端数据库命令未就绪，连接与查询暂不可用</div>
 
     <div ref="workspaceHost" class="db-workspace" :data-side="dockSide" :class="{'db-no-sidebar': !dbNavigatorOpen || workbench.collapsed, 'db-no-inspector': !dbInspectorOpen}" :style="{'--db-navigator-width':navigatorWidth+'px','--db-inspector-width':inspectorWidth+'px'}" @dragover="navigatorDrag && $event.preventDefault()" @drop="navDrop">
@@ -546,7 +579,7 @@ function deleteConnection() {
             <div class="db-tree-folder">▾ {{db.configs.find(cfg=>cfg.id===c.id)?.database||'数据库'}}</div>
             <template v-if="c.id===db.activeId">
               <input v-model="objectFilter" class="schema-search" type="search" aria-label="筛选当前数据源的表和视图" placeholder="搜索当前数据库表和视图…" />
-              <div role="tree" aria-label="当前连接的表和视图" @keydown="objectTreeKey($event,c.id)">
+              <div role="tree" aria-label="当前连接的表和视图" :data-connection-tree="c.id" @keydown="objectTreeKey($event,c.id)">
                 <div role="treeitem" class="db-object-branch" data-object-key="tables" :tabindex="objectFocus==='tables'?0:-1" :aria-expanded="tablesOpen" aria-level="1" @focus.self="objectFocus='tables'">
                   <div class="db-tree-folder" @click.stop="clickObjectFolder($event,'tables')">{{tablesOpen?'▾':'▸'}} ▦ Tables ({{tables.length}})</div>
                   <div v-if="tablesOpen" role="group">
@@ -619,7 +652,7 @@ function deleteConnection() {
     </section>
 
     <div v-if="dbNavigatorOpen && !workbench.collapsed" class="db-panel-divider db-nav-divider" tabindex="0" role="separator" aria-label="拖动调整数据源树宽度" aria-orientation="vertical" :aria-valuenow="navigatorWidth" @pointerdown="onPanelPointerDown($event,'navigator')" @keydown="onPanelArrow($event,'navigator')"></div>
-    <DatabaseWorkspace />
+    <DatabaseWorkspace @locate-object="locateTableObject" />
     <div v-if="dbInspectorOpen" class="db-panel-divider db-inspector-divider" tabindex="0" role="separator" aria-label="拖动调整检查器宽度" aria-orientation="vertical" :aria-valuenow="inspectorWidth" @pointerdown="onPanelPointerDown($event,'inspector')" @keydown="onPanelArrow($event,'inspector')"></div>
     <aside v-if="dbInspectorOpen" id="database-inspector" class="inspector" aria-label="数据库检查器">
       <div class="inspector-head"><strong>Inspector</strong><button class="icon-button" title="检查器操作" @click="layout.showToast('检查器展示当前真实连接元数据')">⋯</button></div>
@@ -632,7 +665,7 @@ function deleteConnection() {
       </article>
       <article class="inspector-card">
         <h3>对象结构 · {{ db.selectedObject || '未选择' }}</h3>
-        <div class="inspector-row"><span>字段</span><b>{{ db.selectedObject ? db.objectDetailRows.length : '—' }}</b></div>
+        <div class="inspector-row"><span>{{db.objectDetailMode==='columns'?'已返回字段':db.objectDetailMode==='indexes'?'已返回索引记录':db.objectDetailMode==='foreign_keys'?'已返回外键记录':'已返回 DDL 记录'}}</span><b>{{ db.selectedObject&&!db.columnsBusy ? db.objectDetailRows.length : '—' }}</b></div>
         <div class="inspector-row"><span>详情</span><b>{{ db.selectedObject ? db.objectDetailMode : '请从左侧选择表' }}</b></div>
         <button class="inspector-action" :disabled="!db.selectedObject" @click="db.selectedObject && db.previewTable(db.selectedObject)">查看数据</button>
       </article>

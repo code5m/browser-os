@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
-import { computed, ref, toRaw, watch } from "vue";
+import { computed, ref, shallowRef, toRaw, watch } from "vue";
+import { capturePinnedResult, MAX_PINNED_RESULTS } from "../model/pinnedResults.mjs";
 import { resultSourceStatements } from "../model/resultGrid.mjs";
 import { sqlStatements, sqlReferencedTables } from "../model/studioSql.mjs";
 import { makeTableDocument, dirtyTable } from "../model/studioTable.mjs";
@@ -48,6 +49,51 @@ export const useDatabaseStore = defineStore("database", () => {
   // Ephemeral, object-identity-bound provenance; never persisted to query history.
   const resultSources=new WeakMap<object,{connId:string;sql:string}>();
   const resultSqlSource=computed(()=>{const doc=document.value;if(!doc?.raw||!doc.connId)return null;const source=resultSources.get(toRaw(doc.raw));return source?.connId===doc.connId?source.sql:null;});
+  type PinnedResult = { id:string; origin:string; docId:string; connId:string; connection:string; documentName:string; sql:string|null; capturedAt:string; raw:DbQueryResult; bytes:number };
+  const pinnedResults=shallowRef<PinnedResult[]>([]);
+  const pinNotice=ref('');
+  const resultIdentity=new WeakMap<object,string>();
+  function identityOf(raw:DbQueryResult){
+    const target=toRaw(raw);
+    let id=resultIdentity.get(target);
+    if(!id){id=crypto.randomUUID();resultIdentity.set(target,id);}
+    return id;
+  }
+  function pinCurrentResult(){
+    const doc=document.value;
+    if(!lifecycleActive()||!doc?.connId||!doc.raw||!doc.raw.columns.length)return null;
+    const config=configs.value.find(item=>item.id===doc.connId&&item.enabled);
+    if(!config){pinNotice.value='原数据源不可用，不能新增固定结果。';return null;}
+    const origin=identityOf(doc.raw);
+    const existing=pinnedResults.value.find(pin=>pin.origin===origin&&pin.docId===doc.id);
+    if(existing){pinNotice.value='该结果已经固定。';return existing.id;}
+    try{
+      const entry=capturePinnedResult(pinnedResults.value,{
+        id:crypto.randomUUID(),origin,docId:doc.id,connId:doc.connId,connection:config.name,
+        documentName:doc.name,sql:resultSqlSource.value,capturedAt:new Date().toISOString(),raw:toRaw(doc.raw)
+      }) as PinnedResult;
+      pinnedResults.value=[...pinnedResults.value,entry];
+      pinNotice.value='结果已固定在本次数据库会话；不重新查询、不保存到磁盘。';
+      return entry.id;
+    }catch(e){pinNotice.value=describeError(e);return null;}
+  }
+  function removePinnedResult(id:string){
+    pinnedResults.value=pinnedResults.value.filter(pin=>pin.id!==id);pinNotice.value='';
+  }
+  function openPinnedOrigin(id:string):'exact'|'document'|'missing'{
+    const pin=pinnedResults.value.find(item=>item.id===id);
+    if(!pin||!lifecycleActive())return 'missing';
+    const doc=documents.value.find(item=>item.id===pin.docId&&item.connId===pin.connId&&!item.closing);
+    if(!doc)return 'missing';
+    const same=(raw:DbQueryResult|null)=>!!raw&&resultIdentity.get(toRaw(raw))===pin.origin;
+    const index=doc.batchResults.findIndex(same);
+    const current=same(doc.raw);
+    // Never overwrite a new result or interrupt an in-flight query.
+    activeDocument.value=doc.id;
+    if(current)return 'exact';
+    if(index>=0&&!doc.busy){selectBatchResult(index);return 'exact';}
+    return 'document';
+  }
   const configs = ref<DbConnectionConfig[]>([]);
   const connecting = ref(false);
   let connectionListGeneration = 0;
@@ -138,6 +184,7 @@ export const useDatabaseStore = defineStore("database", () => {
     objectDetailRows.value = [];
     selectedObject.value = '';
     queryHistory.value = [];
+    pinnedResults.value=[];pinNotice.value='';
     verifiedConnectionId.value = null;
     connecting.value = false;
     schemaBusy.value = false;
@@ -209,6 +256,7 @@ export const useDatabaseStore = defineStore("database", () => {
       const next = await bridge.dbListConnections();
       if (!owns()) return;
       configs.value = next;
+      pinnedResults.value=pinnedResults.value.filter(pin=>next.some(cfg=>cfg.id===pin.connId&&cfg.enabled));
       connections.value = next.map(cfg => ({ id:cfg.id, name:cfg.name, kind:cfg.kind, label:connectionLabel(cfg), allowWrite:cfg.allow_write, enabled:cfg.enabled }));
     } catch(e) {
       if (owns() && documents.value.some(item=>item.id===requestingDoc.id)) requestingDoc.error = describeError(e);
@@ -477,6 +525,7 @@ export const useDatabaseStore = defineStore("database", () => {
       let cleanupPending=false;
       try { await bridge.dbDisconnect(id); }
       catch (error) { if(String(error).includes('DB_DISCONNECTED_CREDENTIAL_CLEANUP_PENDING')) cleanupPending=true; else throw error; }
+      pinnedResults.value=pinnedResults.value.filter(pin=>pin.connId!==id);
       for (const doc of documents.value) if (doc.connId === id) { doc.connId = null; doc.pending = null; }
       schema.value = [];
       resetForm();
@@ -713,6 +762,7 @@ export const useDatabaseStore = defineStore("database", () => {
 
   return {
     completionCatalog,
+    pinnedResults, pinNotice, pinCurrentResult, removePinnedResult, openPinnedOrigin, maxPinnedResults:MAX_PINNED_RESULTS,
     openDataEditor, tableOperation,
     configs, activateDocument, requestRunText, sessionAction, releaseSession, selectBatchResult, resultSqlSource,
     documents, activeDocument, document, closePending, newDocument, closeDocument, cancelQuery,
