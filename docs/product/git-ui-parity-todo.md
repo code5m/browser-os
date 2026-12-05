@@ -237,3 +237,13 @@ Git Log：筛选与提交表 → 改动文件 → Diff / 提交详情
 
 - [ ] **GITUX-16 补验收 · P1 · 布局 / 交互 · 重要性高 · 难度中：同一路径出现在两组时，不用猜当前看的是哪段改动。** [IDEA 的部分提交](https://www.jetbrains.com/help/idea/commit-and-push-changes.html#commit-part-of-a-file)明确区分查看差异和将变更纳入提交；[Rebased](https://github.com/DetachHead/rebased/releases/tag/1.1.24)作并列布局参照，未核实同路径双组语义。BrowserOS [已分两组](https://github.com/code5m/browser-os/blob/28ee9e4754f35af50c6abf2d1e177fe63c1325f3/src/capabilities/git/ui/GitStudio.vue#L205-L212)，但 [Changes 行](https://github.com/code5m/browser-os/blob/28ee9e4754f35af50c6abf2d1e177fe63c1325f3/src/capabilities/git/ui/GitStudio.vue#L862-L864)仅按路径标活动，勾选也按路径共享；同一文件同时列在两组时，两行均可呈活动色或勾选，不过 [Diff 请求](https://github.com/code5m/browser-os/blob/28ee9e4754f35af50c6abf2d1e177fe63c1325f3/src/capabilities/git/ui/GitStudio.vue#L337-L344)确实区分暂存与未暂存。这里不改提交规则，也不把共享勾选说成两份内容都进了提交。
   - **验收（NOT_RUN）：** 隔离仓库同一文件准备两段不同改动，一段已暂存、一段未暂存。用鼠标和键盘分别选两行，只有对应行标为正在查看，标题与读屏明确区分「HEAD → 暂存区」和「暂存区 → 工作区」。如果仍沿用按文件共享勾选，应在两个入口都说明这是一份文件选择，提交预览仅呈现已暂存内容；打开／切换 Diff 不改变勾选。取消预览回原组和文件行，保留滚动与提交说明；在 Rebased 单列表保留明确对比范围。仅只读预览，不提交、不暂存、不丢弃，不改现有确认门禁。源码核对，Windows/Linux 实机未验；执行／独立复核待定。
+
+### 2026-12-05 · 用户要求继续全部整改：本轮源码交付
+
+固定分支 `ci/browseros-v2-final-20261127`；执行人 ChatGPT，独立复核待安排。下列勾选仅指明确源码子项，不代表 CODE_PASS/PACKAGE_PASS/GUI_PASS。已交付子项禁止重复实施，发现真实回归再定点打开。所有本轮测试夹具、编译、CI、安装、GUI 和跨平台实测 NOT_RUN。
+
+- [x] GITUX-12 源码子项：文件历史从首次读取到翻页、筛选、刷新均使用既有 follow action，保持路径和筛选条件；明确当前起点与普通全分支 Log 不同。真实 >50 笔改名边界仍需验证。[c79150a](https://github.com/code5m/browser-os/commit/c79150af006c0e63ee572e7093ef69f33cb84f19)。
+- [x] GITUX-13 源码子项：原生 NUL 分隔 name-status 解析两端路径，路径检查及 FILE_CAP 保留，使用 literal pathspec 和 rename 检测；前端列表显示旧→新，文件详情绑定已解析两端提交 OID 与两个路径，显示独立比较补丁，不自动写入。[1c5d9d1](https://github.com/code5m/browser-os/commit/1c5d9d1061d194acab40620d28198466d4e538fd)、[5b4ab0b](https://github.com/code5m/browser-os/commit/5b4ab0b1c0b13fe77e0c73d9cb556ce7f4164aba)、c79150a。
+- [x] GITUX-15 源码子项：同仓刷新尽量恢复仍存在的原提交、父节点、文件和滚动；分支菜单不再改变 Changes/Log；工作区读取错误、暂存架/PR 详情按代次与目标核对。完整 Commit↔Log 各自视图位置恢复仍待实现；[c79150a](https://github.com/code5m/browser-os/commit/c79150af006c0e63ee572e7093ef69f33cb84f19)、[a62d3f6](https://github.com/code5m/browser-os/commit/a62d3f6e2db8b5c991c12d737c894ee02847795e)。
+- [x] GITUX-16 源码子项：点其他控件关闭菜单不抢焦；显式退出预览失效旧请求、清加载状态并回到原文件/提交入口；定位工作区文件不改变提交勾选。[d756d22](https://github.com/code5m/browser-os/commit/d756d22e5f8e99c31a779bae242372102eaf4c16)、a62d3f6、c79150a。
+- [ ] GITUX-12/13/15/16 真 Git、键盘与 GUI 独立验收仍 NOT_RUN；比较原生合成解析测试及前端真实 SFC 模拟 IO 夹具 [3a0308b](https://github.com/code5m/browser-os/commit/3a0308b0a62761d7e5e0adb7c561da75bd663a27)。
