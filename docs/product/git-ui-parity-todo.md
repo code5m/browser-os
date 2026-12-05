@@ -212,3 +212,8 @@ Git Log：筛选与提交表 → 改动文件 → Diff / 提交详情
 
 - [ ] **GITUX-16 补验收 · P1 · 布局 / 键盘交互 · 重要性高 · 难度低：主动退出 Diff 不应看起来像还在加载。** [IDEA Log](https://www.jetbrains.com/help/idea/log-tab.html#changed-files-pane)把选中提交的文件列表和 Diff 预览分开；不推断 IDEA/Rebased 的退出焦点策略。BrowserOS [「返回 Log」按钮](https://github.com/code5m/browser-os/blob/dcd85a97ec6d03d33011b2262e908ed57e4f4786/src/capabilities/git/ui/GitStudio.vue#L924-L929)仅清三个当前文件／暂存架标识并卸载自身，不把焦点交回来源；历史提交仍选中时，紧接着显示「正在读取提交的变更文件，或该提交没有文本文件」，即便只是用户关闭预览。这不是已有菜单 Esc 或慢读取场景，也不涉及切换仓库。
   - **验收：** 从历史文件、工作区文件、暂存架三个来源各打开 Diff，使用键盘激活返回按钮。原列表仍在、筛选与滚动保留，焦点回原来源行；该行不再可见时回列表标题或搜索，不自动去另一条、也不重读。明确区分主动关闭、真实加载和确实无可预览文件。只关闭只读预览，不修改暂存区、工作树或挂起的写入操作。源码核对，Windows/Linux 实机 NOT_RUN；执行／复核待定。
+
+## 2026-12-05 09:10 北京 · 从 Diff 定位本地改动，保持提交勾选不变（dot）
+
+- [ ] **GITUX-16 补验收 · P1 · 布局 / 功能 / 键盘 · 重要性高 · 难度中：定位当前文件不等于把文件加入下次提交。** [IDEA Commit 工具窗](https://www.jetbrains.com/help/idea/commit-and-push-changes.html)区分选中文件查看 Diff（Ctrl+D）与暂存／提交范围；[Rebased](https://github.com/DetachHead/rebased)作并排布局参考，不推断同一定位按钮的行为。在 BrowserOS 左栏 [「选中已打开文件」工具](https://github.com/code5m/browser-os/blob/eefe6d058a25e2699b61ab1df7eccf39d2c2104e/src/capabilities/git/ui/GitStudio.vue#L941-L946)只把路径推入批量勾选数组，没有展开该分组、滚动或交还焦点；[提交／暂存等预览](https://github.com/code5m/browser-os/blob/eefe6d058a25e2699b61ab1df7eccf39d2c2104e/src/capabilities/git/ui/GitStudio.vue#L614-L627)直接使用该数组。只是定位仍不会直接写 Git，最终预览确认门禁原样保留。
+  - **操作链与验收：** 左栏已勾选暂存文件 A，中间 Diff 打开未勾选文件 B，再将 B 所在组折叠；用鼠标或键盘触发「在改动列表定位」，只展开 B 所在组、滚动并聚焦 B，A 的勾选不变，B 仍未勾选。右边 Log 的过滤和选中提交、当前 Diff 都保留；B 因刷新已离开列表时给明确反馈、焦点回按钮，不猜测同名文件。随后显式勾选 B 才影响预览范围。测正常与窄窗口各 20 次，本地定位反馈 p95 ≤150ms 为建议目标；不提交、不暂存、不改工作树，安装版 NOT_RUN。执行／复核待定。
