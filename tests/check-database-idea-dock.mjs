@@ -228,3 +228,35 @@ assert.deepEqual(gridDeletionFixture.removed,[]);
 assert.deepEqual(selectedDeleteDraft({...gridDeletionFixture,removed:['a','b']},['a'],false),['b']);
 assert.throws(()=>selectedDeleteDraft(gridDeletionFixture,['unloaded'],true),/DB_TABLE_SELECTION_INVALID/);
 assert.throws(()=>selectedDeleteDraft({...gridDeletionFixture,inserts:Array.from({length:100},()=>({values:{id:'3'}}))},['a'],true),/DB_TABLE_CHANGE_LIMIT/);
+
+
+// DBUX-04/07/08/16: rectangular selection uses logical row and field identity,
+// and virtual window geometry never manufactures rows beyond the read result.
+const {gridRectangle,gridRangeSize,gridRangeSlice,gridRangeTarget,gridVirtualWindow,encodeGridClipboard,parseGridPaste,buildGridDraft}=await import('../src/capabilities/database/model/gridInteraction.mjs');
+const logicalRows=['row:9','row:3','insert:new'],logicalCols=[2,0,1];
+const rectFixture=gridRectangle(logicalRows,logicalCols,{row:'insert:new',column:1},{row:'row:3',column:2});
+assert.deepEqual(rectFixture,{top:1,bottom:2,left:0,right:2});
+assert.deepEqual(gridRangeSize(rectFixture),{rows:2,columns:3});
+assert.deepEqual(gridRangeSlice(logicalRows,logicalCols,rectFixture),{rowKeys:['row:3','insert:new'],columns:[2,0,1]});
+assert.equal(gridRectangle(logicalRows,logicalCols,{row:'missing',column:1},{row:'row:3',column:2}),null);
+assert.throws(()=>gridRangeSlice(Array.from({length:1000},(_,i)=>String(i)),Array.from({length:10},(_,i)=>i),{top:0,bottom:999,left:0,right:9}),/DB_GRID_SELECTION_LIMIT/);
+assert.deepEqual(gridRangeTarget(logicalRows,logicalCols,{row:'row:3',column:0},'End',true),{row:'insert:new',column:1});
+const windowFixture=gridVirtualWindow(1000,14000,640,28);
+assert.ok(windowFixture.start>0&&windowFixture.end-windowFixture.start<=29);
+assert.equal(windowFixture.before+(windowFixture.end-windowFixture.start)*28+windowFixture.after,28000);
+assert.ok(gridVirtualWindow(1000,999999,640,28).end===1000);
+assert.deepEqual(gridVirtualWindow(0,0,0),{start:0,end:0,before:0,after:0});
+assert.equal(encodeGridClipboard(['a','b'],[['=1','x\ty']],'tsv'),"'=1\t\"x\ty\"");
+assert.throws(()=>encodeGridClipboard(['a'],[[null]],'tsv'),/DB_GRID_NULL_USE_JSON/);
+assert.deepEqual(JSON.parse(encodeGridClipboard(['a','b'],[[null,'']],'json')).rows,[[null,'']]);
+assert.deepEqual(parseGridPaste('a\tb\r\nc\td','tsv',2,2),[['a','b'],['c','d']]);
+assert.deepEqual(parseGridPaste('','tsv',1,1),[['']]);
+assert.deepEqual(parseGridPaste('[[null,"NULL"]]','json',1,2),[[null,'NULL']]);
+assert.throws(()=>parseGridPaste('[[9007199254740993]]','json',1,1),/DB_GRID_PASTE_VALUE/);
+assert.throws(()=>parseGridPaste('a\tb','tsv',1,1));
+const rangeDraftFixture={page:{editable:true,table:{columns:[{name:'id'},{name:'text'}]},rows:[{row_id:'a',values:['1','old']},{row_id:'b',values:['2','old']}]},edits:{},inserts:[{id:'n',values:{id:'3'}}],removed:[],cell:null,ticket:null,awaitingCommit:false};
+const rangeDraft=buildGridDraft(rangeDraftFixture,['row:a','insert:n'],[1],[['new'],[null]]);
+assert.deepEqual(rangeDraft.edits,{a:{text:'new'}});assert.equal(rangeDraft.inserts[0].values.text,null);
+assert.deepEqual(rangeDraftFixture.edits,{});assert.equal(Object.hasOwn(rangeDraftFixture.inserts[0].values,'text'),false);
+assert.throws(()=>buildGridDraft({...rangeDraftFixture,removed:['a']},['row:a'],[1],[['new']]),/DB_GRID_ROW_READ_ONLY/);
+assert.throws(()=>buildGridDraft({...rangeDraftFixture,page:{...rangeDraftFixture.page,table:{columns:[{name:'id'},{name:'text',binary:true}]}}},['row:a'],[1],[['new']]),/DB_GRID_COLUMN_READ_ONLY/);

@@ -1,0 +1,37 @@
+/* Shared DataGrid surfaces for query results and table editor. Only the
+   database workbench owns this local menu/scroll layer; no native WebView overlay. */
+.database-workspace {
+  --db-grid-bg:#1e232d;--db-grid-alt:#232a35;--db-grid-header:#2b323e;--db-grid-toolbar:#292f39;
+  --db-grid-menu:#292f3a;--db-grid-line:#373f4d;--db-grid-text:#dce3ed;--db-grid-muted:#a3afc0;
+  --db-grid-accent:#74aaf2;--db-grid-range:#344e75;--db-grid-focus:#456696;
+  --db-grid-dirty:#2c4538;--db-grid-dirty-text:#bfe4c4;--db-grid-removed:#493139;--db-grid-removed-text:#ecc1c7;
+  --grid-line:var(--db-grid-line);--grid-toolbar:var(--db-grid-toolbar);--grid-text:var(--db-grid-text);--grid-muted:var(--db-grid-muted);--grid-accent:var(--db-grid-accent);--grid-hover:var(--db-grid-range);
+}
+.database-workspace .db-grid-shell {position:relative;isolation:isolate;display:flex;flex-direction:column;flex:1 1 220px;min-height:84px;min-width:0;max-height:640px;overflow:hidden;border:1px solid var(--db-grid-line);background:var(--db-grid-bg)}
+.database-workspace .db-grid-shell>.db-grid-viewport {flex:1 1 0;min-height:0;max-height:640px;min-width:0;margin:0;border:0;resize:none;overflow:auto;scrollbar-width:thin;outline:none}
+.database-workspace .db-grid-viewport>table.db-grid-native {border-collapse:separate;border-spacing:0;table-layout:fixed;width:max-content;min-width:0;color:var(--db-grid-text);font:12px/1.4 ui-monospace,'DejaVu Sans Mono',monospace}
+.database-workspace .db-grid-native>thead>tr>th {background:var(--db-grid-header);color:var(--db-grid-text);border:0;border-right:1px solid var(--db-grid-line);border-bottom:1px solid var(--db-grid-line);padding:3px 7px;height:28px;white-space:nowrap;text-align:left}
+.database-workspace .db-grid-native>tbody>tr:not(.db-grid-spacer)>:is(td,th) {height:28px;box-sizing:border-box;border:0;border-right:1px solid var(--db-grid-line);border-bottom:1px solid var(--db-grid-line);padding:0 7px;line-height:27px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--db-grid-text);background:var(--db-grid-bg)}
+.database-workspace .db-grid-native>tbody>tr.db-grid-alternate:not(.removed):not(.inserted):not(.grid-row-selected)>td:not(.changed) {background:var(--db-grid-alt)}
+.database-workspace .db-grid-native>tbody>tr:not(.removed):not(.inserted)>td.grid-null {color:var(--db-grid-muted);font-style:italic}
+.database-workspace .db-grid-native>tbody>tr.grid-row-selected:not(.removed):not(.inserted)>:is(td,th):not(.changed){background:var(--db-grid-range)}
+.database-workspace .db-grid-native>tbody>tr.inserted>td,.database-workspace .db-grid-native>tbody>tr:not(.removed)>td.changed{background:var(--db-grid-dirty)!important;color:var(--db-grid-dirty-text)!important}
+.database-workspace .db-grid-native>tbody>tr.removed>td{background:var(--db-grid-removed)!important;color:var(--db-grid-removed-text)!important;text-decoration:line-through}
+.database-workspace .db-grid-native>tbody>tr>td.db-grid-selected {box-shadow:inset 0 0 0 1px var(--db-grid-accent);background:var(--db-grid-range)!important;color:var(--db-grid-text)!important}
+.database-workspace .db-grid-native>tbody>tr>td[data-grid-row]:focus-visible {outline:2px solid var(--db-grid-accent);outline-offset:-2px;background:var(--db-grid-focus)!important;color:#fff!important}
+.database-workspace .db-grid-native>tbody>tr.db-grid-spacer>td {padding:0!important;border:0!important;line-height:0!important;font-size:0;background:transparent!important;pointer-events:none}
+.database-workspace .db-grid-native .db-row-number,.database-workspace .db-grid-native .table-action-column {width:78px;min-width:78px;max-width:78px;padding:0 3px!important;background:var(--db-grid-header);color:var(--db-grid-muted)!important;text-align:center!important;white-space:nowrap}
+.database-workspace .db-grid-native .table-action-column button{padding:1px 3px;min-height:0;line-height:16px;font-size:10px;border:0;background:transparent}
+.database-workspace .db-grid-native .table-action-column input,.database-workspace .db-grid-native .db-row-number input{margin:0 2px 0 0;vertical-align:middle}
+.database-workspace .db-grid-native td[data-grid-row]{user-select:none;cursor:cell}
+.database-workspace .db-grid-native td[data-grid-row] .cell{display:block;height:27px;line-height:27px;white-space:nowrap;min-width:0;max-width:none;overflow:hidden;text-overflow:ellipsis}
+.database-workspace .db-grid-status{display:flex;align-items:center;gap:5px 8px;flex-wrap:wrap;flex:none;min-height:27px;padding:3px 7px;background:var(--db-grid-toolbar);color:var(--db-grid-muted);font:11px/1.4 system-ui,sans-serif;border:1px solid var(--db-grid-line)}
+.database-workspace .db-grid-status strong{color:var(--db-grid-text);margin-right:0}.database-workspace .db-grid-status button{font:inherit;min-height:22px;padding:2px 5px}
+.database-workspace .table-data-editor{background:var(--db-grid-bg);color:var(--db-grid-text)}
+.database-workspace .table-data-editor .cell-editor,.database-workspace .table-data-editor .confirmation,.database-workspace .table-data-editor .grid-section-bar,.database-workspace .table-data-editor .grid-active-filters,.database-workspace .table-data-editor .grid-extract-options{background:var(--db-grid-toolbar);border-color:var(--db-grid-line);color:var(--db-grid-text)}
+.database-workspace .table-data-editor .grid-selection-bar{background:var(--db-grid-range);color:var(--db-grid-text);border-color:var(--db-grid-line)}
+.database-workspace .table-data-editor small,.database-workspace .table-data-editor .hint{color:var(--db-grid-muted)}
+.database-workspace .table-data-editor .warning{background:#423923;color:#f2d4a0}
+.database-workspace .db-grid-paste{padding:8px;border:1px solid var(--db-grid-line);background:var(--db-grid-toolbar);display:flex;flex-direction:column;gap:6px;color:var(--db-grid-text);flex:none}
+.database-workspace .db-grid-paste textarea{width:100%;box-sizing:border-box;resize:vertical;min-height:80px;font:12px/1.4 ui-monospace,monospace}
+.database-workspace .db-grid-paste .tools{padding:0}.database-workspace .db-grid-paste p{margin:0}
