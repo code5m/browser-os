@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const props=defineProps<{size:{rows:number;columns:number};busy?:boolean;canPaste?:boolean;disabled?:boolean}>();
+defineProps<{size:{rows:number;columns:number};busy?:boolean;canPaste?:boolean;disabled?:boolean}>();
 const emit=defineEmits<{(e:'copy',format:'tsv'|'json'):void;(e:'paste'):void;(e:'clear'):void}>();
 </script>
 <template>
