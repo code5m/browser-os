@@ -270,3 +270,8 @@
 - [x] DBUX-17 固定结果源码：会话内独立只读快照，最多 3 份且总序列化容量 8 MiB；保留精确结果身份、列/行/批次来源、分页及单元格详情，来源失效时不冒充可返回旧结果，不重执行 SQL；禁用/删除连接及挂起清理相关快照。[6630d13](https://github.com/code5m/browser-os/commit/6630d1396f7b00f973b7087f21394c0a06fae150)、[6cea926](https://github.com/code5m/browser-os/commit/6cea926f4d5deea04314d438eee651e28bcfb150)。
 - [x] DBUX-18 对象回源源码：核对连接、表对象、文档 ID 与当前 schema，明确定位树节点，展开对应分组，恢复搜索和焦点；无可验证的唯一对象时提示而不猜测。[6630d13](https://github.com/code5m/browser-os/commit/6630d1396f7b00f973b7087f21394c0a06fae150)、[6cea926](https://github.com/code5m/browser-os/commit/6cea926f4d5deea04314d438eee651e28bcfb150)。
 - [ ] DBUX-15 类型化 SQL 参数绑定须经过原生数据库驱动与原始 SQL 契约，未实现；不使用字符串插值冒充绑定。DBUX-17/18 真实数据库、内存、重挂载、焦点及跨平台验收 NOT_RUN。
+
+## 2026-12-05 16:40 北京 · 固定结果已可切换，并排比较仍待评审（dot）
+
+- [ ] **DBUX-17 补项 · P2 · 布局 / 交互 · 重要性中 · 难度中：同时看两份固定结果，不必背下上一页内容。** [IDEA 查询结果对比](https://www.jetbrains.com/help/idea/viewing-query-results.html#compare-two-result-sets)支持从当前结果选另一份放入差异视图。BrowserOS 已提交固定结果，不重复实现；[当前面板](https://github.com/code5m/browser-os/blob/7a9755e31fe3acb9012aeb0e5d6d837df5e4a527/src/capabilities/database/ui/PinnedResultPanel.vue#L7-L19)只选中一个快照，切换即清分页和单格详情，[布局](https://github.com/code5m/browser-os/blob/7a9755e31fe3acb9012aeb0e5d6d837df5e4a527/src/capabilities/database/ui/PinnedResultPanel.vue#L22-L33)同一时刻只显示一张网格。两份快照能保留不等于已经可以并排对照。首期建议只加只读并排，不直接仿制 IDEA 的自动配对或容差算法。未批准，安装版 NOT_RUN。
+  - **验收：** 固定 A/B 两份已取回的合成结果，显式选作左／右；各自标注连接、捕获时间、列与截断，不以原始行序号冒充同一业务记录。宽屏并排，窄窗可切 A/B 且各自分页位置不丢；调换左右不重跑 SQL。关闭一侧或来源失效时明确提示，图形和读屏能分清两侧，键盘退出回比较入口。不新增取数、保存、数据写入或持久化，沿用 3 份／8 MiB 会话限制，不重复复制快照；执行与独立复核待定。
