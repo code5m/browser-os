@@ -34,3 +34,8 @@
 
 - [ ] **AGUX-03 补验收 · P1 建议 · 交互 / 功能 · 重要性高 · 难度中：继续旧任务时，保留用户已经写好的下一条。** [Cursor 发行说明](https://cursor.com/en-US/changelog/1-4)把稍后发送和立即干预划为不同动作；BrowserOS 不沿用自动发出队列。当前 [审批后与步数到限后的继续函数](https://github.com/code5m/browser-os/blob/a2ab0fb960fbed572cad75fec6da34e34f11f824/src/capabilities/agent/ui/CodingWorkbench.vue#L278-L285)在没有检查点的旧会话会先把预设语句写进同一个 `prompt`；[发送入口](https://github.com/code5m/browser-os/blob/a2ab0fb960fbed572cad75fec6da34e34f11f824/src/capabilities/agent/ui/CodingWorkbench.vue#L528-L543)随后才检查模型、恢复状态与待审改动。因此即使没有发出，原输入也可能已被覆盖。带检查点的续跑分支不写 `prompt`，不能把本项算成两套路径都坏了。
   - **验收：** 旧会话无检查点，用户先输入 B，再分别点「审批后继续」与「继续本轮任务（新指令）」；B 不被替换也不自动发送，明确显示是否另起一轮。模型不可用或仍有待审改动时，保留 B 和焦点且提示原因，不产生新 Run；明确继续成功也只发送这次明确同意的续跑内容。对照已有检查点，仍用原模型／原任务，不清 B。仅源码核对，安装版 NOT_RUN；执行与独立复核待定。优先级调整尚未决定，不更改主表状态。
+
+## 2026-12-05 12:10 北京 · 跨文件审阅时保持预览位置（dot）
+
+- [ ] **AGUX-01 补验收 · P1 · 布局 / 交互 · 重要性高 · 难度中：从 A 的 Diff 切到尚未读完的 B，别突然切回正在编辑的文件。** [Cursor IDE 发行记录](https://prod.cursor.com/docs/release-notes/ide)按需加载待审 Diff，可作加载边界参考；未核实 Cursor 在 A/B 间的具体返回焦点。BrowserOS [点击提案文件](https://github.com/code5m/browser-os/blob/d4c5c04563c109ff745b1b722ed084787485e8f9/src/capabilities/agent/ui/CodingWorkbench.vue#L598-L600)会立即清空已有预览并关掉对比，B 的内容读到才设置新预览；[编辑器区域](https://github.com/code5m/browser-os/blob/d4c5c04563c109ff745b1b722ed084787485e8f9/src/capabilities/agent/ui/CodingWorkbench.vue#L723-L726)在预览为空时显示原编辑器或欢迎页，工具栏仅有「取消预览」，没有在 Diff 区标出正在读 B、也未显式回到清单中的触发项。请求代次与提案归属保护已经存在，本项不重做回包校验，也不同于「文件基线已变」。
+  - **验收：** 用合成会话打开待审 A，再用鼠标／键盘点慢加载的 B。Diff 区明确显示「正在读取 B」，若保留 A 则清楚标成 A、只读；不能让普通编辑器看起来是 B 的内容。B 失败时在原位置显示 B 的读取失败并允许明确重试或返回，取消后焦点回 B 的清单按钮，应能继续键盘选 C。若改点 C，B 的迟到结果仍无效。再核对原编辑器有未保存草稿时只是切换视图，草稿、光标和滚动位置不改；整个流程不应用、不保存、不自动重试，不减弱原有审核和写入门禁。源码核对；安装版、键盘与读屏 NOT_RUN；执行／独立复核待定。
