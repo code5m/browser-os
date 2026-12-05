@@ -4,9 +4,12 @@ import { gitHistoryPlugin } from "./scripts/git-history-plugin.mjs";
 import { compactXtermPrivateChunk } from "./scripts/compact-xterm-private-chunk.mjs";
 import { compactVueScopeIds } from "./scripts/compact-vue-scope-ids.mjs";
 import { frontendBuildIdentity } from "./scripts/browseros-build-identity.mjs";
+import { createMonacoChunkPlanner, legacyVendorChunk, validateMonacoChunks } from "./scripts/monaco-chunks.mjs";
 
-export default defineConfig(({ mode }) => ({
-  plugins: [vue(), compactXtermPrivateChunk(), compactVueScopeIds(), gitHistoryPlugin()],
+export default defineConfig(({ mode }) => {
+  const monacoChunk = createMonacoChunkPlanner();
+  return {
+  plugins: [vue(), compactXtermPrivateChunk(), compactVueScopeIds(), gitHistoryPlugin(), validateMonacoChunks()],
   // All 71 in-repository Vue SFCs use <script setup>; omit unused Options API
   // support from the production runtime rather than raising bundle-size limits.
   define: { __VUE_OPTIONS_API__: false, __BROWSEROS_FRONTEND_BUILD__: JSON.stringify(frontendBuildIdentity(mode)) },
@@ -44,13 +47,13 @@ export default defineConfig(({ mode }) => ({
     // availability, the frozen growth limit or the recorded baseline.
     // Run the complete packaged GUI + pre-merge gates after this change.
     terserOptions: {
-      // The default worker pool follows all logical CPUs (16 here). Each worker
-      // may hold a large Monaco/TypeScript chunk during 8-pass compression;
-      // concurrent minification can aggravate Linux OOM pressure. Keep the
-      // *same* minifier options/output budget, but serialize minification tasks.
+      // Keep the existing single-worker memory protection. Four passes cap
+      // repeated compression work; the existing strict byte accounting and
+      // dependency checks still apply. Actual time/size delta requires the
+      // same-checkout build benchmark; do not claim speedup from this setting.
       maxWorkers: 1,
       module: true,
-      compress: { passes: 8, toplevel: true, unsafe: true, hoist_props: true },
+      compress: { passes: 4, toplevel: true, unsafe: true, hoist_props: true },
       mangle: { toplevel: true },
     },
     // M0-4.b：原先全部打进单个 503 kB 的入口 chunk（触发 Vite 500 kB 告警）。
@@ -58,31 +61,14 @@ export default defineConfig(({ mode }) => ({
     // 入口 chunk 显著下降，且便于后续按视图懒加载。
     rollupOptions: {
       output: {
-        manualChunks(id) {
-          // Browser 的 public.ts 会同时被外壳和多个懒加载能力消费。若让 Rollup
-          // 自动把 public 再导出与各 Store 拆到不同 chunk，会形成 public ↔ store
-          // 的跨 chunk 循环。公共出口与其状态实现必须作为同一运行时单元发布。
-          if (
-            id.includes("/src/capabilities/browser/public.ts") ||
-            id.includes("/src/capabilities/browser/state/")
-          ) {
-            return "browser-runtime";
-          }
-          if (!id.includes("node_modules")) {
-            return undefined;
-          }
-          if (id.includes("@xterm")) {
-            return "xterm";
-          }
-          if (id.includes("/vue/") || id.includes("@vue") || id.includes("pinia")) {
-            return "vue-vendor";
-          }
-          if (id.includes("@tauri-apps")) {
-            return "tauri-vendor";
-          }
-          return undefined;
+        // Explicit membership prevents Rollup from pulling a shared dependency
+        // (or a different lazy language root) into an unrelated manual chunk.
+        onlyExplicitManualChunks: true,
+        manualChunks(id, api) {
+          return legacyVendorChunk(id) ?? monacoChunk(id, api);
         },
       },
     },
   },
-}));
+  };
+});
