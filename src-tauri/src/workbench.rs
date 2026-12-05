@@ -86,8 +86,19 @@ pub fn read_vault(root: &Path) -> Result<VaultSnapshot, String> {
             }
             bytes += text.len();
             let relative = path.strip_prefix(&root).map_err(|_| "VAULT_READ_FAILED")?;
+            // Slash-separated relative note identity on every supported OS.
+            let parts: Option<Vec<&str>> = relative.components().map(|part| {
+                match part {
+                    std::path::Component::Normal(value) => value.to_str().filter(|s| !s.contains('\\')),
+                    _ => None,
+                }
+            }).collect();
+            let Some(parts) = parts else {
+                out.skipped += 1;
+                continue;
+            };
             out.notes.push(VaultNote {
-                path: relative.to_string_lossy().into_owned(),
+                path: parts.join("/"),
                 text,
             });
         }

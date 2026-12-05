@@ -131,7 +131,7 @@ pub async fn graph_sync_vault(
     .map_err(|_| "GRAPH_VAULT_PATH_DENIED")?;
     tauri::async_runtime::spawn_blocking(move || {
         let snapshot = crate::workbench::read_vault(&root)?;
-        if snapshot.truncated {
+        if snapshot.truncated || snapshot.skipped > 0 {
             return Err("GRAPH_VAULT_TRUNCATED".into());
         }
         graph_update(&app, |store| {

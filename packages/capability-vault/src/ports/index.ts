@@ -27,6 +27,10 @@ export interface VaultOpenResult {
 /** Shell 表现层状态：工作区是否折叠（仅影响 Vault 面板布局，不进领域层）。 */
 export interface VaultShellPort {
   isWorkbenchCollapsed(): boolean;
+  /** Optional host presentation hooks; never grant file authority. */
+  requestedDirectory?(): {id:number;root:string}|null;
+  finishDirectoryRequest?(id:number): void;
+  reportDirectory?(root:string,hasLinks:boolean): void;
 }
 
 /** 图布局投影：把 Vault 局部笔记图节点/边投影为坐标（算法由 Host 提供，Vault 不复制 graphUi）。 */
