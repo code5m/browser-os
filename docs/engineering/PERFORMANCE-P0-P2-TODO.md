@@ -116,3 +116,14 @@ PERF-07 当前新增源码候选：工作区递归目录每批 200 个子节点�
 ## 2026-12-04 构建日志专项 BUILD-01～09
 
 [固定分支构建专项对账](../product/fixed-branch-todo-reconciliation-20261204.md) 已记录历史资源、Monaco 模型按需加载、Rust/GLib/PTY 局部告警和真实模块归因的源码交付。GLib 12 个文件逆向还原原始 blob 已逐一核对，但完整 checker、编译及 release 运行回归 NOT_RUN。三个 Monaco 大 chunk 与剩余 native dead_code、实际总量/耗时/RSS 仍需当前真实构建图与调用图；不得提高体积阈值或盲拆/删。保留所有既有门禁与历史记录；禁止重复实施已交付源码范围，未勾最终验收。
+
+## 2026-12-05 构建日志专项后续：BUILD-04 / BUILD-07 / BUILD-08
+
+固定分支 `ci/browseros-v2-final-20261127`。本轮源码子项已交付，不重复派发；真实编译、测试、打包和性能验收仍 NOT_RUN。
+
+- [x] BUILD-04 分包策略：以 Rollup 实际静态依赖图、强连通分量和懒加载入口需求划分 Monaco 模块，480000 字节源代码分组目标，不拆循环分量、不强拉共享模块；生产 Vite 接入显式 manualChunks，生成产物阶段拒绝 Monaco 进入入口静态依赖及新增涉及 Monaco 分组的静态 chunk 循环。保留原 vendor 分类。[56596bc](https://github.com/code5m/browser-os/commit/56596bc59532bf82722423ca1caee4151d043deb)、[ee846dc](https://github.com/code5m/browser-os/commit/ee846dc5b733cca740aa8ebe19a688efdf7b33c4)。
+- [x] BUILD-07 局部 Rust dead_code：删除当前文件无调用的私有恢复辅助函数 present_hash/read_recovery_file，Unix 专用 Read 导入按平台编译；会话 flush 仅测试读取的 session_id、原始失败文字与跳过原因保留在 test cfg 中，生产仍保留原成功/失败/跳过分类、草稿变更对账、退出门禁和脱敏 DTO。[dc7365c](https://github.com/code5m/browser-os/commit/dc7365c0b63b444bce59984eb13a6529ea97f103)、[ab7c9bb](https://github.com/code5m/browser-os/commit/ab7c9bba1c504b968f86ba134961125e260dc2bb)。
+- [x] BUILD-08 构建参数及测量工具：Terser passes 8 调整为 4，仍使用 maxWorkers=1、原压缩选项、原质量与体积预算；新增 `npm run benchmark:frontend-build -- --rounds=3`，在同一干净 checkout 的隔离临时输出目录串行比较 legacy-8、split-8、split-4，记录 Vite 耗时中位数、实际输出字节、超 500 kB JS、Monaco 主图 chunk 清单与产物摘要，不覆盖 dist、不安装、不将失败当作测量。原有前端大小核验仍保留。图分组回归夹具已接入 check:coding-workbench。[4edd4f6](https://github.com/code5m/browser-os/commit/4edd4f62298e57880889518808024e81629dfff5)、[22da814](https://github.com/code5m/browser-os/commit/22da814d97121b2cba30bb9481ff1012262089dd)、[ecc700c](https://github.com/code5m/browser-os/commit/ecc700cebad645a2df00a7ac9e31f94de3feb855)。
+- [ ] BUILD-04/08 实际构建图及三组压缩产物、构建耗时、总字节预算、xterm 与其他 vendor 分组、Monaco 语言服务及真实 WebView 验收 NOT_RUN。480000 是分组启发值而非输出上限；单模块/循环分量可能仍大于 500 kB。基准仅测前端 Vite，排除 npm prebuild、Rust、安装、冷启动及 RSS；本轮没有耗时或提速数据。
+- [ ] BUILD-07 Windows/Linux 全量 cargo check、现有测试及剩余 native dead_code 调用图复核 NOT_RUN；未删除未证实无调用的原生公共/IPC/跨平台接口。
+- [ ] 本地 Desktop Commander 设备离线，无法执行用户机器构建。本轮没有启动 CI、测试、编译或安装；不得把源码提交记为 CODE_PASS、性能达标或零警告。真实结果若超原预算或出现运行回归须回调分组或压缩策略，不能抬高阈值。
