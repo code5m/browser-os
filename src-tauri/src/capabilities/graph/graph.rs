@@ -231,6 +231,22 @@ impl GraphStore {
         Ok(())
     }
 
+    /// Bounded projection batch: validate and deduplicate using the same
+    /// identity as insert_edge. No partial append if validation/capacity fails.
+    pub(crate) fn insert_unique_edges(&mut self, candidates: Vec<GraphEdge>) -> Result<(),GraphError> {
+        let key=|edge:&GraphEdge|format!("{}|{:?}|{}",edge.from,edge.kind,edge.to);
+        let mut keys:BTreeSet<String>=self.edges.iter().map(key).collect();
+        let mut accepted=Vec::new();
+        for edge in candidates {
+            validate_graph_edge(&edge)?;
+            if !keys.insert(key(&edge)){continue;}
+            if self.edges.len()+accepted.len()>=GRAPH_MAX_EDGES{return Err(GraphError::EdgeCapacityExceeded);}
+            accepted.push(edge);
+        }
+        self.edges.extend(accepted);
+        Ok(())
+    }
+
     /// 从 `start_id` 出发的 bounded 邻居查询：深度 ≤ `GRAPH_MAX_DEPTH`，返回节点数 ≤ `limit`。
     /// 双向遍历（边无向用于发现），结果按 BFS 层级稳定排序。
     pub fn bounded_neighbors(&self, start_id: &str, depth: usize, limit: usize) -> Vec<GraphNode> {

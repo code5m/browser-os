@@ -45,6 +45,7 @@ export function createProjectMarkerIndex(readDir, results, {concurrency=2, cache
       }
     }
     prune();
+    if(!fromJob)drain();
   }
   function fill(){
     // Overflow remains an owned visible subscription, not a discarded request.

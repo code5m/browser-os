@@ -459,6 +459,7 @@ capabilities:
       destroyable: true
     permissions:
       - fs.read
+      - fs.write
     persistence:
       scope: none
       sensitive: false

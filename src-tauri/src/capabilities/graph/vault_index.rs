@@ -1,6 +1,6 @@
 //! Vault -> global GraphStore, using the existing node/edge storage only.
 //! A Vault sync is an explicit projection; Markdown files remain the source of truth.
-use super::markdown_links::{note_links, resolve_note};
+use super::markdown_links::{note_links, NotePathIndex};
 use crate::domain::{GraphEdge, GraphEdgeKind, GraphNode, GraphNodeKind};
 use crate::graph::GraphStore;
 use crate::workbench::VaultNote;
@@ -19,28 +19,9 @@ fn file_id(root: &Path, relative: &str) -> String {
 fn root_hash(root: &Path) -> String {
     hash("vault", &root.display().to_string())
 }
-fn add_edge(
-    store: &mut GraphStore,
-    from: &str,
-    to: &str,
-    kind: GraphEdgeKind,
-) -> Result<(), String> {
-    if store
-        .edges
-        .iter()
-        .any(|e| e.from == from && e.to == to && e.kind == kind)
-    {
-        return Ok(());
-    }
-    store
-        .insert_edge(GraphEdge {
-            from: from.to_owned(),
-            to: to.to_owned(),
-            kind,
-            weight: 1,
-            props: Default::default(),
-        })
-        .map_err(|e| e.code().to_owned())
+fn add_edge(edges:&mut Vec<GraphEdge>,from:&str,to:&str,kind:GraphEdgeKind)->Result<(),String>{
+    if edges.len()>=crate::domain::GRAPH_MAX_EDGES{return Err("GRAPH_EDGE_CAPACITY".into());}
+    edges.push(GraphEdge{from:from.to_owned(),to:to.to_owned(),kind,weight:1,props:Default::default()});Ok(())
 }
 fn indexed_paths(store: &GraphStore, marker: &str) -> BTreeMap<String, String> {
     store
@@ -55,30 +36,22 @@ fn indexed_paths(store: &GraphStore, marker: &str) -> BTreeMap<String, String> {
         })
         .collect()
 }
-fn add_references(
-    store: &mut GraphStore,
-    source: &str,
-    path: &str,
-    body: &str,
-    index: &BTreeMap<String, String>,
-) -> Result<(), String> {
-    let paths: Vec<String> = index.keys().cloned().collect();
-    for link in note_links(body) {
-        if let Some(target_path) = resolve_note(&link, path, &paths) {
-            if let Some(target_id) = index.get(&target_path) {
-                if source != target_id {
-                    add_edge(store, source, target_id, GraphEdgeKind::References)?;
-                }
+fn add_references(edges:&mut Vec<GraphEdge>,source:&str,path:&str,body:&str,index:&BTreeMap<String,String>,paths:&NotePathIndex)->Result<(),String>{
+    let mut seen=BTreeSet::new();
+    for link in note_links(body){
+        if let Some(target_path)=paths.resolve_decoded(&link,path){
+            if let Some(target_id)=index.get(&target_path){
+                if source!=target_id&&seen.insert(target_id.clone()){add_edge(edges,source,target_id,GraphEdgeKind::References)?;}
             }
         }
-    }
-    Ok(())
+    }Ok(())
 }
-
 /// Replace only the named Vault projection. Do not wipe unrelated GraphStore nodes.
 pub fn full_sync(store: &mut GraphStore, root: &Path, notes: &[VaultNote]) -> Result<(), String> {
     let marker = root_hash(root);
     let old = indexed_paths(store, &marker);
+    let old_ids:BTreeSet<_>=old.values().cloned().collect();
+    let mut pending=Vec::new();
     let present: BTreeSet<&str> = notes.iter().map(|n| n.path.as_str()).collect();
     // Remove only obsolete note nodes and references that belonged to this Vault.
     let obsolete: BTreeSet<String> = old
@@ -90,7 +63,7 @@ pub fn full_sync(store: &mut GraphStore, root: &Path, notes: &[VaultNote]) -> Re
     store.edges.retain(|e| {
         !obsolete.contains(&e.from)
             && !obsolete.contains(&e.to)
-            && !(old.values().any(|id| id == &e.from) && e.kind == GraphEdgeKind::References)
+            && !(old_ids.contains(&e.from) && e.kind == GraphEdgeKind::References)
     });
     let root_id = hash("vaultdir", &root.display().to_string());
     if !store.nodes.iter().any(|n| n.id == root_id) {
@@ -130,14 +103,15 @@ pub fn full_sync(store: &mut GraphStore, root: &Path, notes: &[VaultNote]) -> Re
                 })
                 .map_err(|e| e.code().to_owned())?;
         }
-        add_edge(store, &id, &root_id, GraphEdgeKind::InDir)?;
+        add_edge(&mut pending, &id, &root_id, GraphEdgeKind::InDir)?;
     }
     let index = indexed_paths(store, &marker);
+    let paths=NotePathIndex::new(index.keys());
     for note in notes {
         let source = index.get(&note.path).ok_or("GRAPH_VAULT_SOURCE_MISSING")?;
-        add_references(store, source, &note.path, &note.text, &index)?;
+        add_references(&mut pending, source, &note.path, &note.text, &index,&paths)?;
     }
-    Ok(())
+    store.insert_unique_edges(pending).map_err(|e|e.code().to_owned())
 }
 
 /// Only the saved note's outgoing References edges change; inbound links stay intact.
@@ -158,7 +132,9 @@ pub fn update_note(
     store
         .edges
         .retain(|e| !(e.from == source && e.kind == GraphEdgeKind::References));
-    add_references(store, &source, relative, body, &index)
+    let paths=NotePathIndex::new(index.keys());let mut pending=Vec::new();
+    add_references(&mut pending,&source,relative,body,&index,&paths)?;
+    store.insert_unique_edges(pending).map_err(|e|e.code().to_owned())
 }
 
 #[cfg(test)]

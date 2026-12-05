@@ -22,7 +22,7 @@ export const vaultManifest: CapabilityDefinition = {
     suspendable: true,
     destroyable: true,
   },
-  permissions: ["fs.read"],
+  permissions: ["fs.read", "fs.write"],
   persistence: {
     scope: "none",
     sensitive: false,
@@ -41,13 +41,13 @@ export const vaultManifest: CapabilityDefinition = {
     maturity: "C3",
     maturityEvidence: ["scripts/check-package.mjs", "scripts/check-vault-logic.mjs", "scripts/check-hot-plug-acceptance.mjs"],
     dependencies: [],
-    // 笔记库为只读 Markdown 快照，可挂于 Browser 槽之外独立展示，但无强制依赖。
+    // 笔记库复用受控文件保存和重命名；可独立显示，不要求 Browser。
     optionalDependencies: ["browser"],
     conflicts: [],
     provides: ["vault.open", "vault.search", "vault.follow"],
     requires: [],
     contributions: [{ id: "vault.main", slot: "workbench-main", type: "surface", view: "vault" }],
-    permissions: ["fs.read"],
+    permissions: ["fs.read", "fs.write"],
     resources: [
       {
         kind: "CACHE",

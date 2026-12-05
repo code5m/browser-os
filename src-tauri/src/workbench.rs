@@ -44,6 +44,13 @@ fn vault_relative(relative: &Path) -> Option<String> {
     }).collect();
     parts.filter(|p| !p.is_empty()).map(|p| p.join("/"))
 }
+fn checked_vault_root(root:&Path)->Result<PathBuf,String>{
+    // IPC has already returned an authorized canonical path. A replaced
+    // symlink must not become a new authorized root in the worker.
+    let canonical=root.canonicalize().map_err(|_|"VAULT_PATH_DENIED")?;
+    if canonical!=root||!canonical.is_dir(){return Err("VAULT_PATH_DENIED".into());}
+    Ok(canonical)
+}
 fn vault_target(root: &Path, relative: &str) -> Result<PathBuf, String> {
     if relative.len() > 2048 || vault_relative(Path::new(relative)).as_deref() != Some(relative) {
         return Err("VAULT_PATH_DENIED".into());
@@ -63,7 +70,7 @@ fn vault_revision(notes: &[VaultNote]) -> String {
 pub fn read_vault(root: &Path) -> Result<VaultSnapshot, String> {
     use crate::capabilities::workspace::safe_paths;
     let requested = root.to_string_lossy().into_owned();
-    let root = root.canonicalize().map_err(|_| "VAULT_NOT_DIRECTORY")?;
+    let root = checked_vault_root(root)?;
     if !root.is_dir() {
         return Err("VAULT_NOT_DIRECTORY".into());
     }
@@ -176,7 +183,7 @@ pub fn save_vault_note(
     {
         return Err("VAULT_EDIT_PATH_DENIED".into());
     }
-    let root = root.canonicalize().map_err(|_| "VAULT_EDIT_PATH_DENIED")?;
+    let root = checked_vault_root(root).map_err(|_|"VAULT_EDIT_PATH_DENIED")?;
     let path = vault_target(&root, relative_path).map_err(|_| "VAULT_EDIT_PATH_DENIED")?;
     let meta = std::fs::symlink_metadata(&path).map_err(|_| "VAULT_NOTE_NOT_FOUND")?;
     if !meta.is_file() || meta.file_type().is_symlink() || meta.permissions().readonly() {
@@ -215,7 +222,7 @@ pub struct VaultResourcePreview {
 /// Markdown URLs or granting renderer file-scheme access.
 pub fn read_vault_resource(root: &Path, relative: &str) -> Result<VaultResourcePreview,String> {
     use base64::Engine;
-    let root=root.canonicalize().map_err(|_|"VAULT_PATH_DENIED")?;
+    let root=checked_vault_root(root)?;
     let path=vault_target(&root,relative)?;
     let kind=resource_kind(&path).ok_or("VAULT_RESOURCE_UNSUPPORTED")?;
     let roots=[root];
@@ -248,13 +255,15 @@ fn markdown_target(root:&Path,relative:&str)->Result<PathBuf,String>{
 pub fn rename_vault_note(root:&Path,source:&str,new_name:&str,expected_revision:&str,edits:Vec<VaultRenameEdit>)->Result<VaultRenameReceipt,String>{
     use crate::capabilities::workspace::safe_paths;
     use std::collections::BTreeSet;
-    let root=root.canonicalize().map_err(|_|"VAULT_PATH_DENIED")?;
+    let root=checked_vault_root(root)?;
     let roots=[root.clone()];
     if expected_revision.len()!=64 || edits.len()>128 || new_name.len()>240 || new_name.trim()!=new_name || new_name.starts_with('.') || new_name.ends_with('.') ||
         new_name.chars().any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '#' | '[' | ']')) {
         return Err("VAULT_RENAME_ARGUMENT".into());
     }
     crate::security_policy::check_path_component(new_name).map_err(|_|"VAULT_RENAME_NAME")?;
+    let stem=new_name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    if matches!(stem.as_str(),"CON"|"PRN"|"AUX"|"NUL"|"COM1"|"COM2"|"COM3"|"COM4"|"COM5"|"COM6"|"COM7"|"COM8"|"COM9"|"LPT1"|"LPT2"|"LPT3"|"LPT4"|"LPT5"|"LPT6"|"LPT7"|"LPT8"|"LPT9"){return Err("VAULT_RENAME_NAME".into());}
     let old=markdown_target(&root,source)?;
     let folder=source.rsplit_once('/').map(|(d,_)|format!("{d}/")).unwrap_or_default();
     let destination=format!("{folder}{new_name}");
@@ -463,6 +472,30 @@ mod vault_edit_tests {
                 "VAULT_EDIT_PATH_DENIED"
             );
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(all(test,any(target_os="linux",target_os="windows")))]
+mod vault_resource_rename_tests {
+    use super::*;
+    #[test]
+    fn resource_and_rename_boundaries(){
+        let temp=std::env::temp_dir().join(format!("bos-vault-refactor-{}",uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();let root=temp.canonicalize().unwrap();
+        std::fs::write(root.join("A.md"),"[[B]]").unwrap();std::fs::write(root.join("B.md"),"# B").unwrap();
+        std::fs::write(root.join("board.canvas"),r#"{"nodes":[],"edges":[]}"#).unwrap();
+        std::fs::write(root.join("no.svg"),"<svg/>").unwrap();
+        let snapshot=read_vault(&root).unwrap();assert_eq!(snapshot.resources.len(),2);
+        assert_eq!(read_vault_resource(&root,"board.canvas").unwrap().kind,"canvas");
+        assert!(read_vault_resource(&root,"../board.canvas").is_err());
+        assert!(read_vault_resource(&root,"no.svg").is_err());
+        let revision=snapshot.revision.unwrap();
+        assert!(rename_vault_note(&root,"B.md","A.md",&revision,vec![]).is_err());
+        assert!(rename_vault_note(&root,"B.md","C.md",&"0".repeat(64),vec![]).is_err());
+        let result=rename_vault_note(&root,"B.md","C.md",&revision,vec![VaultRenameEdit{path:"A.md".into(),expected_text:"[[B]]".into(),content:"[[./C.md]]".into()}]).unwrap();
+        assert!(result.renamed&&result.error.is_none());assert!(!root.join("B.md").exists());
+        assert_eq!(std::fs::read_to_string(root.join("A.md")).unwrap(),"[[./C.md]]");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

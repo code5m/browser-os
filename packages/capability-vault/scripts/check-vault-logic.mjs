@@ -103,3 +103,14 @@ assert.equal(buildVaultProjection([{path:'A.md',text:'[[missing]] ![[picture.png
 const rename=planNoteRename([{path:'A.md',text:'[[B#Title|alias]]\n[read](B.md)\n<!-- [[B]] -->'},{path:'B.md',text:'# Title'}],'B.md','C.md');
 assert.equal(rename.changes.length,1);assert.equal(rename.changes[0].count,2);assert.ok(rename.changes[0].after.includes('[[./C.md#Title|alias]]'));assert.ok(rename.changes[0].after.includes('<!-- [[B]] -->'));
 assert.throws(()=>planNoteRename([{path:'A.md',text:''}],'A.md','../B.md'));
+
+const {parseVaultCanvas,resolveVaultResource}=await import('../src/internal/resources.mjs');
+assert.deepEqual(resolveVaultResource('../image.png','notes/A.md',['image.png']),['image.png']);
+assert.deepEqual(resolveVaultResource('../../image.png','notes/A.md',['image.png']),[]);
+const canvas=parseVaultCanvas(JSON.stringify({nodes:[{id:'a',type:'text',x:0,y:0,width:100,height:100,text:'<script>not HTML</script>'},{id:'b',type:'file',x:200,y:0,width:100,height:100,file:'A.md'}],edges:[{id:'e',fromNode:'a',toNode:'b'},{id:'bad',fromNode:'a',toNode:'missing'}]}));
+assert.equal(canvas.nodes.length,2);assert.equal(canvas.edges.length,1);assert.equal(canvas.truncated,true);
+assert.ok(renderVaultMarkdown('[relative](../Home.md)').includes('href="../Home.md"'));
+assert.ok(renderVaultMarkdown('![[picture.png]]').includes('data-vault-resource="true"'));
+assert.ok(!renderVaultMarkdown('![[picture.png]]').includes('<img'));
+assert.ok(!renderVaultMarkdown('[[javascript:alert(1)|bad]]').includes('href='));
+assert.ok(!renderVaultMarkdown('~~~\n[[Hidden]]\n~~~').includes('<a '));

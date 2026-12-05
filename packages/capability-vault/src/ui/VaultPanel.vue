@@ -33,9 +33,12 @@ function startRename(){if(!vault.canRename)return;vault.cancelRename();renameNam
 watch(()=>vault.root,()=>{treeTag.value='';resourceFilter.value='';renameOpen.value=false;});
 function toggleFolder(folder:string){const next=new Set(collapsed.value);next.has(folder)?next.delete(folder):next.add(folder);collapsed.value=next;}
 const mode=ref<'reading'|'source'|'split'>('reading');
-watch(()=>vault.sourceMode,value=>{mode.value=value?'source':'reading';});
+watch(()=>vault.sourceMode,value=>{mode.value=value?'source':'reading';},{flush:'sync'});
 function setMode(value:'reading'|'source'|'split'){vault.sourceMode=value==='source';mode.value=value;if(value==='split')vault.beginEdit();}
 watch(()=>vault.selected,()=>{if(mode.value==='split'&&!vault.draft)mode.value='reading';});
+watch(()=>vault.draft,value=>{if(!value&&mode.value==='split')mode.value='reading';});
+const renameReviewPath=ref('');watch(()=>vault.renamePlan,plan=>{renameReviewPath.value=plan?.changes[0]?.path||'';});
+const renameReview=computed(()=>vault.renamePlan?.changes.find(change=>change.path===renameReviewPath.value));
 const html=computed(()=>renderVaultMarkdown(vault.draft?.text??vault.vaultCurrent?.text??''));
 const outline=computed(()=>vault.currentMetadata?.headings||[]);
 const scope=ref<'local'|'all'>('local'),depth=ref(1),graphQuery=ref(''),isolated=ref(true),zoom=ref(1),graphTag=ref(''),graphFolder=ref(''),graphCap=ref(120),labelsVisible=ref(true);
@@ -47,7 +50,7 @@ const bounds=computed(()=>{const pts=[...points.value.values()];if(!pts.length)r
 const pan=ref({x:0,y:0});
 const viewBox=computed(()=>{const b=bounds.value,w=b.w/zoom.value,h=b.h/zoom.value;return [b.x+(b.w-w)/2+pan.value.x,b.y+(b.h-h)/2+pan.value.y,w,h].join(' ');});
 function fit(){zoom.value=1;pan.value={x:0,y:0};}
-watch([scope,()=>vault.root,()=>vault.selected],fit);
+watch([scope,graphTag,graphFolder,graphCap,()=>vault.root,()=>vault.selected],fit);
 function zoomBy(delta:number){zoom.value=Math.max(.5,Math.min(4,zoom.value+delta));}
 let drag:{x:number;y:number;panX:number;panY:number}|null=null;
 function down(e:PointerEvent){if((e.target as Element).closest('g[role="button"]'))return;drag={x:e.clientX,y:e.clientY,panX:pan.value.x,panY:pan.value.y};(e.currentTarget as SVGElement).setPointerCapture(e.pointerId);}
@@ -99,7 +102,7 @@ const inspector=ref<'links'|'outline'|'problems'|'properties'|'resources'>('link
       <section v-if="renameOpen" class="rename-box" aria-label="重命名影响预览">
         <b>重命名笔记及关联引用</b><div class="rename-actions"><input v-model="renameName" :disabled="vault.locked" aria-label="笔记新名称" placeholder="新名称.md" @input="vault.cancelRename()"/><button :disabled="!vault.canRename" @click="vault.prepareRename(renameName)">预览影响</button><button :disabled="vault.locked" @click="vault.cancelRename();renameOpen=false">取消</button></div>
         <template v-if="vault.renamePlan"><p>{{vault.renamePlan.source}} → {{vault.renamePlan.destination}}</p><small>将修改 {{vault.renamePlan.changes.length}} 个引用文件；保留别名及标题锚点。非跨文件原子事务，冲突时停止。</small>
-          <details v-for="change in vault.renamePlan.changes" :key="change.path"><summary>{{change.originalPath}} · {{change.count}} 处</summary><div class="rename-diff"><pre>{{change.before}}</pre><pre>{{change.after}}</pre></div></details>
+          <select v-if="vault.renamePlan.changes.length" v-model="renameReviewPath" aria-label="选择引用文件差异"><option v-for="change in vault.renamePlan.changes" :key="change.path" :value="change.path">{{change.originalPath}} · {{change.count}} 处</option></select><div v-if="renameReview" class="rename-diff"><pre>{{renameReview.before}}</pre><pre>{{renameReview.after}}</pre></div>
           <button class="primary" :disabled="!vault.canRename" @click="vault.confirmRename();renameOpen=false">确认改名并维护链接</button>
         </template>
       </section>
@@ -107,7 +110,7 @@ const inspector=ref<'links'|'outline'|'problems'|'properties'|'resources'>('link
       <p v-if="vault.resourceBusy||vault.resourceError" class="status" role="status">{{vault.resourceBusy?'正在读取附件…':vault.resourceError}}</p>
       <div v-show="!vault.resourcePreview" class="editor-split" :class="{split:mode==='split'&&!!vault.draft}">
         <div v-if="mode==='split'&&vault.draft&&editorKind==='monaco'&&editorComponent" class="monaco-pane"><component :is="editorComponent" :key="vault.root" :path="vault.selected" :scope="vault.root" :open-paths="[...vault.drafts.keys()]" :model-value="vault.draft.text" :read-only="vault.locked||vault.needsReload" @edit="vault.setDraftFor($event.path,$event.scope,$event.content)" @save="vault.saveDraft()" @ready="editorReady=$event"/><small v-if="!editorReady">Monaco 正在加载；如不可用可切换轻量编辑。</small></div>
-        <textarea v-else-if="mode==='split'&&vault.draft" ref="editor" :value="vault.draft.text" :disabled="vault.locked" class="vault-editor" :maxlength="512*1024" spellcheck="false" aria-label="Markdown 笔记编辑器" @input="vault.setDraft(($event.target as HTMLTextAreaElement).value)"/>
+        <textarea v-else-if="mode==='split'&&vault.draft" ref="editor" :value="vault.draft.text" :disabled="vault.locked||vault.needsReload" class="vault-editor" :maxlength="512*1024" spellcheck="false" aria-label="Markdown 笔记编辑器" @input="vault.setDraft(($event.target as HTMLTextAreaElement).value)"/>
         <article ref="reader" class="vault-reader" @click="link">
           <p v-if="!vault.vaultCurrent" class="muted">选择一个 Markdown 笔记开始阅读。</p>
           <pre v-else-if="mode==='source'"><span v-for="(text,i) in (vault.vaultCurrent?.text||'').split('\n')" :key="i" :data-line="i+1" :class="{hit:i+1===vault.line}"><i>{{i+1}}</i>{{text||' '}}&#10;</span></pre>
