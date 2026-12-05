@@ -2,10 +2,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::io::Read;
 use std::{
     collections::HashMap,
     fs,
-    io::{Read, Write},
+    io::Write,
     path::{Component, Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -1306,43 +1308,6 @@ fn snapshot(
         MAX_FILE,
     )
     .map_err(|_| "AGENT_RECOVERY_CONFLICT".into())
-}
-fn present_hash(root: &Path, target: &Path) -> Result<Option<String>, String> {
-    Ok(snapshot(root, target)?.map(|snapshot| hash(&snapshot.bytes)))
-}
-fn read_recovery_file(path: &Path, limit: usize, error: &str) -> Result<Vec<u8>, String> {
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    {
-        let parent = path.parent().ok_or(error)?;
-        let allowed = parent.canonicalize().map_err(|_| error)?;
-        crate::capabilities::workspace::safe_paths::read_regular(path, &[allowed], limit)
-            .map_err(|_| error.to_string())
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    {
-        // Preserve read-only session access on other existing platforms. Native
-        // versioned project writes remain explicitly unsupported there.
-        let mut options = fs::OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-        }
-        let file = options.open(path).map_err(|_| error)?;
-        let metadata = file.metadata().map_err(|_| error)?;
-        if !metadata.is_file() || metadata.len() > limit as u64 {
-            return Err(error.to_string());
-        }
-        let mut bytes = Vec::new();
-        file.take(limit as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| error)?;
-        if bytes.len() > limit {
-            return Err(error.to_string());
-        }
-        Ok(bytes)
-    }
 }
 fn backup_bytes(
     storage: &Path,
