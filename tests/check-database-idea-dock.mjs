@@ -166,3 +166,17 @@ reads=0;assert.equal(gridCellDestination({rows:fakeRows},fakeRows[25],origin,'Ar
 const emptyExpanded=new Set();const expanded=nextExpandedRows(emptyExpanded,'a',true);assert.equal(emptyExpanded.size,0);assert.ok(expanded.has('a'));assert.equal(nextExpandedRows(expanded,'a',true),expanded);assert.equal(nextExpandedRows(expanded,'a',false).size,0);
 const hugeLayout=normalizeColumnLayout({order:[4095,4095,0],hidden:[1,2,3],pinned:[4095]},4096);
 assert.equal(hugeLayout.order.length,4096);assert.equal(new Set(hugeLayout.order).size,4096);assert.equal(gridColumns(Array.from({length:4096},(_,i)=>String(i)),hugeLayout)[0].index,4095);
+
+
+// DBUX-16: only the same native result object can recover local view metadata.
+const {rememberResultView,readResultView}=await import('../src/capabilities/database/model/resultGrid.mjs');
+const resultA={query_id:'same-sql'},resultB={query_id:'same-sql'};
+const savedResultState={filter:'value',page:3,selected:[8],cellKey:'[8,0]'};
+rememberResultView('doc-A',resultA,savedResultState);
+assert.deepEqual(readResultView('doc-A',resultA),savedResultState);
+assert.equal(readResultView('doc-B',resultA),null,'another document cannot inherit the prior selection');
+assert.equal(readResultView('doc-A',resultB),null,'a fresh native result with the same query ID cannot inherit selection');
+assert.equal(readResultView('doc-A',null),null);
+assert.match(output,/assertLosslessQueryExport\(projected\)/,'binary refusal covers the actual raw selected projection');
+assert.match(output,/实际文件是否保存尚未确认/,'a download request is not a native save receipt');
+assert.match(output,/toggleSqlSource/,'SQL provenance can open a collapsed result panel');
