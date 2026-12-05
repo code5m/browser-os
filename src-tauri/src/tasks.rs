@@ -507,7 +507,7 @@ fn save_task_admissions(path: &Path, rows: &[TaskAdmission]) -> Result<(), Strin
     validate_admissions(rows)?;
     let json=serde_json::to_string(rows).map_err(|_|"TASK_ADMISSION_STORE_INVALID")?;
     crate::session::atomic_write(path,&json).map_err(|_|"TASK_ADMISSION_STORE_UNAVAILABLE")?;
-    if load_task_admissions(path)?!=rows { return Err("TASK_ADMISSION_PUBLICATION_UNCONFIRMED".into()); }
+    if load_task_admissions(path)?.as_slice()!=rows { return Err("TASK_ADMISSION_PUBLICATION_UNCONFIRMED".into()); }
     Ok(())
 }
 /// All calls hold task_store_lock. The runner calls this only after local
@@ -588,6 +588,29 @@ mod task_domain_tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("创建临时目录");
         dir
+    }
+
+    #[test]
+    fn admission_fence_is_persistent_and_retirement_requires_exact_identity() {
+        let dir=temp_dir("admission");
+        let path=dir.join("task-admissions.json");
+        let now=Utc::now();
+        let row=TaskAdmission{task_id:"task-a".into(),target_id:"script-a".into(),
+            run_id:format!("run-{}",uuid::Uuid::new_v4()),trigger:TaskRunTrigger::Manual,
+            scheduled_at:now,attempt:1,admitted_at:now};
+        admit_task_run(&path,row.clone()).unwrap();
+        assert_eq!(load_task_admissions(&path).unwrap(),vec![row.clone()]);
+        let mut other=row.clone();
+        other.task_id="task-b".into();other.run_id=format!("run-{}",uuid::Uuid::new_v4());
+        assert!(admit_task_run(&path,other).is_err(),"same target cannot bypass unresolved fence");
+        retire_task_admission(&path,&row.task_id,"different-run").unwrap();
+        assert_eq!(load_task_admissions(&path).unwrap(),vec![row.clone()]);
+        retire_task_admission(&path,&row.task_id,&row.run_id).unwrap();
+        assert!(load_task_admissions(&path).unwrap().is_empty());
+        fs::write(&path,b"broken json").unwrap();
+        assert!(admit_task_run(&path,row).is_err());
+        assert_eq!(fs::read(&path).unwrap(),b"broken json");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn sample_task(id: &str, trigger: TaskTrigger) -> TaskDef {

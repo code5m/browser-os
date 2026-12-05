@@ -85,6 +85,14 @@ export function validDownloadHistory(view) {
   }
   return true;
 }
+// A historical observation is not opening authority. It may locate only
+// the exact still-live transfer in the same native owner epoch.
+export function matchLiveDownloadHistory(row, view, epoch, capability) {
+  if (!validDownloadHistory({coverage:'explicit_observations',limit:256,rows:[row]}) ||
+      !uuid(epoch) || row.session!==epoch ||
+      !validDownloadTaskView(view,row,capability,false)) return null;
+  return view.observation.items.find(item=>item.transfer_id===row.transfer_id) || null;
+}
 export function validRendererRecoveryTarget(target, id) {
   return record(target) && tabId(id) && target.id === id &&
     pid(target.pid) && u64(target.spawn_epoch);

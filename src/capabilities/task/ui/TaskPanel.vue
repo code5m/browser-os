@@ -68,6 +68,7 @@ function targetName(def: TaskDef): string {
 
 function nextLabel(def: TaskDef): string {
   const s = nextRunState(def, now.value);
+  if (tasks.recoveryBlocked(def)) return "等待核对旧运行";
   if (s.kind === "disabled") return "未启用";
   if (s.kind === "stale") return "待重算（已过期）";
   if (s.kind === "none") return "—";
@@ -162,12 +163,13 @@ const selectedTargetRuns = computed(() =>
             <span class="name">{{ def.name }}</span>
             <span class="tag kind-tag" :class="def.kind">{{ kindLabel(def.kind) }}</span>
             <span v-if="dangerousHint(def)" class="tag danger">高风险</span>
+            <span v-if="tasks.recoveryBlocked(def)" class="tag danger">旧运行待核对 · 已阻止派发</span>
           </div>
           <div class="muted line">
             {{ targetName(def) }} · {{ formatTrigger(def.trigger) }}
           </div>
           <div class="muted line">
-            下次：{{ nextLabel(def) }}<template v-if="def.enabled && def.next_run_at"> · {{absoluteTime(def.next_run_at)}}</template>
+            下次：{{ nextLabel(def) }}<template v-if="def.enabled && def.next_run_at && !tasks.recoveryBlocked(def)"> · {{absoluteTime(def.next_run_at)}}</template>
           </div>
           <div class="muted line">上次：{{ lastLabel(def) }} · {{def.retry?.max_attempts ?? 1}} 次尝试 · {{def.timeout_secs || 60}}s 超时
           </div>
@@ -179,10 +181,10 @@ const selectedTargetRuns = computed(() =>
           </button>
           <div class="ops">
             <template v-if="pendingRun === def.id && dangerousHint(def)">
-              <button class="danger" :disabled="tasks.loading" @click="onRunNow(def)">确认立即执行</button>
+              <button class="danger" :disabled="tasks.loading||tasks.recoveryBlocked(def)" @click="onRunNow(def)">确认立即执行</button>
               <button @click="pendingRun = null">取消</button>
             </template>
-            <button v-else :disabled="tasks.loading||!tasks.backendReady" @click="pendingRun = def.id; if (!dangerousHint(def)) onRunNow(def)">
+            <button v-else :disabled="tasks.loading||!tasks.backendReady||tasks.recoveryBlocked(def)" @click="pendingRun = def.id; if (!dangerousHint(def)) onRunNow(def)">
               立即执行
             </button>
 
@@ -213,8 +215,9 @@ const selectedTargetRuns = computed(() =>
       <ul v-else class="run-list">
         <li v-for="r in tasks.activeRuns" :key="r.run_id" class="run-row">
           <strong>{{tasks.tasks.find(t=>t.id===r.task_id)?.name || "已删除或未知任务"}}</strong>
-          <span class="tag">{{r.state === "awaiting_history" ? "等待持久回执" : r.state === "unknown" ? "状态未知" : tasks.cancelRequested.includes(r.run_id) ? "取消请求已返回，等待终态" : "正在执行"}}</span>
+          <span class="tag">{{r.state === "awaiting_history" ? "等待持久回执" : r.state === "unknown" ? "旧运行结果待核对" : tasks.cancelRequested.includes(r.run_id) ? "取消请求已返回，等待终态" : "正在执行"}}</span>
           <span class="muted">{{triggerLabelOf(r.trigger)}} · 第 {{r.attempt}} 次 · {{absoluteTime(r.started_at || r.scheduled_at)}}</span>
+          <p v-if="r.state==='unknown'" class="muted">Run ID：{{r.run_id}}<br/>未取得准确原生终态。重启、删除任务或修改计划均不证明旧执行已停止；相关目标的调度与立即执行仍受原生门禁保护。请核对外部系统，不要重复运行。</p>
           <div class="ops" v-if="r.cancel_available && !tasks.cancelRequested.includes(r.run_id)">
             <template v-if="pendingCancel === r.run_id">
               <button class="danger" :disabled="tasks.loading" @click="cancelActive(r.task_id,r.run_id)">确认停止此次运行</button>

@@ -573,7 +573,8 @@ fn recover_admissions(app: &AppHandle) -> Result<Vec<tasks::TaskAdmission>,Strin
     let task_history=tasks::load_task_runs_at(&tasks::task_runs_file(app))?;
     // This is the existing runner's terminal receipt store. No output or raw
     // driver errors are copied into the task ledger.
-    let script_history=crate::script_runner::load_run_records(&crate::workspace::script_runs_file(app));
+    let script_history: Vec<crate::script_runner::ScriptRunRecord>=crate::workspace::load_json_list_at(
+        &crate::workspace::script_runs_file(app),"脚本终态回执").unwrap_or_default();
     for row in orphaned {
         let recorded=task_history.iter().filter(|record|record.run_id==row.run_id).collect::<Vec<_>>();
         if recorded.len()==1 && receipt_matches(row,recorded[0]){
@@ -956,6 +957,7 @@ pub fn fire_now(app: &AppHandle, id: &str) -> Result<RunSnapshot, String> {
 #[derive(serde::Serialize)]
 pub struct ActiveTaskRun {
     task_id: String,
+    target_id: String,
     run_id: String,
     trigger: TaskRunTrigger,
     scheduled_at: DateTime<Utc>,
@@ -982,6 +984,7 @@ pub fn active_task_runs(app: &AppHandle) -> Result<Vec<ActiveTaskRun>,String> {
         };
         ActiveTaskRun {
             task_id,
+            target_id: flight.origin.definition.target_id.clone(),
             run_id: flight.run_id,
             trigger: flight.trigger,
             scheduled_at: flight.scheduled_at,
@@ -994,7 +997,7 @@ pub fn active_task_runs(app: &AppHandle) -> Result<Vec<ActiveTaskRun>,String> {
     }).collect();
     for row in admissions {
         if rows.iter().any(|active|active.run_id==row.run_id){continue;}
-        rows.push(ActiveTaskRun{task_id:row.task_id,run_id:row.run_id,trigger:row.trigger,
+        rows.push(ActiveTaskRun{task_id:row.task_id,target_id:row.target_id,run_id:row.run_id,trigger:row.trigger,
             scheduled_at:row.scheduled_at,attempt:row.attempt,started_at:None,state:"unknown",cancel_available:false});
     }
     rows.sort_by(|a,b| b.scheduled_at.cmp(&a.scheduled_at).then_with(|| a.task_id.cmp(&b.task_id)));
@@ -1144,6 +1147,22 @@ mod scheduler_tests {
         assert!(plan.fire.is_empty(), "占用中不得触发");
         assert_eq!(plan.skipped.len(), 3);
         assert!(plan.skipped.iter().all(|r| *r == tasks::SKIP_REENTRANT));
+    }
+
+    #[test]
+    fn admission_recovery_requires_exact_terminal_receipt() {
+        let now=Utc::now();
+        let row=tasks::TaskAdmission{task_id:"task-a".into(),target_id:"target-a".into(),
+            run_id:format!("run-{}",uuid::Uuid::new_v4()),trigger:TaskRunTrigger::Scheduled,
+            scheduled_at:now,attempt:1,admitted_at:now};
+        let mut record=TaskRunRecord{task_id:row.task_id.clone(),run_id:row.run_id.clone(),
+            trigger:row.trigger,scheduled_at:now,attempt:1,started_at:now,finished_at:None,
+            status:RunStatus::Running,exit_code:None,error_code:None};
+        assert!(!receipt_matches(&row,&record));
+        record.status=RunStatus::Succeeded;record.finished_at=Some(now);
+        assert!(receipt_matches(&row,&record));
+        record.attempt=2;assert!(!receipt_matches(&row,&record));
+        record.attempt=1;record.task_id="different-task".into();assert!(!receipt_matches(&row,&record));
     }
 
     #[test]

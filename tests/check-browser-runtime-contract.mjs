@@ -54,3 +54,10 @@ assert.equal(validDownloadTaskView(withRow({state:'completed',name:'run.exe',con
 assert.equal(validDownloadTaskView(withRow({state:'completed',name:'run.exe',controls:['open_folder']}),tab,linux),true);
 assert.equal(validDownloadTaskView(withRow({state:'in_progress',controls:['open_folder']}),tab,linux),false);
 assert.equal(validDownloadTaskView(withRow({state:'completed',name:null,controls:['open_folder']}),tab,linux),false);
+
+const {matchLiveDownloadHistory}=await import('../src/application/browserRuntimeContract.mjs');
+assert.equal(matchLiveDownloadHistory(historyRow,view,session,linux),row);
+assert.equal(matchLiveDownloadHistory(historyRow,view,'12345678-1234-4234-8234-123456789abd',linux),null);
+assert.equal(matchLiveDownloadHistory({...historyRow,transfer_id:'1:2'},view,session,linux),null);
+assert.equal(matchLiveDownloadHistory(historyRow,windowsView,session,win),null);
+assert.equal(matchLiveDownloadHistory({...historyRow,...owner},windowsView,session,win),windowsView.observation.items[0]);

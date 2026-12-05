@@ -631,6 +631,7 @@ export interface TaskAddArgs {
 /** Transient scheduler-owned Run, distinct from durable execution receipts. */
 export interface ActiveTaskRun {
   task_id: string;
+  target_id?: string;
   run_id: string;
   trigger: TaskRunTrigger;
   scheduled_at: string;

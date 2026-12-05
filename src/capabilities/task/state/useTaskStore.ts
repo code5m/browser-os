@@ -72,6 +72,8 @@ export const useTaskStore = defineStore("tasks", () => {
   const groupedRuns = computed(() => runsByTask(runs.value));
   const runsFor = (taskId: string) => groupedRuns.value[taskId] ?? [];
   const isPersistedRun = (runId: string) => persistedRuns.value.some(r => r.run_id === runId);
+  const recoveryBlocked = (task: TaskDef) => activeRunsAvailable.value && activeRuns.value.some(run=>
+    run.state==="unknown"&&(run.task_id===task.id||run.target_id===task.target_id));
   const issueFor = (field: string) => issues.value.find((i) => i.field === field)?.message ?? null;
 
   /// 后端未就绪时统一拦截：**一条 invoke 都不发**，避免对不存在的命令反复报错。
@@ -128,6 +130,7 @@ export const useTaskStore = defineStore("tasks", () => {
     // An old native client or malformed response must not enable a cancel action.
     const valid = Array.isArray(rows) && rows.every((r: any) =>
       r && typeof r.task_id === "string" && r.task_id.length > 0 &&
+      (r.target_id===undefined||(typeof r.target_id==="string"&&r.target_id.length>0&&r.target_id.length<=128)) &&
       typeof r.run_id === "string" && r.run_id.length > 0 &&
       ["scheduled","manual","catch_up","retry"].includes(r.trigger) &&
       typeof r.scheduled_at === "string" && Number.isInteger(r.attempt) && r.attempt > 0 &&
@@ -300,6 +303,8 @@ export const useTaskStore = defineStore("tasks", () => {
 
   async function runNow(id: string): Promise<RunSnapshot | null> {
     if (!guard() || loading.value) return null;
+    const def=tasks.value.find(task=>task.id===id);
+    if(def&&recoveryBlocked(def)){error.value="存在未确认的原生执行结果，不能重新运行。";return null;}
     loading.value = true;
     error.value = null;
     try {
@@ -362,6 +367,7 @@ export const useTaskStore = defineStore("tasks", () => {
     cancelNotice,
     requestTaskCancel,
     isPersistedRun,
+    recoveryBlocked,
     targets,
     selectedTaskId,
     targetRuns,
