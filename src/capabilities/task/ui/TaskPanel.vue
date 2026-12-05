@@ -40,7 +40,7 @@ async function loadNotifications(save=false){
   finally{noticeBusy.value=false;}
 }
 function toggleNotifications(){noticeOpen.value=!noticeOpen.value;if(noticeOpen.value)void loadNotifications();}
-const deliveryLabel=(value:string)=>({disabled:"未启用",pending:"结果未确认",dispatched:"系统已接收派发请求",accepted:"服务已接受",failed:"发送失败",dropped:"队列已满，未发送",revoked:"配置变更，未发送"}[value]??"未知");
+const deliveryLabel=(value:string)=>(({disabled:"未启用",pending:"结果未确认",dispatched:"系统已接收派发请求",accepted:"服务已接受",failed:"发送失败",dropped:"队列已满，未发送",revoked:"配置变更，未发送"} as Record<string,string>)[value]??"未知");
 const query = ref("");
 const filter = ref<"all"|"enabled"|"paused">("all");
 const visibleTasks = computed(() => tasks.tasks.filter(def => {

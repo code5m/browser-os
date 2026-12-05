@@ -335,3 +335,25 @@ PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白
 - [ ] DBUX-08/16 后续验收：真实数据库/编译/自动化/GUI/跨平台全部 NOT_RUN；新增合成断言尚未运行。单元格完整右键菜单、矩形范围选区、真正虚拟滚动、其他高级视觉一致性仍未完成，避免重复实现已提交子项。
 
 执行人：ChatGPT；独立复核待安排。仅修改前端组件、纯模型和回归夹具，不变更原生 IPC 或 WebView 层级，不执行编译、测试、安装或部署。
+
+
+## 2026-12-05 · 用户指定六项剩余事项源码交付对账（最新）
+
+固定分支 `ci/browseros-v2-final-20261127`，执行人 ChatGPT；独立审核待指定。下列状态覆盖历史相同子项的旧实施描述。勾选仅冻结实际提交的范围，不是 CODE_PASS/GUI_PASS；未经独立复核和实际验收不得最终结案。
+
+- [x] P0 / TASKUX-08：已安装 Agent 的只读文本任务进入既有 scheduler 与 ProductionExecution，原生绑定 Agent+模型配置修订、显式启用、独立 run ID、持久准入、取消及加密结果回执，未知效果保留对账门禁。不自动重试模型任务，不授予工具、文件写入或命令执行。源码 [1da5cd8](https://github.com/code5m/browser-os/commit/1da5cd8c7733f0af8f9e4105209cd413c261599d)。
+- [x] P0 / GITUX-02：Linux/Windows/macOS 交互式 Rebase 源码统一，Windows 临时目录锚定仓库 Git 目录卷，复用既有序列编辑、冲突恢复及回执。源码 [01a0160](https://github.com/code5m/browser-os/commit/01a01603827d9e8bc4861176da3c4a5a01851782)。
+- [x] P1 / TASKUX-09：任务持久终态触发独立有界通知 worker，系统通知和跨设备开关默认关闭，明确确认后保存；跨设备使用固定 ntfy.sh HTTPS 服务与随机订阅主题，仅发送通用状态，不传任务名/指令/输出/文件路径/账号；100 条本机送出回执、队列满/未知/拒绝及配置变化区分，不重发历史。源码 [5087108](https://github.com/code5m/browser-os/commit/508710887b731f606993abb8e80150a53191d8a2)。
+- [x] P1 / FCTX-13：独立构建执行、精确项目运行身份、既有 script supervisor、显式命令确认、600 秒上限、输出/终态历史及取消。Linux 固定 Maven/Gradle/npm/Cargo/Go 入口，Windows Cargo/Go 入口；其他 Windows 工具仍用原生终端手工执行。源码 [045fc9d](https://github.com/code5m/browser-os/commit/045fc9d36b97d1db8da73df752dbd30a9bd34cb4)。
+- [x] P1 / DLUX-06：对活跃已完成原生下载项明确保存跨重启打开凭据；文件路径、原生身份及 SHA-256 留在系统密钥库，UI 仅返回不透明 UUID；重启后重新核对同一对象及内容，拒绝链接/reparse、替换或改变内容、无凭据记录；直接打开限定文件关联白名单，限 64 MiB，系统派发不是打开成功。源码 [ec410b2](https://github.com/code5m/browser-os/commit/ec410b211f78f9c3c813dc3684cd018aaeff8e1c)。
+- [x] P2 / FCTX-09/11：Linux/Windows 原生流式复制单文件 4 GiB、目录累计 16 GiB，保留数量/深度、独占发布及不覆盖保护；原生系统文件列表剪贴板双向互通，导入仍须原生授权及用户确认，外部剪切不解释为移动或删除。源码 [f6c2ee7](https://github.com/code5m/browser-os/commit/f6c2ee7cee165e7c972c0e207023a95b8f4ee21e)、[44f5f95](https://github.com/code5m/browser-os/commit/44f5f9500e502c8d8a3f17dee03aed5f3901f61c)。
+
+明确仍开放的实施边界与验收：
+
+- [ ] TASKUX-08/09：客户端进程完全退出后的调度/通知（未实现独立服务）、工具型 Agent 的受控授权执行、实际模型/时区/取消/恢复、系统通知助手和真实设备订阅及送达确认；公共 ntfy 主题属持有者凭据，关闭只撤销本机未来发送，不能撤回已投递内容。当前发送状态不等于送达。配置变更可撤销未开始队列，不保证撤销已在途网络请求；历史不重发。
+- [ ] FCTX-13：Windows 其他构建工具的独立原生进程入口及 macOS 安全文件适配仍未接通；构建工具真实安装、构建环境、输出、取消、超时及 GUI 验收。
+- [ ] DLUX-06：大于 64 MiB 的历史凭据、原未保存凭据的旧历史、macOS 原生下载/安全路径、真实密钥库/重启/文件替换/文件关联及安装版验证；不得猜路径或绕过身份检查。密钥库清理是尽力而为，未被有效历史引用的凭据不得打开文件。
+- [ ] FCTX-09/11：超过 4/16 GiB 预算、跨卷移动回退、复制属性保留、系统剪切语义、macOS 安全适配及实际剪贴板/复制验收仍开放。
+- [ ] GITUX-02：三个平台真实 Git 版本、跨卷、冲突继续/中止、路径字符及 GUI/安装版验收。其余 PERF/OS/BUILD 验收未改变。
+
+全部上述构建、自动化测试、CI、安装、实际原生/GUI、真实模型调用和真实通知均 NOT_RUN；未运行测试不宣称通过。禁止其他 Agent 重复实施已提交子项；允许有复现证据的缺陷修复及表列剩余范围。

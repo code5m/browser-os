@@ -36,7 +36,7 @@ fn load(root:&Path)->Result<(Store,Option<safe_paths::FileSnapshot>),String>{
     let mut seen=std::collections::HashSet::new();
     if store.receipts.len()>LIMIT||store.settings.cross_device!=store.settings.topic.is_some()
       ||store.settings.topic.as_deref().is_some_and(|v|!valid_topic(v))
-      ||store.receipts.iter().any(|r|!r.status.is_terminal()||!valid_state(&r.local)||!valid_state(&r.cross_device)||r.run_id.len()>64||!seen.insert(&r.run_id)){
+      ||store.receipts.iter().any(|r|!r.status.is_terminal()||!valid_state(&r.local)||!valid_state(&r.cross_device)||r.run_id.len()>64||!seen.insert(r.run_id.clone())){
         return Err("TASK_NOTIFICATION_STORE_INVALID".into());
     }
     Ok((store,snapshot))
@@ -107,7 +107,7 @@ pub(super) fn enqueue(root:PathBuf,record:&TaskRunRecord){
 fn still_enabled(job:&Job,local:bool)->bool{
     let Ok(_guard)=GATE.lock()else{return false;};
     load(&job.root).is_ok_and(|(store,_)|store.settings.revision==job.settings.revision
-      &&if local{store.settings.local}else{store.settings.cross_device&&store.settings.topic==job.settings.topic})
+      &&(if local{store.settings.local}else{store.settings.cross_device&&store.settings.topic==job.settings.topic}))
 }
 fn message(status:RunStatus)->&'static str{match status{
     RunStatus::Succeeded=>"A BrowserOS task succeeded.",RunStatus::Failed=>"A BrowserOS task failed.",
