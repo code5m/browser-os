@@ -89,3 +89,33 @@ export function messageInline(text) {
   if(offset<text.length)parts.push({kind:'text',text:text.slice(offset)});
   return parts;
 }
+
+// Only compare non-secret profile identity fields already returned by the config Owner.
+// Display-name edits do not invalidate a model; endpoint/credential generation changes do.
+export function chatProfileIdentity(profile) {
+  return profile?JSON.stringify([profile.id,profile.kind,profile.model,profile.base_url??'',profile.credential_ref??'']):'';
+}
+export function contextCandidate(items,item,maxItems=24,maxBytes=24000) {
+  if(typeof item?.name!=='string'||!item.name.trim()||typeof item.text!=='string'||!item.text.trim())return {status:'invalid',items};
+  if(items.some(old=>old.name===item.name&&old.text===item.text))return {status:'duplicate',items};
+  const next=[...items,{name:item.name,text:item.text}];
+  if(next.length>maxItems||utf8Bytes(JSON.stringify(next))>maxBytes)return {status:'limit',items};
+  return {status:'added',items:next};
+}
+export function copyComposerDraft(value) {
+  const context=Array.isArray(value?.context)?value.context.filter(item=>typeof item?.name==='string'&&typeof item.text==='string').map(({name,text})=>({name,text})):[];
+  return {
+    prompt:typeof value?.prompt==='string'?value.prompt:'',
+    nextPrompt:typeof value?.nextPrompt==='string'?value.nextPrompt:'',
+    context,
+    customInstruction:typeof value?.customInstruction==='string'?value.customInstruction:'',
+    mode:['ask','plan','build','review','debug'].includes(value?.mode)?value.mode:'plan',
+    responseStyle:responseStyles.some(style=>style.id===value?.responseStyle)?value.responseStyle:'default'
+  };
+}
+export function hasComposerDraft(value) {
+  return Boolean(value.prompt||value.nextPrompt||value.context.length||value.customInstruction);
+}
+export function plainComposerMessage(prompt,attachments) {
+  return prompt.trim()+encodeContext(attachments);
+}

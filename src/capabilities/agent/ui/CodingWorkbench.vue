@@ -9,7 +9,7 @@ const projectSearchInput=ref<HTMLInputElement|null>(null);
 import CodingCodeEditor from './CodingCodeEditor.vue';
 import ChatMessageContent from './ChatMessageContent.vue';
 import ChatTextAttachment from './ChatTextAttachment.vue';
-import {referenceCandidates,chatCommands,commandDraft,responseStyles,codingMessage,matchesHistory} from '../model/chatComposer.mjs';
+import {referenceCandidates,chatCommands,commandDraft,responseStyles,codingMessage,matchesHistory,chatProfileIdentity,contextCandidate,copyComposerDraft,hasComposerDraft} from '../model/chatComposer.mjs';
 import { documentOwnership, documentKey } from '../../../application/documentOwnership.mjs';
 import { documentPathName, sameDocumentPath, relativeDocumentPath } from '../../../application/documentPaths.mjs';
 import type { CodingFileIntent } from '../../../composables/codingFileNavigation.mjs';
@@ -43,24 +43,29 @@ const searchTruncated=ref(false);
 let searchSequence=0;
 let resourceSequence=0;
 const models=ref<AiProfile[]>([]), modelId=ref(''), prompt=ref(''), mode=ref('plan'), sessionId=ref('');
-const refreshingModels=ref(false), modelSelectionRequired=ref(false);
+const refreshingModels=ref(false), modelSelectionRequired=ref(false), selectedProfileIdentity=ref('');
 const composerInput=ref<HTMLTextAreaElement|null>(null), includeActiveFile=ref(true);
 const composerPicker=ref<'references'|'commands'|''>(''),referenceQuery=ref(''),responseStyle=ref('default');
 const customInstruction=ref(''),customOpen=ref(false),focusChat=ref(false),sessionFilter=ref('');
 const nextPrompt=ref('');
-const draftScopes=new Map<string,{prompt:string;nextPrompt:string}>();
+type ComposerDraft={prompt:string;nextPrompt:string;context:{name:string;text:string}[];customInstruction:string;mode:string;responseStyle:string};
+const draftScopes=new Map<string,ComposerDraft>();
+function captureComposerDraft():ComposerDraft{return copyComposerDraft({prompt:prompt.value,nextPrompt:nextPrompt.value,context:context.value,customInstruction:customInstruction.value,mode:mode.value,responseStyle:responseStyle.value});}
 function draftScope(root:string,id:string){return JSON.stringify([root,id]);}
 function switchDraftScope(previous:string){
   const current=draftScope(connectedRoot.value,sessionId.value);
   if(previous===current)return;
   draftScopes.delete(previous);
-  if(prompt.value||nextPrompt.value)draftScopes.set(previous,{prompt:prompt.value,nextPrompt:nextPrompt.value});
-  const restored=draftScopes.get(current);
+  const outgoing=captureComposerDraft();
+  if(hasComposerDraft(outgoing))draftScopes.set(previous,outgoing);
+  const restored=copyComposerDraft(draftScopes.get(current));
   draftScopes.delete(current);
-  prompt.value=restored?.prompt||'';nextPrompt.value=restored?.nextPrompt||'';
+  prompt.value=restored.prompt;nextPrompt.value=restored.nextPrompt;context.value=restored.context;
+  customInstruction.value=restored.customInstruction;customOpen.value=!!restored.customInstruction;
+  mode.value=restored.mode;responseStyle.value=restored.responseStyle;includeActiveFile.value=false;
 }
 function canLeaveDraftScope(){
-  if((prompt.value.trim()||nextPrompt.value.trim())&&draftScopes.size>=12){notice.value='已保留 12 个其他会话的草稿；请先处理当前草稿再切换，避免丢失。';return false;}
+  if(hasComposerDraft(captureComposerDraft())&&draftScopes.size>=12){notice.value='已保留 12 个其他会话的草稿；请先处理当前草稿再切换，避免丢失。';return false;}
   return true;
 }
 function useNextPrompt(){
@@ -106,9 +111,12 @@ if(remembered){
   context.value=remembered.context;prompt.value=remembered.prompt;mode.value=['plan','build','ask','review','debug'].includes(remembered.mode)?remembered.mode:'plan';modelId.value=remembered.modelId;
   includeActiveFile.value=remembered.includeActiveFile!==false;
   modelSelectionRequired.value=remembered.modelSelectionRequired===true;
+  selectedProfileIdentity.value=typeof remembered.selectedProfileIdentity==='string'?remembered.selectedProfileIdentity:'';
+  customInstruction.value=typeof remembered.customInstruction==='string'?remembered.customInstruction:'';customOpen.value=!!customInstruction.value;
+  responseStyle.value=responseStyles.some(style=>style.id===remembered.responseStyle)?remembered.responseStyle:'default';
   nextPrompt.value=typeof remembered.nextPrompt==='string'?remembered.nextPrompt:'';
   if(Array.isArray(remembered.draftScopes))for(const entry of remembered.draftScopes.slice(-12)){
-    if(Array.isArray(entry)&&typeof entry[0]==='string'&&typeof entry[1]?.prompt==='string'&&typeof entry[1]?.nextPrompt==='string')draftScopes.set(entry[0],entry[1]);
+    if(Array.isArray(entry)&&typeof entry[0]==='string'&&typeof entry[1]?.prompt==='string'&&typeof entry[1]?.nextPrompt==='string')draftScopes.set(entry[0],copyComposerDraft(entry[1]));
   }
   sessionRecoveryRequired.value=remembered.sessionRecoveryRequired;
   resumeCheckpoint.value=remembered.resumeCheckpoint||null;
@@ -256,6 +264,7 @@ function locateOperation(){
 const sendDisabledReason=computed(()=>{
   if (busy.value) return '本轮请求进行中';
   if (refreshingModels.value) return '正在刷新模型';
+  if (mcpRunning.value||fileIntentBusy.value) return '请先等待当前工具或路径请求结束';
   if (!connectedRoot.value) return '请先输入项目绝对路径并点击“打开项目”';
   if (!modelId.value) return '请先选择已配置模型';
   if (sessionRecoveryRequired.value||runStatus.value==='provider_conflict') return '先核对当前会话';
@@ -349,7 +358,7 @@ function continueAfterApproval(){if(pendingOperations.value.length||busy.value)r
 function continueAfterLimit(){if(busy.value||pendingOperations.value.length||changes.value.length)return;
   if(resumeCheckpoint.value){void send(true);return;}
   void send(false,'继续前一轮尚未完成的任务。先核对已有工具结果与源文件快照，继续读取剩余文件或处理剩余步骤；不要把工具步数上限当作任务完成。');}
-const fileIntentBlocked=computed(()=>busy.value||modelRequestRunning.value||mcpRunning.value||sessionRecoveryRequired.value||pendingOperations.value.length>0||changes.value.length>0||!!resumeCheckpoint.value||previewLoading.value);
+const fileIntentBlocked=computed(()=>busy.value||modelRequestRunning.value||mcpRunning.value||runStatus.value==='provider_conflict'||sessionRecoveryRequired.value||pendingOperations.value.length>0||changes.value.length>0||!!resumeCheckpoint.value||previewLoading.value);
 async function acceptFileIntent(){
   const intent=props.fileIntent;
   if(!intent||fileIntentBusy.value||fileIntentBlocked.value)return;
@@ -379,14 +388,14 @@ async function acceptFileIntent(){
 async function openProject(){
   if(busy.value)return;
   if(mcpRunning.value){notice.value='MCP 调用进行中，请等待完成后切换项目';return;}
-  if(sessionRecoveryRequired.value){notice.value='请先恢复当前会话并核对状态';return;}
+  if(sessionRecoveryRequired.value||runStatus.value==='provider_conflict'||resumeCheckpoint.value){notice.value='请先恢复当前会话、核对提供方终态或处理原检查点';return;}
   if(pendingOperations.value.length){notice.value='请先处理待审批操作，再切换项目';return;}
   if(dirty.value.length){notice.value='请先保存或关闭未保存文件，再切换项目';return;}
   if(changes.value.length){notice.value='请先应用或放弃待审核变更，再切换项目';return;}
   if(!canLeaveDraftScope())return;
   const previousDraftScope=draftScope(connectedRoot.value,sessionId.value);
   ++projectEpoch;++searchSequence;++resourceSequence;folderRequests.clear();stopLsp();lspModules.value=false;lspModuleRoot.value='src/main.rs';definitionLocation.value=undefined;lspProfiles.value=[];lspServer.value='';busy.value=true;recentSessions.value=[];sessionsTruncated.value=false;archivedSessions.value=[];archivedTruncated.value=false;archiveTarget.value='';archivedDetail.value=null;
-  try{await act(async()=>{const nextRoot=root.value.trim();documentKey('',nextRoot);const result=await call({action:'tree',root:nextRoot,path:''});const session=await call({action:'session',root:nextRoot});const approvedRoot=session.root||nextRoot;documentKey('',approvedRoot);buffers.value=[];connectedRoot.value=approvedRoot;tree.value=result.entries||[];active.value='';includeActiveFile.value=true;folders.value={};expanded.value=[];truncatedDirs.value={'':!!result.truncated};directoryPages.value={};updateSession(session);switchDraftScope(previousDraftScope);resources.value=[];context.value=[];preview.value=null;searchResults.value=[];searchTruncated.value=false;diagnostics.value=[];output.value='';mcpTools.value=[];mcpServerId.value='';mcpApproved.value=false;notice.value=`已打开 ${connectedRoot.value}`;});}finally{busy.value=false;}
+  try{await act(async()=>{const nextRoot=root.value.trim();documentKey('',nextRoot);const result=await call({action:'tree',root:nextRoot,path:''});const session=await call({action:'session',root:nextRoot});const approvedRoot=session.root||nextRoot;documentKey('',approvedRoot);buffers.value=[];connectedRoot.value=approvedRoot;tree.value=result.entries||[];active.value='';includeActiveFile.value=true;folders.value={};expanded.value=[];truncatedDirs.value={'':!!result.truncated};directoryPages.value={};updateSession(session);switchDraftScope(previousDraftScope);resources.value=[];preview.value=null;searchResults.value=[];searchTruncated.value=false;diagnostics.value=[];output.value='';mcpTools.value=[];mcpServerId.value='';mcpApproved.value=false;notice.value=`已打开 ${connectedRoot.value}`;});}finally{busy.value=false;}
 }
 const folderRequests=new Map<string,symbol>();
 async function toggleFolder(path:string){
@@ -419,16 +428,19 @@ const referenceRows=computed(()=>referenceCandidates(visibleEntries.value,buffer
 const filteredSessions=computed(()=>recentSessions.value.filter(item=>matchesHistory(sessionFilter.value,[item.session_id,item.status,new Date(item.modified_ms).toLocaleString()])));
 const filteredArchives=computed(()=>archivedSessions.value.filter(item=>matchesHistory(sessionFilter.value,[item.session_id,item.status,new Date(item.modified_ms).toLocaleString()])));
 const activeContextScope=computed(()=>JSON.stringify([connectedRoot.value,sessionId.value]));
-watch(activeContextScope,()=>{composerPicker.value='';referenceQuery.value='';sessionFilter.value='';customInstruction.value='';customOpen.value=false;responseStyle.value='default';},{flush:'sync'});
+const scopeRevision=ref(0);
+watch(activeContextScope,()=>{scopeRevision.value++;composerPicker.value='';referenceQuery.value='';sessionFilter.value='';},{flush:'sync'});
 function composeProjectMessage(text:string,includeContext:boolean){
   const preset=codingModeFor(mode.value);
   return codingMessage(preset.instruction+(includeContext&&customInstruction.value.trim()?'\n用户自定义任务要求：'+customInstruction.value.trim():''),text,includeContext&&includeActiveFile.value?active.value:'',includeContext?context.value:[],includeContext?responseStyle.value:'default');
 }
 function addComposerContext(item:{name:string;text:string}){
-  if(busy.value||!connectedRoot.value||!item.text.trim())return false;
-  if(context.value.some(c=>c.name===item.name&&c.text===item.text))return true;
-  if(context.value.length>=24||utf8Bytes(JSON.stringify([...context.value,item]))>24000){notice.value='上下文已达 24 项或 24000 字节上限，请先移除部分引用。';return false;}
-  context.value.push(item);notice.value='已加入本轮上下文，发送前可移除。';return true;
+  if(busy.value||!connectedRoot.value)return false;
+  const candidate=contextCandidate(context.value,item);
+  if(candidate.status==='invalid'){notice.value='无法加入空白或无效上下文。';return false;}
+  if(candidate.status==='limit'){notice.value='上下文已达 24 项或 24000 字节上限，请先移除部分引用。';return false;}
+  if(candidate.status==='duplicate')return true;
+  context.value=candidate.items;notice.value='已加入本轮上下文，发送前可移除。';return true;
 }
 function chooseReference(item:{kind:string;path:string}){
   if(!referenceRows.value.some(row=>row.path===item.path&&row.kind===item.kind))return;
@@ -454,14 +466,13 @@ function chooseCommand(command:(typeof chatCommands)[number]){
 function openComposerTool(tab:string){focusChat.value=false;leftVisible.value=true;void loadResources(tab);}
 async function newProjectConversation(){
   if(!connectedRoot.value||fileIntentBlocked.value||runStatus.value==='provider_conflict'||!canLeaveDraftScope())return;
-  if(context.value.length||customInstruction.value.trim()){notice.value='请先处理或移除本轮引用与自定义要求，再新建会话，避免草稿上下文丢失。';return;}
   const previous=draftScope(connectedRoot.value,sessionId.value),oldId=sessionId.value;
   busy.value=true;
   try{await act(async()=>{
     const result=await call({action:'session'});
     if(!result.session_id||result.session_id===oldId||!sameDocumentPath(result.root,connectedRoot.value))throw Error('新会话回执身份不匹配');
-    updateSession(result);switchDraftScope(previous);context.value=[];includeActiveFile.value=false;
-    notice.value='已新建当前项目的独立会话；原会话记录和文字草稿保留。';
+    updateSession(result);switchDraftScope(previous);
+    notice.value='已新建当前项目的独立会话；原会话记录、文字草稿及显式上下文保留。';
   });}finally{busy.value=false;}
   await nextTick();composerInput.value?.focus();
 }
@@ -517,7 +528,7 @@ async function viewArchivedSession(id:string){
     archivedDetail.value=result;
   });}finally{busy.value=false;}
 }
-async function resumeSession(){if(mcpRunning.value){notice.value='MCP 调用进行中，请等待完成后恢复其他会话';return;}if(pendingOperations.value.length){notice.value='请先处理待审批操作，再恢复其他会话';return;}if(!connectedRoot.value||busy.value||dirty.value.length||changes.value.length){notice.value='请先处理草稿与待审核变更';return;}if(!resumeId.value.trim()||!canLeaveDraftScope())return;busy.value=true;try{await act(async()=>{const previous=draftScope(connectedRoot.value,sessionId.value);updateSession(await call({action:'session',session_id:resumeId.value.trim()}));if(previous!==draftScope(connectedRoot.value,sessionId.value))context.value=[];switchDraftScope(previous);notice.value='已恢复项目会话';});}finally{busy.value=false;}}
+async function resumeSession(){if(resumeCheckpoint.value||runStatus.value==='provider_conflict'||sessionRecoveryRequired.value){notice.value='请先处理原检查点或核对当前会话';return;}if(mcpRunning.value){notice.value='MCP 调用进行中，请等待完成后恢复其他会话';return;}if(pendingOperations.value.length){notice.value='请先处理待审批操作，再恢复其他会话';return;}if(!connectedRoot.value||busy.value||dirty.value.length||changes.value.length){notice.value='请先处理草稿与待审核变更';return;}if(!resumeId.value.trim()||!canLeaveDraftScope())return;busy.value=true;try{await act(async()=>{const previous=draftScope(connectedRoot.value,sessionId.value);updateSession(await call({action:'session',session_id:resumeId.value.trim()}));switchDraftScope(previous);notice.value='已恢复项目会话';});}finally{busy.value=false;}}
 async function save(){
   const buffer=current.value;
   if(!buffer||busy.value||preview.value||sessionRecoveryRequired.value)return;
@@ -567,7 +578,13 @@ async function openSearchMatch(match:{path:string;line:number}){
   definitionLocation.value={path:active.value,line,column:1,id:Math.max(Date.now(),(definitionLocation.value?.id||0)+1)};
 }
 async function loadResources(tab:string){const sequence=++resourceSequence;sidebar.value=tab;resources.value=[];if(tab==='files'||tab==='search'||tab==='knowledge'||!connectedRoot.value)return;await act(async()=>{try{const result=await call({action:tab==='skills'?'skills_list':'mcp_list'});if(sequence!==resourceSequence)return;resources.value=result.skills||result.servers||[];}catch(error){if(sequence===resourceSequence)throw error;}});}
-async function addSkill(item:any){await act(async()=>{const result=await call({action:'skill_read',path:item.path});if(!context.value.some(c=>c.name===item.name))context.value.push({name:item.name,text:result.text});notice.value=`已加入技能 ${item.name}`;});}
+async function addSkill(item:any){
+  if(busy.value||!connectedRoot.value)return;
+  const revision=scopeRevision.value;
+  await act(async()=>{const result=await call({action:'skill_read',path:item.path});if(revision!==scopeRevision.value||busy.value)return;
+    if(addComposerContext({name:item.name,text:result.text}))notice.value='已加入技能 '+item.name;
+  });
+}
 async function searchKnowledge(){const sequence=++resourceSequence;await act(async()=>{try{const result=await call({action:'knowledge_search',query:knowledgeQuery.value});if(sequence!==resourceSequence)return;resources.value=result.hits||[];notice.value=result.limited?'知识检索不完整：达到扫描或结果上限，或有文档无法读取。':'知识检索已完成（仅包含允许读取的项目文档）。';}catch(error){if(sequence===resourceSequence)throw error;}});}
 function mcpRequest(action:'mcp_tools'|'mcp_call'){
   const {args,argumentsValue}=parseMcpJson(mcpArgs.value,mcpArguments.value);
@@ -677,7 +694,7 @@ async function mcpAction(action:'mcp_tools'|'mcp_call'){
     }
     if(action==='mcp_tools')mcpTools.value=result.result?.tools||[];
     output.value+='\nMCP '+action+'\n'+JSON.stringify(result.result,null,2);
-    if(action==='mcp_call')context.value.push({name:'MCP '+selectedTool,text:JSON.stringify(result.result)});
+    if(action==='mcp_call'&&!addComposerContext({name:'MCP '+selectedTool,text:JSON.stringify(result.result)})){notice.value='MCP 已执行；结果留在输出和原生回执，上下文未加入（请检查容量）。';return;}
     notice.value='MCP 调用完成，返回内容作为外部数据';
   });}finally{mcpApproved.value=false;mcpCredentialsApproved.value=false;mcpReview.value=null;mcpRunning.value=false;mcpCancelPending.value=false;}
   if(epoch===projectEpoch)await readMcpReceipt(runId);
@@ -688,6 +705,7 @@ async function send(resume=false,explicitInstruction?:string){
   if(!resume&&!(explicitInstruction??prompt.value).trim()){notice.value='请输入智能体指令后再发送';return;}
   if(busy.value){notice.value='本轮请求正在运行，请稍候';return;}
   if(refreshingModels.value){notice.value='模型正在刷新，请稍候';return;}
+  if(mcpRunning.value||fileIntentBusy.value){notice.value='请先等待当前工具或路径请求结束';return;}
   if(!connectedRoot.value){notice.value='请先输入项目绝对路径并点击“打开项目”';return;}
   const selectedModel=checkpoint?.profileId||modelId.value;
   if(!selectedModel||!models.value.some(profile=>profile.id===selectedModel)){notice.value=checkpoint?'原模型配置不可用；不会自动换模型续跑':'请先选择一个已配置模型';return;}
@@ -813,7 +831,15 @@ function keyboardResize(event:KeyboardEvent,side:string){const delta=(event.key=
 async function refreshModels(announce=true){
   if(refreshingModels.value||busy.value)return;
   refreshingModels.value=true;
-  try{const config=await aiService.list();const previous=modelId.value;models.value=config.profiles.filter(item=>item.kind==='chat');if(previous&&!models.value.some(item=>item.id===previous))modelSelectionRequired.value=true;modelId.value=modelSelectionRequired.value?'':selectChatModel(config.profiles,config.bindings,previous);if(announce||modelSelectionRequired.value)notice.value=!models.value.length?'没有可用的聊天模型，请先添加配置。':modelSelectionRequired.value?'原选模型已不可用；草稿保留，请明确选择下一条使用的模型。':'模型列表已刷新；当前选择：'+(models.value.find(item=>item.id===modelId.value)?.name||'未选择');}
+  try{
+    const config=await aiService.list(),previous=modelId.value,identity=selectedProfileIdentity.value||chatProfileIdentity(models.value.find(item=>item.id===previous));
+    models.value=config.profiles.filter(item=>item.kind==='chat');
+    const next=models.value.find(item=>item.id===previous);
+    if(previous&&(!next||(identity&&chatProfileIdentity(next)!==identity)))modelSelectionRequired.value=true;
+    modelId.value=modelSelectionRequired.value?'':selectChatModel(config.profiles,config.bindings,previous);
+    selectedProfileIdentity.value=chatProfileIdentity(models.value.find(item=>item.id===modelId.value));
+    if(announce||modelSelectionRequired.value)notice.value=!models.value.length?'没有可用的聊天模型，请先添加配置。':modelSelectionRequired.value?'原选模型已不可用或配置已变化；草稿保留，请明确选择下一条使用的模型。':'模型列表已刷新；当前选择：'+(models.value.find(item=>item.id===modelId.value)?.name||'未选择');
+  }
   catch{notice.value='模型列表刷新失败，请检查 AI 配置后重试。';}
   finally{refreshingModels.value=false;}
 }
@@ -822,7 +848,7 @@ onBeforeUnmount(()=>{
   releasePathObserver();
   if(connectedRoot.value){
     const copy=(value:unknown)=>JSON.parse(JSON.stringify(value));
-    saveWorkbenchMemory({root:root.value,connectedRoot:connectedRoot.value,tree:copy(tree.value),folders:copy(folders.value),expanded:copy(expanded.value),truncatedDirs:copy(truncatedDirs.value),directoryPages:copy(directoryPages.value),buffers:copy(buffers.value),active:active.value,sessionId:sessionId.value,messages:copy(messages.value),changes:copy(changes.value),tools:copy(tools.value),operations:copy(operations.value),context:copy(context.value),prompt:prompt.value,nextPrompt:nextPrompt.value,draftScopes:copy([...draftScopes]),mode:mode.value,includeActiveFile:includeActiveFile.value,modelId:modelId.value,modelSelectionRequired:modelSelectionRequired.value,mcpDetached:mcpDetached.value||mcpRunning.value,interruptedSave:interruptedSave.value?{path:interruptedSave.value.buffer.path,attempted:interruptedSave.value.attempted}:null,interruptedApply:interruptedApply.value?{pending:copy(interruptedApply.value.pending),snapshots:[...interruptedApply.value.snapshots]}:null,proposalReviewRequired:proposalReviewRequired.value,runStatus:runStatus.value,resumeCheckpoint:copy(resumeCheckpoint.value),sessionRecoveryRequired:sessionRecoveryRequired.value||busy.value||modelRequestRunning.value});
+    saveWorkbenchMemory({root:root.value,connectedRoot:connectedRoot.value,tree:copy(tree.value),folders:copy(folders.value),expanded:copy(expanded.value),truncatedDirs:copy(truncatedDirs.value),directoryPages:copy(directoryPages.value),buffers:copy(buffers.value),active:active.value,sessionId:sessionId.value,messages:copy(messages.value),changes:copy(changes.value),tools:copy(tools.value),operations:copy(operations.value),context:copy(context.value),prompt:prompt.value,nextPrompt:nextPrompt.value,draftScopes:copy([...draftScopes]),mode:mode.value,includeActiveFile:includeActiveFile.value,modelId:modelId.value,modelSelectionRequired:modelSelectionRequired.value,selectedProfileIdentity:selectedProfileIdentity.value,customInstruction:customInstruction.value,responseStyle:responseStyle.value,mcpDetached:mcpDetached.value||mcpRunning.value,interruptedSave:interruptedSave.value?{path:interruptedSave.value.buffer.path,attempted:interruptedSave.value.attempted}:null,interruptedApply:interruptedApply.value?{pending:copy(interruptedApply.value.pending),snapshots:[...interruptedApply.value.snapshots]}:null,proposalReviewRequired:proposalReviewRequired.value,runStatus:runStatus.value,resumeCheckpoint:copy(resumeCheckpoint.value),sessionRecoveryRequired:sessionRecoveryRequired.value||busy.value||modelRequestRunning.value});
   }
   ++projectEpoch;++mcpReceiptSequence;stopLsp();cleanupDrag?.();if(modelRequestRunning.value&&activeRunId.value)void call({action:'cancel',run_id:activeRunId.value,session_id:sessionId.value}).catch(()=>{ /* Native request remains bounded even when cancellation delivery fails. */ });
 });
@@ -843,7 +869,7 @@ onBeforeUnmount(()=>{
         <div v-if="sidebar==='mcp'" class="resource"><label>服务<select v-model="mcpServerId" aria-label="MCP 服务" @change="mcpApproved=false;mcpTools=[];mcpTool=''"><option value="">手动输入 stdio 配置</option><option v-for="server in resources" :key="server.id" :value="server.id">{{server.name}} · {{server.transport}}</option></select></label><p v-if="mcpServerId" class="hint">将使用所选服务的本机配置；下面手动启动参数仅在未选择服务时生效。</p></div>
         <template v-if="sidebar==='files'"><div class="folder-root">{{documentPathName(connectedRoot)||'尚未打开项目'}}</div><p v-if="truncatedDirs['']" class="hint">项目根目录未完整显示；可从第一页分页查看，超出扫描上限的内容仍须另行检查。</p><button v-if="canLoadDirectoryPage('')" @click="loadDirectoryPage('')">{{directoryPages['']?'加载更多根目录文件':'分页查看项目根目录'}}</button><form @submit.prevent="createFile"><input v-model="newFilePath" aria-label="新文件相对路径" placeholder="src/new-file.ts"><button :disabled="!connectedRoot">新建</button></form><template v-for="row in visibleEntries" :key="row.path"><button class="file-row" :class="{selected:active===row.path}" :style="{paddingLeft:(12+row.depth*14)+'px'}" @click="row.entry.kind==='directory'?toggleFolder(row.path):openFile(row.path)"><span>{{row.entry.kind==='directory'?(expanded.includes(row.path)?'▾':'▸'):'·'}}</span>{{row.entry.name}}</button><p v-if="expanded.includes(row.path)&&truncatedDirs[row.path]" class="hint">{{row.path}} 未完整显示；可分页查看，超出扫描上限的内容仍须另行检查。</p><button v-if="expanded.includes(row.path)&&canLoadDirectoryPage(row.path)" @click="loadDirectoryPage(row.path)">{{directoryPages[row.path]?'加载更多':'分页查看'}} {{row.path}}</button></template></template>
         <template v-else-if="sidebar==='search'"><form @submit.prevent="searchFiles"><input ref="projectSearchInput" v-model="search" placeholder="搜索文件内容" aria-label="搜索文件内容"><button :disabled="!connectedRoot">查找</button></form><p v-if="searchTruncated" class="hint">搜索不完整：部分内容超出扫描上限或无法按文本读取，可能还有其他匹配。</p><button v-for="(match,index) in searchResults" :key="index" class="search-match" @click="openSearchMatch(match)"><strong>{{match.path}}</strong><span>{{match.line}} {{match.text}}</span></button></template>
-        <template v-else><p class="hint">{{sidebar==='skills'?'读取技能内容后作为本轮上下文':sidebar==='mcp'?'已发现的服务；每次执行需明确批准':'检索项目 docs 文档作为上下文'}}</p><form v-if="sidebar==='knowledge'" @submit.prevent="searchKnowledge"><input v-model="knowledgeQuery" aria-label="知识库关键词" placeholder="搜索项目知识库"><button :disabled="!connectedRoot">检索</button></form><article v-for="(item,index) in resources" :key="index" class="resource"><strong>{{item.name||item.title||item.path}}</strong><p>{{item.description||item.text||item.transport||item.status}}</p><button v-if="sidebar==='skills'" @click="addSkill(item)">读取并加入上下文</button><button v-if="sidebar==='knowledge'" @click="context.push({name:item.path+':'+item.line,text:item.text})">加入上下文</button><p v-if="sidebar==='mcp'">{{item.source}}</p></article><section v-if="sidebar==='mcp'" class="resource"><strong>显式配置 stdio 服务</strong><input v-model="mcpCommand" aria-label="MCP 可执行文件" placeholder="绝对路径，例如 /usr/bin/node"><textarea v-model="mcpArgs" aria-label="MCP 启动参数" placeholder="JSON 参数数组"/><select v-model="mcpTool" aria-label="MCP 工具"><option value="">选择工具</option><option v-for="tool in mcpTools" :key="tool.name" :value="tool.name">{{tool.name}}</option></select><textarea v-model="mcpArguments" aria-label="MCP 工具参数" placeholder="JSON 对象参数"/><button :disabled="!connectedRoot||mcpRunning||mcpReviewing" @click="reviewMcp('mcp_tools')">审阅列出工具的执行范围</button><button :disabled="!connectedRoot||mcpRunning||mcpReviewing||!mcpTool" @click="reviewMcp('mcp_call')">审阅所选工具的执行范围</button><McpExecutionReview :review="mcpReview" v-model:approved="mcpCredentialsApproved" :disabled="mcpRunning"/><label><input v-model="mcpApproved" type="checkbox" :disabled="mcpRunning||!mcpReview">我已检查并批准本次启动及工具参数</label><button :disabled="!connectedRoot||!mcpApproved||mcpRunning||!mcpReview||!mcpScopeApproved||mcpReview.action!=='mcp_tools'" @click="mcpAction('mcp_tools')">启动并列出工具</button><button :disabled="!connectedRoot||!mcpApproved||mcpRunning||!mcpTool||!mcpReview||!mcpScopeApproved||mcpReview.action!=='mcp_call'" @click="mcpAction('mcp_call')">执行所选工具</button></section>
+        <template v-else><p class="hint">{{sidebar==='skills'?'读取技能内容后作为本轮上下文':sidebar==='mcp'?'已发现的服务；每次执行需明确批准':'检索项目 docs 文档作为上下文'}}</p><form v-if="sidebar==='knowledge'" @submit.prevent="searchKnowledge"><input v-model="knowledgeQuery" aria-label="知识库关键词" placeholder="搜索项目知识库"><button :disabled="!connectedRoot">检索</button></form><article v-for="(item,index) in resources" :key="index" class="resource"><strong>{{item.name||item.title||item.path}}</strong><p>{{item.description||item.text||item.transport||item.status}}</p><button v-if="sidebar==='skills'" :disabled="busy" @click="addSkill(item)">读取并加入上下文</button><button v-if="sidebar==='knowledge'" :disabled="busy" @click="addComposerContext({name:item.path+':'+item.line,text:item.text})">加入上下文</button><p v-if="sidebar==='mcp'">{{item.source}}</p></article><section v-if="sidebar==='mcp'" class="resource"><strong>显式配置 stdio 服务</strong><input v-model="mcpCommand" aria-label="MCP 可执行文件" placeholder="绝对路径，例如 /usr/bin/node"><textarea v-model="mcpArgs" aria-label="MCP 启动参数" placeholder="JSON 参数数组"/><select v-model="mcpTool" aria-label="MCP 工具"><option value="">选择工具</option><option v-for="tool in mcpTools" :key="tool.name" :value="tool.name">{{tool.name}}</option></select><textarea v-model="mcpArguments" aria-label="MCP 工具参数" placeholder="JSON 对象参数"/><button :disabled="!connectedRoot||mcpRunning||mcpReviewing" @click="reviewMcp('mcp_tools')">审阅列出工具的执行范围</button><button :disabled="!connectedRoot||mcpRunning||mcpReviewing||!mcpTool" @click="reviewMcp('mcp_call')">审阅所选工具的执行范围</button><McpExecutionReview :review="mcpReview" v-model:approved="mcpCredentialsApproved" :disabled="mcpRunning"/><label><input v-model="mcpApproved" type="checkbox" :disabled="mcpRunning||!mcpReview">我已检查并批准本次启动及工具参数</label><button :disabled="!connectedRoot||!mcpApproved||mcpRunning||!mcpReview||!mcpScopeApproved||mcpReview.action!=='mcp_tools'" @click="mcpAction('mcp_tools')">启动并列出工具</button><button :disabled="!connectedRoot||!mcpApproved||mcpRunning||!mcpTool||!mcpReview||!mcpScopeApproved||mcpReview.action!=='mcp_call'" @click="mcpAction('mcp_call')">执行所选工具</button></section>
         <section v-if="sidebar==='mcp'" class="resource" aria-label="MCP 运行回执">
           <strong>加密运行回执及对账</strong>
           <p v-if="mcpRunId">最近请求：{{mcpRunId}}</p>
@@ -906,7 +932,7 @@ onBeforeUnmount(()=>{
         <p v-if="current&&!preview" class="hint">{{settings.currentEditorKeymap.rename}} 重命名仅覆盖已打开的 TypeScript / JavaScript 文件；其他文件需另行检查。跨文件修改须逐个文件撤销或重做。</p>
         <div class="editor-area"><CodingCodeEditor v-if="preview" :key="'preview:'+preview.path+':'+previewInstance" :model-value="preview.content" :path="preview.path" :original="preview.original" diff read-only @ready="previewReady=$event"/><CodingCodeEditor v-if="current" v-show="!preview" ref="editorRef" :key="connectedRoot" :model-value="current.content" :scope="connectedRoot" :path="current.path" :read-only="bufferPathInvalidated(current)" :open-paths="buffers.map(buffer=>buffer.path)" :original="current.saved" :diff="diff" :lsp-request="lspEnabled&&!preview&&!bufferPathInvalidated(current)?requestLsp:undefined" :navigate-definition="navigateDefinition" :navigate-open-buffer="navigateOpenBuffer" :location="definitionLocation" @ready="editorReady=$event" @edit="updateBufferEdit" @save="save" @diagnostics="diagnostics=$event"/><div v-if="!current&&!preview" class="welcome"><span>⌘</span><h2>让想法成为可运行的代码</h2><p>打开项目，浏览文件，选择模型开始协作。</p><div>⌘/Ctrl F 查找　·　Alt + 点击 多光标　·　⌘/Ctrl S 保存</div></div></div>
         <div class="resize horizontal" role="separator" aria-label="调整输出面板高度" aria-orientation="horizontal" tabindex="0" @pointerdown="resize($event,'bottom')" @keydown="keyboardResize($event,'bottom')"/>
-        <section class="bottom-panel" :style="{height:bottomHeight+'px'}"><nav><button :class="{selected:bottomTab==='output'}" @click="bottomTab='output'">工具输出</button><button :class="{selected:bottomTab==='commands'}" @click="bottomTab='commands'">受控命令</button><button :class="{selected:bottomTab==='diagnostics'}" @click="bottomTab='diagnostics'">问题 {{diagnostics.length}}</button></nav><template v-if="bottomTab==='output'"><p class="hint">文件、MCP 和受控命令已接入。Rust 当前文件或模块树语言服务需批准；Cargo 外部依赖推断、调试器尚未接入。</p><pre>{{output||'工具与错误记录显示在这里'}}</pre></template><CodingCommandPanel v-else-if="bottomTab==='commands'" @context="context.push($event)"/><pre v-else>{{diagnostics.join('\n')||'当前没有诊断。未启用语言服务或分析未完成，不代表编译通过。'}}</pre></section>
+        <section class="bottom-panel" :style="{height:bottomHeight+'px'}"><nav><button :class="{selected:bottomTab==='output'}" @click="bottomTab='output'">工具输出</button><button :class="{selected:bottomTab==='commands'}" @click="bottomTab='commands'">受控命令</button><button :class="{selected:bottomTab==='diagnostics'}" @click="bottomTab='diagnostics'">问题 {{diagnostics.length}}</button></nav><template v-if="bottomTab==='output'"><p class="hint">文件、MCP 和受控命令已接入。Rust 当前文件或模块树语言服务需批准；Cargo 外部依赖推断、调试器尚未接入。</p><pre>{{output||'工具与错误记录显示在这里'}}</pre></template><CodingCommandPanel v-else-if="bottomTab==='commands'"  :key="activeContextScope" @context="addComposerContext"/><pre v-else>{{diagnostics.join('\n')||'当前没有诊断。未启用语言服务或分析未完成，不代表编译通过。'}}</pre></section>
       </main>
       <div class="resize vertical" role="separator" aria-label="调整智能体宽度" aria-orientation="vertical" tabindex="0" @pointerdown="resize($event,'right')" @keydown="keyboardResize($event,'right')"/>
       <aside class="agent-chat" :style="{width:rightWidth+'px'}">
@@ -919,13 +945,13 @@ onBeforeUnmount(()=>{
         <form class="composer" aria-label="项目 AI 对话输入框" @submit.prevent="send()">
           <div class="composer-scope"><span>项目范围</span><strong :title="connectedRoot">{{connectedRoot||'尚未打开项目'}}</strong></div>
           <label v-if="active" class="composer-file" :title="active"><input v-model="includeActiveFile" type="checkbox" :disabled="busy" aria-label="引用当前文件"/> 当前文件：{{active}}</label>
-          <div v-for="(item,index) in context" :key="index" class="context-chip"><span :title="item.name">{{item.name}}</span><button type="button" :aria-label="'移除上下文 '+item.name" @click="context.splice(index,1)">×</button></div>
+          <div v-for="(item,index) in context" :key="index" class="context-chip"><span :title="item.name">{{item.name}}</span><button type="button" :disabled="busy" :aria-label="'移除上下文 '+item.name" @click="context.splice(index,1)">×</button></div>
           <textarea ref="composerInput" v-model="prompt" aria-label="智能体指令" :placeholder="mode==='build'?'描述需要构建的功能…':'询问项目、规划任务或分析问题…'" @input="onComposerTyping" @keydown.esc="composerPicker=''" @keydown.ctrl.enter.prevent="send()" @keydown.meta.enter.prevent="send()"/>
           <div class="composer-tools">
             <button type="button" :disabled="busy||!connectedRoot" :aria-expanded="composerPicker==='references'" @click="composerPicker=composerPicker==='references'?'':'references';referenceQuery=''">@ 资源</button>
             <button type="button" :disabled="busy" :aria-expanded="composerPicker==='commands'" @click="composerPicker=composerPicker==='commands'?'':'commands'">/ 指令</button>
             <button type="button" :disabled="busy||!current||!!preview||diff||!editorReady" @click="addSelection">选中代码</button>
-            <ChatTextAttachment :scope="activeContextScope" :disabled="busy||!connectedRoot" @add="addComposerContext"/>
+            <ChatTextAttachment :scope="String(scopeRevision)" :disabled="busy||!connectedRoot" @add="addComposerContext"/>
             <button type="button" :disabled="busy||!connectedRoot" @click="openComposerTool('skills')">Skills</button>
             <button type="button" :disabled="busy||!connectedRoot" @click="openComposerTool('mcp')">MCP</button>
             <button type="button" :disabled="busy" :aria-expanded="customOpen" @click="customOpen=!customOpen">自定义要求</button>
@@ -943,7 +969,7 @@ onBeforeUnmount(()=>{
           <label v-if="customOpen||customInstruction" class="custom-instruction">本轮自定义任务要求（不授予工具权限）<textarea v-model="customInstruction" :disabled="busy" maxlength="2000" rows="2" aria-label="自定义任务要求"/></label>
           <div class="composer-options">
             <select v-model="mode" :disabled="busy" aria-label="智能体模式"><option value="ask">Ask · 代码问答（Plan）</option><option value="plan">Plan · 分析规划</option><option value="build">Build · 生成变更</option><option value="review">Review · 代码审查（Plan）</option><option value="debug">Debug · 错误分析（Plan）</option></select>
-            <select v-model="modelId" :disabled="busy||refreshingModels" aria-label="模型" @change="modelSelectionRequired=false"><option value="" disabled>请选择已配置模型</option><option v-for="model in models" :key="model.id" :value="model.id">{{model.name}} · {{model.model}}</option></select>
+            <select v-model="modelId" :disabled="busy||refreshingModels" aria-label="模型" @change="modelSelectionRequired=false;selectedProfileIdentity=chatProfileIdentity(models.find(item=>item.id===modelId))"><option value="" disabled>请选择已配置模型</option><option v-for="model in models" :key="model.id" :value="model.id">{{model.name}} · {{model.model}}</option></select>
             <button type="button" :disabled="busy||refreshingModels" @click="refreshModels()">刷新模型</button>
             <select v-model="responseStyle" :disabled="busy" aria-label="回答详略" title="提示词偏好，不是模型推理预算"><option v-for="style in responseStyles" :key="style.id" :value="style.id">{{style.label}}</option></select>
           </div>

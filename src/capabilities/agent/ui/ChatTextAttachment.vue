@@ -5,7 +5,7 @@ const props=defineProps<{disabled?:boolean;scope:string}>();
 const emit=defineEmits<{(e:'add',item:{name:string;text:string}):void}>();
 const fileInput=ref<HTMLInputElement|null>(null),busy=ref(false),error=ref('');
 let revision=0;
-watch(()=>props.scope,()=>{revision++;busy.value=false;error.value='';},{flush:'sync'});
+watch([()=>props.scope,()=>props.disabled],([scope,disabled],[oldScope])=>{if(scope!==oldScope||disabled){revision++;busy.value=false;error.value='';}},{flush:'sync'});
 onBeforeUnmount(()=>{revision++;});
 async function pick(event:Event){
   const input=event.target as HTMLInputElement,file=input.files?.[0];input.value='';

@@ -39,3 +39,20 @@ assert.equal(blocks[1].kind,'code');assert.equal(blocks[1].text,'<img onerror=x>
 assert.equal(messageInline('**bold**')[0].kind,'bold')
 assert.equal(parseMessage('<script>alert(1)</script>')[0].text,'<script>alert(1)</script>')
 console.log('CHAT_COMPOSER_FIXTURES=PASS')
+
+import {chatProfileIdentity,contextCandidate,copyComposerDraft,hasComposerDraft,plainComposerMessage} from '../src/capabilities/agent/model/chatComposer.mjs'
+const profile={id:'p',kind:'chat',model:'m',base_url:'https://example.invalid/v1',credential_ref:'version-1',name:'old'}
+assert.equal(chatProfileIdentity(profile),chatProfileIdentity({...profile,name:'new'}))
+for(const changed of [{model:'m2'},{base_url:'https://other.invalid/v1'},{credential_ref:'version-2'}])assert.notEqual(chatProfileIdentity(profile),chatProfileIdentity({...profile,...changed}))
+const originalDraft={prompt:'draft',nextPrompt:'next',context:[{name:'a',text:'one'}],customInstruction:'review',mode:'review',responseStyle:'brief'}
+const copiedDraft=copyComposerDraft(originalDraft)
+assert.deepEqual(copiedDraft,originalDraft)
+originalDraft.context[0].text='changed'
+assert.equal(copiedDraft.context[0].text,'one')
+assert.equal(hasComposerDraft(copyComposerDraft({context:[{name:'a',text:'b'}]})),true)
+assert.equal(hasComposerDraft(copyComposerDraft(null)),false)
+assert.equal(contextCandidate([],null).status,'invalid')
+assert.equal(contextCandidate([{name:'a',text:'b'}],{name:'a',text:'b'}).status,'duplicate')
+assert.equal(contextCandidate([],{name:'a',text:'x'.repeat(24000)}).status,'limit')
+assert.equal(contextCandidate([],{name:'a',text:'b'}).status,'added')
+assert.ok(plainComposerMessage(' question ',[{name:'file',text:'content'}]).startsWith('question\n'))

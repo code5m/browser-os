@@ -4,7 +4,7 @@ import { selectChatHistory, utf8Bytes, createChatRequestId } from '../model/chat
 import { aiService, type AiProfile, type TextRunRecord, type TextRunSummary } from '../../../settings/public';
 import ChatMessageContent from './ChatMessageContent.vue';
 import ChatTextAttachment from './ChatTextAttachment.vue';
-import {appendTextAttachment,chatCommands,commandDraft,responseStyles,responseInstruction,matchesHistory} from '../model/chatComposer.mjs';
+import {chatCommands,commandDraft,responseStyles,responseInstruction,matchesHistory,chatProfileIdentity,contextCandidate,plainComposerMessage} from '../model/chatComposer.mjs';
 
 const props = defineProps<{ active?: boolean }>();
 type ChatLine = { role: 'user' | 'assistant'; content: string };
@@ -13,6 +13,8 @@ const modelId = ref('');
 const modelSelectionRequired = ref(false);
 const modelNotice = ref('');
 const prompt = ref('');
+const attachments=ref<{name:string;text:string}[]>([]);
+const composedMessage=computed(()=>plainComposerMessage(prompt.value,attachments.value));
 const chatInput=ref<HTMLTextAreaElement|null>(null),commandOpen=ref(false),attachmentRevision=ref(0),responseStyle=ref('default'),historyFilter=ref('');
 const lines = ref<ChatLine[]>([]);
 const busy = ref(false);
@@ -35,9 +37,11 @@ let sessionVersion = 0;
 const error = ref('');
 const plainCommands=chatCommands.filter(command=>['/ask','/explain','/summary','/plan','/review'].includes(command.name));
 function addTextAttachment(item:{name:string;text:string}){
-  if(busy.value||props.active===false)return;
-  try{prompt.value=appendTextAttachment(prompt.value,item);error.value='';}
-  catch(reason){error.value=reason instanceof Error?reason.message:'无法加入附件。';}
+  if(busy.value||loading.value||historyLoading.value||props.active===false)return;
+  const candidate=contextCandidate(attachments.value,item,8,24000);
+  if(candidate.status==='duplicate')return;
+  if(candidate.status!=='added'||plainComposerMessage(prompt.value,candidate.items).length>12000||utf8Bytes(plainComposerMessage(prompt.value,candidate.items))>24000){error.value='附件或消息超过限制，请精简后再添加。';return;}
+  attachments.value=candidate.items;error.value='';
 }
 function choosePlainCommand(command:(typeof chatCommands)[number]){
   if(busy.value)return;
@@ -50,7 +54,7 @@ function applyResponsePreference(){
   if(next.length>12000||utf8Bytes(next)>24000){error.value='草稿超过消息限制，请精简后再添加。';return;}
   prompt.value=next;chatInput.value?.focus();
 }
-const canSend = computed(() => !modelSelectionRequired.value && models.value.some(model => model.id === modelId.value) && !!prompt.value.trim() && prompt.value.trim().length <= 12000 && utf8Bytes(prompt.value.trim()) <= 24000 && !busy.value && !loading.value && !historyLoading.value
+const canSend = computed(() => !modelSelectionRequired.value && models.value.some(model => model.id === modelId.value) && !!prompt.value.trim() && composedMessage.value.length <= 12000 && utf8Bytes(composedMessage.value) <= 24000 && !busy.value && !loading.value && !historyLoading.value
   && (!restored.value || restored.value.can_continue && restored.value.kind === 'chat'
       && restored.value.profile_id === modelId.value
       && models.value.some(model => model.id === modelId.value && model.model === restored.value?.model)));
@@ -63,7 +67,7 @@ async function refreshModels() {
     const previous = models.value.find(profile => profile.id === modelId.value);
     models.value = config.profiles.filter(profile => profile.kind === 'chat');
     const selected = models.value.find(profile => profile.id === modelId.value);
-    if (modelId.value && (!selected || (previous && previous.model !== selected.model))) {
+    if (modelId.value && (!selected || (previous && chatProfileIdentity(previous)!==chatProfileIdentity(selected)))) {
       modelId.value = '';
       modelSelectionRequired.value = true;
       modelNotice.value = '原聊天模型已不可用或发生变化。已保留会话和草稿，请明确重新选择；不会自动改投其他模型。';
@@ -92,7 +96,7 @@ function chooseModel(event: Event) {
 // This route is intentionally read-only and independent from CodingWorkbench roots.
 // A bounded transcript is supplied as untrusted context; no tools or workspace permissions are granted.
 async function send() {
-  const message = prompt.value.trim();
+  const message = composedMessage.value;
   if (message.length > 12000 || utf8Bytes(message) > 24000) { error.value = '消息不能超过 12000 字符或 24000 UTF-8 字节'; return; }
   if (!canSend.value) return;
   pendingRetry.value = null;
@@ -104,11 +108,11 @@ async function send() {
 }
 async function retryOriginal() {
   const turn = pendingRetry.value;
-  if (!turn || busy.value || loading.value || turn.session !== sessionVersion || turn.model !== modelId.value) return;
+  if (!turn || busy.value || loading.value || historyLoading.value || modelSelectionRequired.value || turn.session !== sessionVersion || turn.model !== modelId.value) return;
   await submitTurn(turn);
 }
 async function submitTurn(turn: PendingTurn) {
-  if (busy.value || turn.session !== sessionVersion || turn.model !== modelId.value) return;
+  if (busy.value || loading.value || historyLoading.value || modelSelectionRequired.value || turn.session !== sessionVersion || turn.model !== modelId.value || !models.value.some(model=>model.id===turn.model)) return;
   const requestId = turn.id;
   currentRequestId = requestId;
   busy.value = true;
@@ -125,7 +129,7 @@ async function submitTurn(turn: PendingTurn) {
     lastRun.value = requestId;
     restored.value = null;
     if (lines.value.length > 100) lines.value.splice(0, lines.value.length - 100);
-    if (prompt.value.trim() === turn.message) prompt.value = '';
+    if (turn.message && composedMessage.value === turn.message) {prompt.value='';attachments.value=[];attachmentRevision.value++;}
   } catch (reason) {
     if (sessionVersion === turn.session && modelId.value === turn.model) {
       const detail = String(reason);
@@ -174,7 +178,7 @@ function newConversationKeepingDraft(){
   newConversation();prompt.value=draft;modelNotice.value='已新建会话；未发送草稿保留。';
 }
 function restoreFromHistory(id:string){
-  if(prompt.value.trim()){historyError.value='当前有未发送草稿，请先发送或手动清空，再恢复历史会话。';return;}
+  if(prompt.value.trim()||attachments.value.length){historyError.value='当前有未发送草稿或附件，请先处理，再恢复历史会话。';return;}
   void restoreRun(id);
 }
 function startNewChainWithContext() {
@@ -208,6 +212,7 @@ async function restoreRun(id:string) {
   try {
     const record = await aiService.restoreTextRun(id);
     if (revision !== historyRevision) return;
+    if(record.id!==id){historyError.value='运行记录身份不匹配，未替换当前会话。';return;}
     const original = models.value.find(model => model.id === record.profile_id && (!record.model || model.model === record.model));
     modelId.value = original?.id ?? '';
     modelSelectionRequired.value = !original;
@@ -216,7 +221,7 @@ async function restoreRun(id:string) {
     pendingRetry.value = null;
     lastRun.value = record.id;
     lines.value = record.messages;
-    prompt.value = '';
+    // Internal restore/forget must not discard a draft or explicitly selected attachments.
     restored.value = record;
     error.value = '';
   } catch (reason) { if (revision === historyRevision) historyError.value = String(reason); }
@@ -306,11 +311,12 @@ onMounted(refreshModels);
       <details v-if="canForget(restored)&&!restored.archived&&(restored.has_payload||restored.forgotten)"><summary>{{restored.forgotten?'重试归档':'清理本条历史运行的内容并归档'}}</summary><p>已被接替的运行只有在后续检查点确实持久化后才能归档，不会结束仍在进行的任务。清理后此条内容不可恢复，保留运行 ID；其他记录可能仍保存上下文副本。归档发布确认前不会移除活跃记录。</p><button :disabled="busy||historyLoading" @click="forgetRestoredRun">{{restored.forgotten?'确认重试归档':'确认清理并归档'}}</button></details>
     </section>
     <main class="history" aria-live="polite"><p v-if="!lines.length" class="hint">选择一个已配置模型即可开始聊天，无需输入项目地址。编码和文件操作请切换到「编码工作区」。</p><article v-for="(line,index) in lines" :key="index" :class="line.role"><strong>{{line.role==='user'?'你':'智能体'}}</strong><ChatMessageContent v-if="line.role==='assistant'" :content="line.content"/><p v-else>{{line.content}}</p></article></main>
-    <p v-if="error" class="error" role="alert">{{error}}</p><p v-if="utf8Bytes(prompt.trim()) > 24000" class="error">消息超过后端 24000 字节限制</p>
+    <p v-if="error" class="error" role="alert">{{error}}</p><p v-if="utf8Bytes(composedMessage)>24000||composedMessage.length>12000" class="error">消息和附件超过 12000 字符或 24000 字节限制</p>
     <form class="composer" aria-label="普通 AI 对话输入框" @submit.prevent="send">
-      <textarea ref="chatInput" v-model="prompt" :disabled="busy" maxlength="12000" rows="3" placeholder="输入想讨论的问题…（无需项目路径）" aria-label="聊天消息" @input="commandOpen=/^\/[a-z]*$/i.test(prompt)" @keydown.esc="commandOpen=false" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send"></textarea>
+      <div v-if="attachments.length" class="plain-attachments" aria-label="待发送附件"><div v-for="(item,index) in attachments" :key="index"><details><summary>{{item.name}} · {{utf8Bytes(item.text)}} 字节</summary><pre>{{item.text}}</pre></details><button type="button" :disabled="busy||historyLoading||loading" :aria-label="'移除 '+item.name" @click="attachments.splice(index,1)">×</button></div></div>
+      <textarea ref="chatInput" v-model="prompt" :disabled="busy||historyLoading||loading" maxlength="12000" rows="3" placeholder="输入想讨论的问题…（无需项目路径）" aria-label="聊天消息" @input="commandOpen=/^\/[a-z]*$/i.test(prompt)" @keydown.esc="commandOpen=false" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send"></textarea>
       <div class="composer-options">
-        <ChatTextAttachment :scope="String(attachmentRevision)" :disabled="busy||props.active===false" @add="addTextAttachment"/>
+        <ChatTextAttachment :scope="String(attachmentRevision)" :disabled="busy||loading||historyLoading||props.active===false" @add="addTextAttachment"/>
         <button type="button" :disabled="busy" :aria-expanded="commandOpen" @click="commandOpen=!commandOpen">/ 指令</button>
         <select v-model="responseStyle" :disabled="busy" aria-label="回答详略"><option v-for="style in responseStyles" :key="style.id" :value="style.id">{{style.label}}</option></select>
         <button type="button" :disabled="busy||responseStyle==='default'" @click="applyResponsePreference">加入回答要求</button>
@@ -322,7 +328,7 @@ onMounted(refreshModels);
         <button type="button" :disabled="busy || loading || historyLoading" @click="refreshModels">刷新模型</button>
         <button v-if="busy" type="button" :disabled="stopping" @click="stopReply">{{stopping?'停止中…':'停止生成'}}</button><button v-else type="submit" :disabled="!canSend">发送</button>
       </div>
-      <p class="hint composer-note">切换模型将新建会话，保留未发送草稿；不会带入旧会话上下文。</p>
+      <p class="hint composer-note">{{utf8Bytes(composedMessage)}} / 24000 字节 · 切换模型新建会话，保留未发送草稿及附件；不带入旧会话历史。附件内容随发送请求传给所选模型。</p>
       <p v-if="modelNotice" class="hint composer-note" role="status">{{modelNotice}}</p>
     </form>
   </section>
@@ -341,4 +347,4 @@ onMounted(refreshModels);
 .plain-commands{display:flex;gap:5px;flex-wrap:wrap;max-height:140px;overflow:auto}.plain-commands button{text-align:left;font-size:12px}
 .plain-chat .composer{max-height:48%;overflow:auto}
 .run-history input{box-sizing:border-box;width:100%;padding:7px;border:1px solid #394b62;border-radius:6px;background:#1d2431;color:#e1e9f6}
-</style>
+.plain-attachments{display:flex;flex-direction:column;gap:5px;max-height:140px;overflow:auto}.plain-attachments>div{display:flex;align-items:flex-start;gap:6px}.plain-attachments details{min-width:0;flex:1;font-size:12px;overflow-wrap:anywhere}.plain-attachments pre{white-space:pre-wrap;max-height:90px;overflow:auto;margin:4px 0}.plain-attachments button{min-width:26px;padding:2px 6px}</style>

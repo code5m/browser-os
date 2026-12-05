@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import {computed,ref} from 'vue';
+import {computed,ref,watch} from 'vue';
 import {parseMessage,messageInline} from '../model/chatComposer.mjs';
 const props=defineProps<{content:string}>();
 const blocks=computed(()=>parseMessage(props.content));
 const copied=ref(-1),copyError=ref(false);
+let copyRevision=0;
+watch(()=>props.content,()=>{copyRevision++;copied.value=-1;copyError.value=false;},{flush:'sync'});
 async function copyCode(text:string,index:number){
-  try{await navigator.clipboard.writeText(text);copied.value=index;copyError.value=false;}
-  catch{copyError.value=true;copied.value=-1;}
+  const revision=++copyRevision;
+  try{await navigator.clipboard.writeText(text);if(revision===copyRevision){copied.value=index;copyError.value=false;}}
+  catch{if(revision===copyRevision){copyError.value=true;copied.value=-1;}}
 }
 </script>
 <template>
