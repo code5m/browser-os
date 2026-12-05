@@ -9,6 +9,16 @@ export function selectChatModel(profiles, bindings, current = '') {
   const preferred = [current, bindings?.workbench, bindings?.default];
   return preferred.find(id => id && available.some(profile => profile.id === id)) || available[0]?.id || '';
 }
+// UI presets map to existing native modes; never expand execution permissions.
+export function codingModeFor(value) {
+  switch (value) {
+    case 'build': return {mode:'build',instruction:'请检查项目后生成可审核的代码变更。'};
+    case 'ask': return {mode:'plan',instruction:'请阅读相关项目代码并回答问题，解释依据；不要生成文件修改。'};
+    case 'review': return {mode:'plan',instruction:'请审查相关代码，按严重程度报告问题、位置与证据；不要生成文件修改。'};
+    case 'debug': return {mode:'plan',instruction:'请分析错误、复现线索与可能根因，给出验证步骤；不要生成文件修改。'};
+    default: return {mode:'plan',instruction:'请只分析规划，不提出文件修改。'};
+  }
+}
 export function newBuffer(path, content, hash = null) { return {path, content, saved:content, original:content, hash}; }
 export function isDirtyBuffer(buffer) { return buffer.hash === null || buffer.content !== buffer.saved; }
 export function dirtyBuffers(buffers) { return buffers.filter(isDirtyBuffer); }

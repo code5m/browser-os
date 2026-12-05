@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { readRecoveryFile, selectChatModel } from '../src/capabilities/agent/model/codingWorkbench.mjs';
+import { readRecoveryFile, selectChatModel, codingModeFor } from '../src/capabilities/agent/model/codingWorkbench.mjs';
+for (const preset of ['ask','plan','review','debug','unknown',undefined]) {
+  assert.equal(codingModeFor(preset).mode,'plan');
+  assert.match(codingModeFor(preset).instruction,/不要生成文件修改|不提出文件修改/);
+}
+assert.equal(codingModeFor('build').mode,'build');
+assert.notEqual(codingModeFor('review').instruction,codingModeFor('debug').instruction);
 const modelFixtures=[{id:'chat-a',kind:'chat'},{id:'chat-b',kind:'chat'},{id:'image',kind:'image'}];
 assert.equal(selectChatModel(modelFixtures,{workbench:'image',default:'chat-b'}),'chat-b');
 assert.equal(selectChatModel(modelFixtures,{workbench:'missing',default:'missing'}),'chat-a');

@@ -457,7 +457,7 @@ onMounted(async () => {
             <ContextMenuItem v-if="ws.fileClipboard&&ws.fileCtx.entry.is_dir" @click="ws.prepareFilePaste(ws.fileCtx.entry.path)">粘贴到此目录…</ContextMenuItem>
             <ContextMenuItem @click="ws.inspectFileProperties(ws.fileCtx.entry)">文件属性</ContextMenuItem>
             <ContextMenuItem @click="ws.openFileAi(ws.fileCtx.entry)">AI 助手 · {{ws.fileCtx.entry.is_dir?'分析目录':'分析文件'}}…</ContextMenuItem>
-            <ContextMenuItem v-if="isCapabilityActive('agent')" @click="openCodingWorkspace">AI 编码工作区 · {{ws.fileCtx.entry.is_dir?'打开目录':'打开并审核修改'}}…</ContextMenuItem>
+            <ContextMenuItem v-if="isCapabilityActive('agent')" @click="openCodingWorkspace">在此处打开 AI 对话…</ContextMenuItem>
             <ContextMenuItem danger @click="ws.fileCtx.making='delete'"><Trash2 :size="15" /> 删除</ContextMenuItem>
           </template>
         </template>

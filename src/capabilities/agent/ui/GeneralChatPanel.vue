@@ -7,6 +7,8 @@ const props = defineProps<{ active?: boolean }>();
 type ChatLine = { role: 'user' | 'assistant'; content: string };
 const models = ref<AiProfile[]>([]);
 const modelId = ref('');
+const modelSelectionRequired = ref(false);
+const modelNotice = ref('');
 const prompt = ref('');
 const lines = ref<ChatLine[]>([]);
 const busy = ref(false);
@@ -26,32 +28,51 @@ let historyRevision = 0;
 const pendingRetry = ref<PendingTurn | null>(null);
 let sessionVersion = 0;
 const error = ref('');
-const canSend = computed(() => !!modelId.value && !!prompt.value.trim() && utf8Bytes(prompt.value.trim()) <= 24000 && !busy.value && !loading.value && !historyLoading.value
+const canSend = computed(() => !modelSelectionRequired.value && models.value.some(model => model.id === modelId.value) && !!prompt.value.trim() && prompt.value.trim().length <= 12000 && utf8Bytes(prompt.value.trim()) <= 24000 && !busy.value && !loading.value && !historyLoading.value
   && (!restored.value || restored.value.can_continue && restored.value.kind === 'chat'
       && restored.value.profile_id === modelId.value
       && models.value.some(model => model.id === modelId.value && model.model === restored.value?.model)));
 
 async function refreshModels() {
+  if (loading.value || busy.value || historyLoading.value) return;
   loading.value = true;
   try {
     const config = await aiService.list();
+    const previous = models.value.find(profile => profile.id === modelId.value);
     models.value = config.profiles.filter(profile => profile.kind === 'chat');
-    if (!models.value.some(profile => profile.id === modelId.value)) {
+    const selected = models.value.find(profile => profile.id === modelId.value);
+    if (modelId.value && (!selected || (previous && previous.model !== selected.model))) {
+      modelId.value = '';
+      modelSelectionRequired.value = true;
+      modelNotice.value = '原聊天模型已不可用或发生变化。已保留会话和草稿，请明确重新选择；不会自动改投其他模型。';
+    } else if (!modelId.value && !modelSelectionRequired.value) {
       modelId.value = models.value.find(profile => profile.id === config.bindings.default)?.id ?? models.value[0]?.id ?? '';
     }
     error.value = models.value.length ? '' : '没有聊天模型，请先前往设置添加模型。';
-  } catch (reason) {
-    error.value = String(reason);
+  } catch {
+    error.value = '模型列表刷新失败，请检查 AI 配置后重试。';
   } finally {
     loading.value = false;
   }
+}
+function chooseModel(event: Event) {
+  if (busy.value || loading.value || historyLoading.value) return;
+  const next = (event.target as HTMLSelectElement).value;
+  if (!next || next === modelId.value || !models.value.some(model => model.id === next)) return;
+  const draft = prompt.value;
+  newConversation();
+  modelId.value = next;
+  modelSelectionRequired.value = false;
+  prompt.value = draft;
+  modelNotice.value = '已切换模型并新建会话；未发送草稿保留，旧会话上下文不会发送给新模型。';
 }
 
 // This route is intentionally read-only and independent from CodingWorkbench roots.
 // A bounded transcript is supplied as untrusted context; no tools or workspace permissions are granted.
 async function send() {
   const message = prompt.value.trim();
-  if (!canSend.value || message.length > 12000) { error.value = '消息不能超过 12000 字符或 24000 UTF-8 字节'; return; }
+  if (message.length > 12000 || utf8Bytes(message) > 24000) { error.value = '消息不能超过 12000 字符或 24000 UTF-8 字节'; return; }
+  if (!canSend.value) return;
   pendingRetry.value = null;
   await submitTurn({
     id: createChatRequestId(), model: modelId.value, message,
@@ -156,9 +177,10 @@ async function restoreRun(id:string) {
   try {
     const record = await aiService.restoreTextRun(id);
     if (revision !== historyRevision) return;
-    if (record.profile_id && models.value.some(model => model.id === record.profile_id)) {
-      modelId.value = record.profile_id;
-    }
+    const original = models.value.find(model => model.id === record.profile_id && (!record.model || model.model === record.model));
+    modelId.value = original?.id ?? '';
+    modelSelectionRequired.value = !original;
+    modelNotice.value = original ? '' : '历史记录的原模型不可用；可查看记录，但不会切换模型续跑。';
     sessionVersion++;
     pendingRetry.value = null;
     lastRun.value = record.id;
@@ -191,6 +213,10 @@ async function resumeRestoredRun() {
       }
     }
   } else if (!record.can_resume) return;
+  if (!modelId.value || modelSelectionRequired.value || !models.value.some(model => model.id === record.profile_id && model.id === modelId.value && (!record.model || model.model === record.model))) {
+    historyError.value = '原模型配置不可用，无法安全续跑；请恢复原配置并重新查看原记录。';
+    return;
+  }
   const id = record.successor || createChatRequestId();
   const turn: PendingTurn = {id,model:modelId.value,message:'',history:[],session:sessionVersion,previous:record.id};
   await submitTurn(turn);
@@ -218,9 +244,6 @@ async function forgetRestoredRun() {
 watch(() => props.active, active => {
   if (active === false && currentRequestId) void stopReply();
 });
-watch(modelId, (next, previous) => {
-  if (next !== previous) newConversation(); // No cross-model history or state leakage.
-}, {flush:'sync'});
 onBeforeUnmount(() => {
   historyRevision++;
   sessionVersion++;
@@ -231,7 +254,7 @@ onMounted(refreshModels);
 <template>
   <section class="plain-chat" aria-label="普通聊天，不需要项目路径">
     <header><strong>普通聊天</strong><span>无需打开项目 · 不会访问文件或执行工具</span></header>
-    <div class="toolbar"><select v-model="modelId" :disabled="busy || loading || historyLoading" aria-label="聊天模型"><option value="" disabled>选择聊天模型</option><option v-for="model in models" :key="model.id" :value="model.id">{{ model.name }} · {{ model.model }}</option></select><button :disabled="busy || loading || historyLoading" @click="refreshModels">刷新模型</button><button :disabled="busy || historyLoading" @click="newConversation">新建会话</button><button v-if="lastRun&&(!restored||restored.kind==='chat')" :disabled="busy||historyLoading" @click="startNewChainWithContext">保留当前消息并新建会话链</button><button v-if="pendingRetry" :disabled="busy || loading || historyLoading" @click="retryOriginal">重试原请求 / 恢复已保存结果</button><button :disabled="busy || historyLoading" @click="historyOpen ? historyOpen=false : loadRunHistory()">运行记录</button></div>
+    <div class="toolbar"><button :disabled="busy || historyLoading" @click="newConversation">新建会话</button><button v-if="lastRun&&(!restored||restored.kind==='chat')" :disabled="busy||historyLoading" @click="startNewChainWithContext">保留当前消息并新建会话链</button><button v-if="pendingRetry" :disabled="busy || loading || historyLoading" @click="retryOriginal">重试原请求 / 恢复已保存结果</button><button :disabled="busy || historyLoading" @click="historyOpen ? historyOpen=false : loadRunHistory()">运行记录</button></div>
     <section v-if="historyOpen" class="run-history" aria-label="加密运行记录">
       <p class="hint">按记录 ID 分页读取，每次只解密有界记录。正在执行或无法认证的记录不显示为已结束。</p>
       <button :disabled="busy||historyLoading" @click="loadRunHistory()">刷新</button>
@@ -253,10 +276,28 @@ onMounted(refreshModels);
     </section>
     <main class="history" aria-live="polite"><p v-if="!lines.length" class="hint">选择一个已配置模型即可开始聊天，无需输入项目地址。编码和文件操作请切换到「编码工作区」。</p><article v-for="(line,index) in lines" :key="index" :class="line.role"><strong>{{line.role==='user'?'你':'智能体'}}</strong><p>{{line.content}}</p></article></main>
     <p v-if="error" class="error" role="alert">{{error}}</p><p v-if="utf8Bytes(prompt.trim()) > 24000" class="error">消息超过后端 24000 字节限制</p>
-    <form class="composer" @submit.prevent="send"><textarea v-model="prompt" :disabled="busy" maxlength="12000" rows="3" placeholder="输入想讨论的问题…（无需项目路径）" aria-label="聊天消息" @keydown.ctrl.enter.prevent="send"></textarea><button v-if="busy" type="button" :disabled="stopping" @click="stopReply">{{stopping?'停止中…':'停止生成'}}</button><button v-else type="submit" :disabled="!canSend">发送</button></form>
+    <form class="composer" aria-label="普通 AI 对话输入框" @submit.prevent="send">
+      <textarea v-model="prompt" :disabled="busy" maxlength="12000" rows="3" placeholder="输入想讨论的问题…（无需项目路径）" aria-label="聊天消息" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send"></textarea>
+      <div class="composer-options">
+        <span class="mode-label">Chat · 普通聊天</span>
+        <select :value="modelId" :disabled="busy || loading || historyLoading" aria-label="聊天模型" title="切换模型新建会话，保留未发送草稿" @change="chooseModel"><option value="" disabled>选择聊天模型</option><option v-for="model in models" :key="model.id" :value="model.id">{{ model.name }} · {{ model.model }}</option></select>
+        <button type="button" :disabled="busy || loading || historyLoading" @click="refreshModels">刷新模型</button>
+        <button v-if="busy" type="button" :disabled="stopping" @click="stopReply">{{stopping?'停止中…':'停止生成'}}</button><button v-else type="submit" :disabled="!canSend">发送</button>
+      </div>
+      <p class="hint composer-note">切换模型将新建会话，保留未发送草稿；不会带入旧会话上下文。</p>
+      <p v-if="modelNotice" class="hint composer-note" role="status">{{modelNotice}}</p>
+    </form>
   </section>
 </template>
 <style scoped>
 .plain-chat{display:flex;flex-direction:column;min-height:0;background:#141820;color:#d5def0}.plain-chat header{padding:18px 22px;border-bottom:1px solid #30394b;display:flex;gap:18px;align-items:center}.plain-chat header span,.hint{color:#9dacc3;font-size:12px}.toolbar{display:flex;gap:8px;padding:12px 22px}.toolbar select{min-width:220px;max-width:450px;flex:1}.toolbar select,.toolbar button,.composer button,.composer textarea{background:#1d2431;color:#e1e9f6;border:1px solid #394b62;border-radius:8px;padding:10px}.history{flex:1;min-height:0;overflow:auto;padding:18px 22px}.history article{max-width:850px;margin:0 auto 18px;padding:14px;border-radius:10px;background:#202a3a}.history article.user{background:#25334b}.history article p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}.history article strong{font-size:12px;color:#9ac1fa}.composer{display:flex;gap:12px;padding:15px 22px;border-top:1px solid #30394b}.composer textarea{flex:1;resize:vertical}.composer button{min-width:90px;cursor:pointer}.composer button:disabled{opacity:.45;cursor:default}.error{padding:0 22px;color:#ff9b9b}
 .run-history,.restored-run{flex:0 0 auto;padding:8px 22px;border-bottom:1px solid #30394b;max-height:220px;overflow:auto}.run-history article{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0}.run-history button,.restored-run button{background:#1d2431;color:#e1e9f6;border:1px solid #394b62;border-radius:6px;padding:6px}
+.toolbar{flex-wrap:wrap}
+.composer{display:flex;flex-direction:column;gap:8px;flex-shrink:0}
+.composer textarea{box-sizing:border-box;width:100%;min-height:72px;max-height:220px}
+.composer-options{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.composer-options select{flex:1 1 170px;min-width:0;max-width:100%;background:#1d2431;color:#e1e9f6;border:1px solid #394b62;border-radius:8px;padding:8px}
+.composer-options button{min-width:0;padding:8px}
+.mode-label{font-size:12px;color:#9dacc3}
+.composer-note{margin:0;overflow-wrap:anywhere}
 </style>
