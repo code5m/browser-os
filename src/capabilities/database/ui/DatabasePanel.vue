@@ -403,7 +403,20 @@ function clearObjectLocation(restore:boolean){
   const context=locateContext.value;locateContext.value=null;locateNotice.value='';
   if(!context||!restore||db.activeId!==context.connId||db.activeDocument!==context.documentId)return;
   objectFilter.value=context.objectFilter;connectionFilter.value=context.connectionFilter;
-  void nextTick(()=>{if(context.origin?.isConnected)context.origin.focus();});
+  void nextTick(()=>{
+    if(locateContext.value||connectionDialogOpen.value||db.activeId!==context.connId||db.activeDocument!==context.documentId)return;
+    const host=workspaceHost.value;
+    if(!host?.isConnected||host.getClientRects().length===0)return;
+    const visible=(node:HTMLElement|null|undefined):node is HTMLElement=>!!node?.isConnected&&host.contains(node)&&node.getClientRects().length>0&&!node.matches(':disabled,[aria-disabled="true"]')&&!node.closest('[inert],[aria-hidden="true"]');
+    const selectedTab=host.querySelector<HTMLElement>('.workspace-tabs [role="tab"][aria-selected="true"]');
+    const documentTab=Array.from(host.querySelectorAll<HTMLElement>('[data-document-tab]')).find(node=>node.dataset.documentTab===context.documentId);
+    const candidates=[context.origin,selectedTab,documentTab,host];
+    for(const candidate of candidates){
+      if(!visible(candidate))continue;
+      candidate.focus({preventScroll:true});
+      if(candidate.ownerDocument.activeElement===candidate)return;
+    }
+  });
 }
 async function locateTableObject(request:{connId:string;name:string;documentId:string;origin:HTMLElement|null}){
   if(connectionDialogOpen.value){locateNotice.value='请先关闭连接设置。';return;}
@@ -553,7 +566,7 @@ function deleteConnection() {
     <div v-if="locateNotice" class="gate" role="status">{{locateNotice}} <button v-if="locateContext" @click="clearObjectLocation(true)">返回工作页并恢复搜索</button></div>
     <div v-if="!db.backendReady" class="gate">后端数据库命令未就绪，连接与查询暂不可用</div>
 
-    <div ref="workspaceHost" class="db-workspace" :data-side="dockSide" :class="{'db-no-sidebar': !dbNavigatorOpen || workbench.collapsed, 'db-no-inspector': !dbInspectorOpen}" :style="{'--db-navigator-width':navigatorWidth+'px','--db-inspector-width':inspectorWidth+'px'}" @dragover="navigatorDrag && $event.preventDefault()" @drop="navDrop">
+    <div ref="workspaceHost" class="db-workspace" tabindex="-1" aria-label="数据库工作台" :data-side="dockSide" :class="{'db-no-sidebar': !dbNavigatorOpen || workbench.collapsed, 'db-no-inspector': !dbInspectorOpen}" :style="{'--db-navigator-width':navigatorWidth+'px','--db-inspector-width':inspectorWidth+'px'}" @dragover="navigatorDrag && $event.preventDefault()" @drop="navDrop">
     <section v-if="!workbench.collapsed && dbNavigatorOpen" id="database-navigator" class="conn">
       <div class="conn-head" draggable="true" title="拖动标题可将数据源树停靠到左侧或右侧" @dragstart="navDragStart" @dragend="navigatorDrag=false">
         <span class="drag-grip" aria-hidden="true">⋮⋮</span>

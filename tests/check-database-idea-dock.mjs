@@ -197,3 +197,7 @@ assert.equal(comparePinnedSides([sideA,sideB],'a','b').left,sideA);
 assert.equal(comparePinnedSides([sideA,sideB],'a','b').right,sideB);
 assert.equal(comparePinnedSides([sideA],'a','b').right,null,'removed side stays missing');
 assert.equal(comparePinnedSides([sideA,sideB],'a','a').right,null,'same snapshot cannot fill both sides');
+
+const objectReturnSource=readFileSync(new URL('../src/capabilities/database/ui/DatabasePanel.vue',import.meta.url),'utf8');
+assert.match(objectReturnSource,/db\.activeId!==context\.connId\|\|db\.activeDocument!==context\.documentId/);
+assert.match(objectReturnSource,/const candidates=\[context\.origin,selectedTab,documentTab,host\]/,'object return has exact workspace fallbacks');

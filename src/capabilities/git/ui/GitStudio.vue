@@ -22,6 +22,11 @@ const repos = useRepoStore();
 const git = useGitStore();
 const localPath = ref(props.path || '');
 const enteredPath = ref(props.path || '');
+type NavigationIntent={path:string;mode:string;pathKind?:'file'|'directory';serial?:number};
+function incomingNavigation():NavigationIntent{return {path:props.path||'',mode:props.mode||'changes',pathKind:props.pathKind,serial:props.intentSerial};}
+const acceptedNavigation=ref<NavigationIntent>(incomingNavigation());
+const pendingNavigation=ref<NavigationIntent|null>(null);
+const navigationNotice=ref('');
 const source = computed<Record<string,unknown>|null>(() => localPath.value ? {path:localPath.value} : git.repoId ? {repo_id:git.repoId} : null);
 const info = ref<any>(null), error = ref(''), errorCode = ref(''), notice = ref('');
 const remoteOperation = ref<{action:string;phase:'idle'|'checking'|'review'|'executing'|'success'|'error'|'unknown'|'cancelled';message:string}>({action:'',phase:'idle',message:''});
@@ -44,7 +49,7 @@ async function inspectHooks(){
 const rebasePlan=ref<any>(null);
 const planRows=ref<{oid:string;summary:string;action:string;description:string}[]>([]);
 const selected = ref<string[]>([]), activeFile = ref(''), staged = ref(false);
-function defaultPane() { return props.mode === 'history' || props.mode === 'branches' ? 'log' : 'changes'; }
+function defaultPane() { return acceptedNavigation.value.mode === 'history' || acceptedNavigation.value.mode === 'branches' ? 'log' : 'changes'; }
 let initialIntentPending=true;
 const scopeSuppressed=ref(false);
 const pane = ref(defaultPane());
@@ -314,7 +319,7 @@ const refGroups = computed(() => [
 const graph = computed(() => layoutCommitGraph(commits.value));
 const parsed = computed(() => parseUnifiedPatch(patch.value));
 const hunks = computed(() => { try { return patchHunks(patch.value); } catch { return []; } });
-const scopedLocalPath=computed(()=>props.path&&localPath.value&&sameDocumentPath(props.path,localPath.value)?props.path:'');
+const scopedLocalPath=computed(()=>acceptedNavigation.value.path&&localPath.value&&sameDocumentPath(acceptedNavigation.value.path,localPath.value)?acceptedNavigation.value.path:'');
 const scopeResolution=computed(()=>{
   if(!scopedLocalPath.value)return {path:'',valid:true};
   if(!info.value?.root)return {path:'',valid:false};
@@ -324,9 +329,9 @@ const scopeResolution=computed(()=>{
 const scope=computed(()=>scopeResolution.value.path);
 function applyInitialHistoryScope(){
   if(scopeSuppressed.value)return;
-  if(props.mode==='history'&&scopeResolution.value.valid&&scope.value){
+  if(acceptedNavigation.value.mode==='history'&&scopeResolution.value.valid&&scope.value){
     pathFilter.value=scope.value;
-    if(props.pathKind==='file')fileHistoryContext.value=scope.value;
+    if(acceptedNavigation.value.pathKind==='file')fileHistoryContext.value=scope.value;
   }
 }
 const labels:Record<string,string> = {init:'创建 Git 仓库',stage:'暂存',unstage:'取消暂存',discard:'丢弃未暂存改动',rollback:'Rollback',commit:'提交',amend:'修改未发布提交',index_edit:'应用选中的变更',branch_create:'新建分支',branch_delete:'删除已合并分支',checkout:'切换分支',tag_create:'创建标签',revert:'撤销此提交',reset:'Reset 到此提交',fetch:'获取远端更新',update:'Update',push:'推送当前分支',merge:'合并分支',rebase:'变基未发布提交',rebase_interactive:'交互式变基（Linux 候选）',cherry_pick:'挑选提交',stash_save:'保存全部改动到暂存架',stash_apply:'应用暂存',stash_pop:'应用并移除暂存',stash_drop:'删除暂存',resolve:'保存冲突解决结果',worktree_add:'新建工作树',worktree_remove:'移除干净工作树',pr_create:'创建 PR',pr_comment:'评论 PR',pr_approve:'批准 PR',pr_request_changes:'请求修改',pr_merge:'合并 PR',merge_continue:'继续合并',merge_abort:'中止合并',rebase_continue:'继续变基',rebase_abort:'中止变基',cherry_pick_continue:'继续挑选',cherry_pick_abort:'中止挑选'};
@@ -357,7 +362,7 @@ async function refresh():Promise<boolean> {
     const next=await read({action:'status'});if(!next)return false;info.value=next;
     selected.value=selected.value.filter(path=>next.files.some((f:any)=>f.path===path));
     if(scope.value && !selected.value.length && props.initialAction && props.initialAction!=='history') selected.value=next.files.filter((f:any)=>f.path===scope.value||f.path.startsWith(scope.value+'/')).map((f:any)=>f.path);
-    if(initialIntentPending){initialIntentPending=false;applyInitialHistoryScope();if(props.mode==='branches'&&scopedLocalPath.value){scopeSuppressed.value=true;branchWidgetOpen.value=true;}}
+    if(initialIntentPending){initialIntentPending=false;applyInitialHistoryScope();if(acceptedNavigation.value.mode==='branches'&&scopedLocalPath.value){scopeSuppressed.value=true;branchWidgetOpen.value=true;}}
     if(pane.value==='log') await loadLog(offset.value,true);
     return !disposed&&gen===generation;
   } catch(e){if(!disposed&&gen===generation)error.value=friendly(e);return false;}
@@ -824,8 +829,9 @@ function prepareCommitAndPush(action:'commit'|'amend'='commit'){
 async function inspectStash(target:string){const gen=++detailGeneration,repoGeneration=generation;stashTarget.value=target;rawDetail.value='';clearCompareView();try{const result=await read({action:'stash_diff',target});if(result&&gen===detailGeneration&&repoGeneration===generation&&stashTarget.value===target)rawDetail.value=result.patch;}catch(e){if(gen===detailGeneration&&repoGeneration===generation)error.value=friendly(e);}}
 async function inspectPr(number:number){const gen=++detailGeneration,repoGeneration=generation;pr.value=number;prDetail.value=null;try{const result=await read({action:'pr_detail',pr:number});if(result&&gen===detailGeneration&&repoGeneration===generation&&pr.value===number)prDetail.value=result;}catch(e){if(gen===detailGeneration&&repoGeneration===generation)error.value=friendly(e);}}
 function prAction(action:string){void prepare(action,{pr:pr.value,message:prText.value,target:branchTarget.value});}
-function selectRepo(id:string){if(writeBusy.value)return;localPath.value='';void git.selectRepo(id||null);}
-function openLocal(){if(writeBusy.value||!enteredPath.value.trim())return;localPath.value=enteredPath.value.trim();}
+function clearPendingNavigation(){pendingNavigation.value=null;navigationNotice.value='';}
+function selectRepo(id:string){if(blocked.value||preview.value)return;clearPendingNavigation();acceptedNavigation.value={path:'',mode:pane.value==='log'?'history':'changes'};localPath.value='';void git.selectRepo(id||null);}
+function openLocal(){if(blocked.value||preview.value||!enteredPath.value.trim())return;clearPendingNavigation();acceptedNavigation.value={path:'',mode:pane.value==='log'?'history':'changes'};localPath.value=enteredPath.value.trim();}
 function handleGitKeydown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing) return;
   const target=event.target as HTMLElement|null;
@@ -887,24 +893,41 @@ function resetSourceContext() {
   selectedLines.value=[]; offset.value=0; fileHistoryContext.value=''; error.value=''; errorCode.value=''; notice.value='';
 }
 const unregister=registerGitLifecycleBinding({canSuspend:()=>!writeBusy.value,cleanup:resetSourceContext});
-watch(()=>props.path,path=>{if(!writeBusy.value){localPath.value=path||'';enteredPath.value=path||'';}});
 loadGitPreferences();
 watch([compareLeft,compareRight],()=>{if(compareReceipt.value||compareBusy.value){detailGeneration++;clearCompareView();}},{flush:'sync'});
-watch([()=>props.mode,()=>props.pathKind,()=>props.intentSerial],async()=>{
-  if(writeBusy.value||preview.value||loading.value)return;
-  if(props.path&&!sameDocumentPath(localPath.value,props.path))return;
-  if(!info.value)return;
-  if(props.mode==='branches'&&scopedLocalPath.value){
-    scopeSuppressed.value=true;fileHistoryContext.value='';pathFilter.value='';
-    if(pane.value!=='log')await selectPane('log');
-    // A remembered file-history pane must not keep constraining branch navigation.
-    scopeSuppressed.value=true;fileHistoryContext.value='';pathFilter.value='';
-    branchWidgetOpen.value=true;await loadLog(0);
-  }else if(props.mode==='history'&&scopedLocalPath.value){
-    if(pane.value!=='log')await selectPane('log');
-    scopeSuppressed.value=false;fileHistoryContext.value='';pathFilter.value='';
-    applyInitialHistoryScope();await loadLog(0);
-  }else if(pane.value!==defaultPane())await selectPane(defaultPane());
+// Busy navigation preserves the accepted scope and approval; the latest
+// pending intent can be explicitly retried without automatically writing.
+async function applyPendingNavigation(){
+  const intent=pendingNavigation.value;
+  if(!intent||disposed)return;
+  if(blocked.value||preview.value){
+    navigationNotice.value=preview.value?'有待处理的 Git 操作预览；尚未打开新请求。':'Git 正在读取或执行；尚未打开新请求。';
+    return;
+  }
+  pendingNavigation.value=null;navigationNotice.value='';
+  const samePath=intent.path===localPath.value||sameDocumentPath(intent.path,localPath.value);
+  acceptedNavigation.value=intent;
+  if(!samePath){
+    enteredPath.value=intent.path;localPath.value=intent.path;
+    return;
+  }
+  if(!info.value){initialIntentPending=true;pane.value=defaultPane();await refresh();return;}
+  const targetPane=defaultPane();
+  if(targetPane!=='log'){if(pane.value!==targetPane)await selectPane(targetPane);return;}
+  if(pane.value!=='log')rememberPane();
+  paneGeneration++;logGeneration++;detailGeneration++;historicalContentLoading.value=false;clearCompareView();
+  closeCommitActionMenu(false);closeBranchActionMenu(false);
+  pane.value='log';rememberedHistory=null;branchWidgetOpen.value=false;
+  fileHistoryContext.value='';pathFilter.value='';search.value='';author.value='';revision.value='';dateFilter.value='';
+  scopeSuppressed.value=intent.mode==='branches';
+  if(scopeSuppressed.value)branchWidgetOpen.value=!!scopedLocalPath.value;
+  else applyInitialHistoryScope();
+  initialIntentPending=false;
+  await loadLog(0);
+}
+watch([()=>props.path,()=>props.mode,()=>props.pathKind,()=>props.intentSerial],()=>{
+  pendingNavigation.value=incomingNavigation();
+  void applyPendingNavigation();
 });
 watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext();void refresh();},{immediate:true,flush:'sync'});
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('keydown', handleGitKeydown);
@@ -945,6 +968,7 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
     <span class="hint">偏好仅保存在本机；不会改变或删除现有 Git 数据。</span>
   </section>
   <p v-if="(info||repositoryState==='LOADING')&&!(pane==='log'&&rebasedLayout)" class="context"><span v-if="info?.branch" class="branch-widget-wrap"><button class="branch-widget" :disabled="blocked" aria-label="打开 Git 分支菜单" :aria-expanded="branchWidgetOpen" @click="toggleBranchWidget"><b>⑂ {{info.branch}}⌄</b><span v-if="branchTrackingLabel(info.branch)" class="tracking-badge">{{branchTrackingLabel(info.branch)}}</span></button><section v-if="branchWidgetOpen" class="branch-widget-menu" aria-label="当前仓库分支菜单"><strong>当前分支</strong><button class="branch-item active" @click="selectBranchFromTree(info.branch);branchWidgetOpen=false">{{info.branch}} · HEAD</button><button @click="selectPane('log');branchWidgetOpen=false">查看分支与提交历史</button><button @click="prepare('fetch');branchWidgetOpen=false" :disabled="blocked||preview">获取远端更新</button><button @click="prepare('push');branchWidgetOpen=false" :disabled="blocked||preview">推送当前分支</button><button @click="prepare('update');branchWidgetOpen=false" :disabled="blocked||preview">更新当前分支</button></section></span><b v-else>正在加载仓库…</b> · {{info?.root||'正在读取仓库状态'}} <span class="state-badge" role="status" aria-live="polite" :data-state="repositoryState">{{repositoryStateLabel[repositoryState]}}</span><span class="state-badge repository-mode" role="status" aria-live="polite" :data-state="repositoryMode" :data-repository-mode="repositoryMode">{{repositoryModeLabel[repositoryMode]}}</span><span v-if="scope"> · 初始范围：{{scope}}</span><span v-if="info?.state&&info.state!=='Clean'" class="warning"> · {{info.state}} 待处理</span></p>
+  <section v-if="pendingNavigation" class="repository-state-panel" aria-label="尚未打开的 Git 请求"><strong>{{navigationNotice||'等待处理 Git 导航请求'}}</strong><p>{{pendingNavigation.mode==='branches'?'分支':pendingNavigation.mode==='history'?'历史':'改动'}} · {{pendingNavigation.path||'Git 工作台'}}</p><button :disabled="blocked||!!preview" @click="applyPendingNavigation">打开最新请求</button><button @click="clearPendingNavigation">取消打开请求</button></section>
   <p v-if="pane==='log'&&scopedLocalPath&&!scopeSuppressed&&info&&!scopeResolution.valid" role="status">无法核对所选路径与仓库根目录关系。<button :disabled="blocked" @click="returnToRepositoryHistory">明确查看整个仓库历史</button></p>
   <p v-else-if="pane==='log'&&scopedLocalPath&&!scopeSuppressed&&scope&&!fileHistoryContext" role="status">目录历史范围：{{scope}} <button :disabled="blocked" @click="returnToRepositoryHistory">查看整个仓库历史</button></p>
   <section v-if="repositoryState!=='READY'&&repositoryState!=='LOADING'&&repositoryState!=='NO_PROJECT'" class="repository-state-panel" role="status" aria-live="polite"><strong>{{repositoryStateLabel[repositoryState]}}</strong><p v-if="repositoryState==='NO_VCS'">当前项目没有 Git 仓库。创建前会先生成预览，确认后才会在该目录创建 `.git`。</p><button v-if="repositoryState==='NO_VCS'" :disabled="blocked||preview" @click="prepare('init')">创建 Git 仓库</button><p v-else-if="repositoryState==='UNTRUSTED'">当前项目未受信任，Git 读取和写入操作已暂停。请先在项目安全设置中完成信任后重新打开。</p><p v-else-if="repositoryState==='INVALID_PATH'">仓库路径不存在或不是可访问目录，请重新选择本地仓库。</p><p v-else>Git 状态暂时不可用，请刷新或重新选择仓库。</p></section>

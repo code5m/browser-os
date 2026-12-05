@@ -5,9 +5,16 @@ import { operationResultText, mcpFailureHint, approvalStatusLabel } from '../mod
 import CodingCommandPanel from './CodingCommandPanel.vue';
 import McpExecutionReview from './McpExecutionReview.vue';
 type Operation={id:string;kind:'command'|'mcp'|'browser_navigation'|'git_context'|'database_context'|'browser_context'|'code_diagnostics';input:any;status:string;result?:string;review_revision?:string;can_reconcile?:boolean;execution?:{authority?:{effect_id:string;authority:{account:string;namespace:string}}}};
-const props=defineProps<{operation:Operation;root:string;claimOperation:(id:string)=>Promise<void>;executeOwned:(id:string,grant:Record<string,unknown>)=>Promise<void>;diagnosticsAvailable?:boolean;runDiagnostics?:(input:any)=>Promise<any>}>();
+const props=defineProps<{operation:Operation;operationNumber?:number;root:string;claimOperation:(id:string)=>Promise<void>;executeOwned:(id:string,grant:Record<string,unknown>)=>Promise<void>;diagnosticsAvailable?:boolean;runDiagnostics?:(input:any)=>Promise<any>}>();
 const emit=defineEmits<{(event:'resolve',value:{id:string;status:string;result:string;review_revision?:string}):void}>();
 const approved=ref(false),busy=ref(false),consumed=ref(false),result=ref(''),notice=ref('');
+const operationKindLabel=computed(()=>({command:'命令片段',mcp:'MCP 工具',browser_navigation:'浏览器导航操作',code_diagnostics:'代码诊断',git_context:'Git 状态',database_context:'数据库结构',browser_context:'浏览器标签'}[props.operation.kind]));
+const approvalLandmark=computed(()=>{
+  const ordinal=props.operationNumber;
+  const shortId=props.operation.id.replace(/[^a-zA-Z0-9_-]/g,'').slice(-12);
+  const identity=typeof ordinal==='number'&&Number.isSafeInteger(ordinal)&&ordinal>0?'操作 '+ordinal:'操作 '+(shortId||'未编号');
+  return approvalStatusLabel(props.operation.status,consumed.value)+' · '+operationKindLabel.value+' · '+identity;
+});
 const outcome=ref('succeeded');
 const evidence=ref('');
 const executionEnded=ref(false);
@@ -99,8 +106,8 @@ function reject(){if(!busy.value&&!consumed.value)emit('resolve',{id:props.opera
 function recordUnknown(){emit('resolve',{id:props.operation.id,status:'unknown',result:'OPERATION_RESULT_UNKNOWN_USER_REVIEW_REQUIRED'});}
 function reconcile(){if(!executionEnded.value||!evidence.value.trim()||!props.operation.review_revision||props.operation.can_reconcile!==true)return;emit('resolve',{id:props.operation.id,status:reconciliation.value==='succeeded'?'reconciled_succeeded':'reconciled_not_applied',result:evidence.value.trim(),review_revision:props.operation.review_revision});}
 </script>
-<template><section class="operation-review" :aria-label="'审批操作 '+operation.kind">
- <strong>{{approvalStatusLabel(operation.status,consumed)}} · {{({command:'命令片段',mcp:'MCP 工具',browser_navigation:'浏览器导航操作',code_diagnostics:'代码诊断',git_context:'Git 状态',database_context:'数据库结构',browser_context:'浏览器标签'} as any)[operation.kind]}}</strong><pre>{{JSON.stringify(operation.input,null,2)}}</pre>
+<template><section class="operation-review" :aria-label="approvalLandmark">
+ <strong>{{approvalStatusLabel(operation.status,consumed)}} · {{operationKindLabel}}<span v-if="operationNumber"> · 操作 {{operationNumber}}</span></strong><pre>{{JSON.stringify(operation.input,null,2)}}</pre>
  <p v-if="operation.kind==='git_context'">只读当前编码项目的 Git 状态：{{root}}。不提交、拉取或推送。</p><p v-if="operation.kind==='database_context'">仅读取数据库模块当前已加载的表/视图名称，不连接数据库、不执行 SQL。</p><p v-if="operation.kind==='browser_context'">仅读取现有标签标题和地址；地址移除账号、密码、查询参数和片段，不读取网页内容。</p>
  <p v-if="operation.kind==='browser_navigation'">操作可能访问网络、重新提交页面或关闭含未保存内容的标签。仅允许已审核的类型化新建、导航、关闭、后退、前进、刷新；不会执行任意脚本。成功回执只证明宿主派发，不证明网页或服务器执行结果。</p>
  <p v-if="operation.kind==='code_diagnostics'">请先在编辑器启用本项目语言服务，并处理待审核变更。仅使用你已批准的隔离范围分析 Rust 文本；不运行 Cargo、测试或项目脚本，诊断成功不代表编译通过。</p>

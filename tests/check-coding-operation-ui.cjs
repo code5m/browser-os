@@ -52,6 +52,7 @@ const base=process.env.CODING_UI_URL||'http://127.0.0.1:1433';
     :h('p',{role:'status'},operation.value.execution?.phase==='not_dispatched'?'已确认未派发，旧审批不会重放':'已处理')}).mount('#app');
   </script>`}));
   await page.goto(base+'/__operation_test');
+  await page.getByRole('region',{name:/等待审批.*MCP 工具.*操作.*mcp-first/}).waitFor();
   const opApprove=page.getByRole('checkbox',{name:'我批准这一次工作区操作',exact:true});
   const credentialApprove=page.getByRole('checkbox',{name:'我允许本次进程取得以上凭据和配置环境变量',exact:true});
   const execute=page.getByRole('button',{name:'执行本次 MCP 请求',exact:true});
