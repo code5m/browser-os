@@ -15,63 +15,86 @@ export function detectProjectMarkers(entries) {
   return result;
 }
 
-// Only mounted visible directory rows may request metadata. No recursive
-// traversal, file-content access, subprocess, or native permission change.
-export function createProjectMarkerIndex(readDir, results, {concurrency=2, cacheLimit=512, queueLimit=128}={}) {
-  let epoch = 0, active = 0;
-  const jobs = new Map();
-  const queue = [];
-  function remember(path, entries) {
-    results.delete(path);
-    results.set(path, entries === null ? null : detectProjectMarkers(entries));
-    while (results.size > cacheLimit) results.delete(results.keys().next().value);
+// Visible subscriptions own their markers; inactive scan cache and discovered
+// project catalog have separate budgets. No recursive traversal or native IO
+// except the caller's existing authorized directory listing.
+export function createProjectMarkerIndex(readDir, results, {concurrency=2, cacheLimit=512, queueLimit=128, catalog=undefined, catalogLimit=2048, onCatalogLimit=()=>{}}={}) {
+  let epoch=0, active=0;
+  const visible=new Map(), jobs=new Map(), queue=[];
+  function prune(){
+    let excess=results.size-Math.max(1,cacheLimit);
+    if(excess<=0)return;
+    for(const path of results.keys()){
+      if(excess<=0)break;
+      if(!visible.has(path)){results.delete(path);excess--;}
+    }
   }
-  function drain() {
-    while (active < concurrency && queue.length) {
-      const job = queue.shift();
-      if (job.epoch !== epoch || !job.users || jobs.get(job.path) !== job) continue;
-      if (results.has(job.path)) { jobs.delete(job.path); continue; }
-      job.started = true;
-      active++;
-      Promise.resolve().then(() => readDir(job.path)).then(
-        entries => { if (job.epoch === epoch && job.users && !results.has(job.path)) remember(job.path, entries); },
-        () => { if (job.epoch === epoch && job.users && !results.has(job.path)) remember(job.path, null); }
-      ).finally(() => {
+  function remember(path,entries){
+    const labels=entries===null?null:detectProjectMarkers(entries);
+    results.delete(path);results.set(path,labels);
+    if(catalog){
+      catalog.delete(path);
+      if(labels?.length)catalog.set(path,labels);
+      while(catalog.size>Math.max(1,catalogLimit)){
+        catalog.delete(catalog.keys().next().value);onCatalogLimit();
+      }
+    }
+    prune();
+  }
+  function fill(){
+    // Overflow remains an owned visible subscription, not a discarded request.
+    for(const [path,subscription] of visible){
+      if(queue.length>=Math.max(1,queueLimit))break;
+      if(jobs.has(path)||results.has(path)||subscription.epoch!==epoch)continue;
+      const job={path,epoch,subscription,started:false};
+      jobs.set(path,job);queue.push(job);
+    }
+  }
+  function drain(){
+    fill();
+    while(active<Math.max(1,concurrency)&&queue.length){
+      const job=queue.shift();
+      if(job.epoch!==epoch||visible.get(job.path)!==job.subscription||jobs.get(job.path)!==job||results.has(job.path)){
+        if(jobs.get(job.path)===job)jobs.delete(job.path);
+        fill();continue;
+      }
+      job.started=true;active++;
+      Promise.resolve().then(()=>readDir(job.path)).then(
+        entries=>{if(job.epoch===epoch&&visible.get(job.path)===job.subscription&&!results.has(job.path))remember(job.path,entries);},
+        ()=>{if(job.epoch===epoch&&visible.get(job.path)===job.subscription&&!results.has(job.path))remember(job.path,null);}
+      ).finally(()=>{
         active--;
-        if (jobs.get(job.path) === job) jobs.delete(job.path);
+        if(jobs.get(job.path)===job)jobs.delete(job.path);
         drain();
       });
+      fill();
     }
   }
-  function request(path) {
-    if (!path || results.has(path)) return () => {};
-    let job = jobs.get(path);
-    if (!job) {
-      if (queue.length >= queueLimit) return () => {};
-      job = {path, epoch, users:0, started:false};
-      jobs.set(path, job);
-      queue.push(job);
-    }
-    job.users++;
+  function request(path){
+    if(!path)return ()=>{};
+    let subscription=visible.get(path);
+    if(!subscription){subscription={epoch,users:0};visible.set(path,subscription);}
+    subscription.users++;
+    // A catalog entry is a recent discovery hint, not a fresh directory read.
     drain();
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      job.users--;
-      if (!job.users && !job.started && jobs.get(path) === job) {
-        jobs.delete(path);
-        const i = queue.indexOf(job);
-        if (i >= 0) queue.splice(i, 1);
+    let released=false;
+    return ()=>{
+      if(released)return;released=true;
+      if(visible.get(path)!==subscription)return;
+      if(--subscription.users===0){
+        visible.delete(path);
+        const job=jobs.get(path);
+        if(job&&!job.started){jobs.delete(path);const i=queue.indexOf(job);if(i>=0)queue.splice(i,1);}
+        // Keep an in-flight job's slot until it returns; a new subscription
+        // can request a fresh observation after that obsolete reply settles.
+        prune();drain();
       }
     };
   }
-  function invalidate() {
-    epoch++;
-    jobs.clear();
-    queue.length = 0;
-    results.clear();
-    // In-flight reads still count toward the global concurrency limit.
+  function invalidate(){
+    epoch++;visible.clear();jobs.clear();queue.length=0;results.clear();
+    catalog?.clear();
+    // Outstanding old native reads retain their concurrency slots.
   }
-  return {request, remember, invalidate};
+  return {request,remember,invalidate};
 }

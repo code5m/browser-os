@@ -64,7 +64,7 @@ const projectQuery = ref("");
 const projectKind = ref("all");
 const matchedProjects = computed(() => {
   const query = projectQuery.value.trim().toLocaleLowerCase();
-  return [...ws.projectMarkers.entries()]
+  return [...ws.projectCatalog.entries()]
     .filter(([path, labels]) => labels?.length && (projectKind.value === "all" || labels.includes(projectKind.value)) && (!query || path.toLocaleLowerCase().includes(query) || labels.some(label => label.toLocaleLowerCase().includes(query))))
     .sort(([a], [b]) => a.localeCompare(b));
 });
@@ -153,7 +153,8 @@ onMounted(async () => {
         <div class="project-filters" role="group" aria-label="项目类型">
           <button v-for="kind in ['all','IDEA','Git']" :key="kind" type="button" :aria-pressed="projectKind===kind" @click="projectKind=kind">{{kind==='all'?'全部':kind}}</button>
         </div>
-        <small>仅搜索本次浏览已识别的目录；展开更多目录可发现项目。不扫描全盘。</small>
+        <small>仅搜索本次浏览已识别的项目，最多保留 2048 项；展开更多目录可发现项目。不扫描全盘。</small>
+        <p v-if="ws.projectCatalogLimited" role="status">已达到项目索引上限，部分较早发现已移出。重新浏览相应目录可再次识别。</p>
         <div class="project-results">
           <button v-for="[path,labels] in matchedProjects.slice(0,100)" :key="path" type="button" :title="path" @click="ws.locateTo(path)">
             <strong>{{documentPathName(path)}}</strong><span>{{labels?.join(' · ')}}</span><small>{{path}}</small>

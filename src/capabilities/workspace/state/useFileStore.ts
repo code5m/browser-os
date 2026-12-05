@@ -97,13 +97,18 @@ export const useFileStore = defineStore("files", () => {
   // Old reads cannot repopulate a refreshed tree or release a new read's loading state.
   const projectMarkers = reactive(new Map<string, string[] | null>());
   const projectScanRevision = ref(0);
-  const projectIndex = createProjectMarkerIndex(path => bridge.listDir(path), projectMarkers);
+  const projectCatalog = reactive(new Map<string,string[]>());
+  const projectCatalogLimited = ref(false);
+  const projectIndex = createProjectMarkerIndex(path => bridge.listDir(path), projectMarkers, {
+    catalog:projectCatalog,catalogLimit:2048,onCatalogLimit:()=>{projectCatalogLimited.value=true;}
+  });
   function requestProjectMarkers(path: string) { return projectIndex.request(path); }
   let treeEpoch = 0;
   const treeRequests = new Map<string, Promise<void>>();
   function invalidateTreeReads() {
     ++treeEpoch;
     projectIndex.invalidate();
+    projectCatalogLimited.value=false;
     projectScanRevision.value++;
     treeRequests.clear();
     treeLoading.clear();
@@ -1414,6 +1419,8 @@ export const useFileStore = defineStore("files", () => {
     inlineHtml,
     treeRoots,
     projectMarkers,
+    projectCatalog,
+    projectCatalogLimited,
     projectScanRevision,
     requestProjectMarkers,
     treeChildren,
