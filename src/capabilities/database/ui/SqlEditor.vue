@@ -2,7 +2,7 @@
 import { computed, ref, watch, nextTick } from 'vue';
 import { lexSql, sqlCompletions, selectedSql, formatSql } from '../model/studioSql.mjs';
 const props=withDefaults(defineProps<{modelValue:string;disabled?:boolean;objects?:string[];columns?:string[];catalog?:Record<string,string[]>;sourceLabel?:string}>(),{disabled:false,objects:()=>[],columns:()=>[],catalog:()=>({}),sourceLabel:''});
-const emit=defineEmits<{'update:modelValue':[value:string];run:[value:{text:string;batch:boolean}]}>();
+const emit=defineEmits<{'update:modelValue':[value:string];run:[value:{text:string;batch:boolean;bound?:boolean}]}>();
 const input=ref<HTMLTextAreaElement|null>(null), backdrop=ref<HTMLElement|null>(null);
 const suggestions=ref<any[]>([]), chosen=ref(0), localError=ref(''), composing=ref(false);
 const completionPosition=ref({left:'12px',top:'36px'});
@@ -30,7 +30,7 @@ function complete(){if(props.disabled||composing.value||!input.value)return;try{
 }catch(e){localError.value=String(e);}}
 async function insert(text:string,start:number,end:number){if(props.disabled)return;const updated=props.modelValue.slice(0,start)+text+props.modelValue.slice(end);if(new TextEncoder().encode(updated).length>65536){localError.value='SQL 超过 64 KiB。';return;}emit('update:modelValue',updated);await nextTick();input.value?.focus();input.value?.setSelectionRange(start+text.length,start+text.length);suggestions.value=[];}
 function choose(index=chosen.value){const item=suggestions.value[index];if(item)void insert(item.label,item.from,item.to);}
-function run(batch=false){if(props.disabled||composing.value)return;try{const element=input.value;const text=batch?props.modelValue:selectedSql(props.modelValue,element?.selectionStart??0,element?.selectionEnd??0);if(!text.trim()){localError.value='当前没有可执行语句。';return;}emit('run',{text,batch});}catch(e){localError.value=String(e);}}
+function run(batch=false,bound=false){if(props.disabled||composing.value)return;try{const element=input.value;const text=batch?props.modelValue:selectedSql(props.modelValue,element?.selectionStart??0,element?.selectionEnd??0);if(!text.trim()){localError.value='当前没有可执行语句。';return;}emit('run',{text,batch,...(bound?{bound:true}:{})});}catch(e){localError.value=String(e);}}
 function format(){if(props.disabled)return;try{const next=formatSql(props.modelValue);previousFormat.value=props.modelValue;emit('update:modelValue',next);}catch(e){localError.value=String(e);}}
 function undoFormat(){if(previousFormat.value!==null){emit('update:modelValue',previousFormat.value);previousFormat.value=null;}}
 function jump(offset:number){input.value?.focus();input.value?.setSelectionRange(offset,Math.min(offset+1,props.modelValue.length));}
@@ -55,7 +55,7 @@ defineExpose({focus:()=>input.value?.focus(),get selectionStart(){return input.v
 </script>
 <template>
 <section class="sql-editor" aria-label="SQL 编辑器">
-  <header class="editor-tools"><strong>{{sourceLabel||'尚未绑定数据源'}}</strong><button :disabled="disabled" @click="run(false)">运行当前 / 选中语句</button><button :disabled="disabled" @click="run(true)">运行脚本</button><button :disabled="disabled" @click="complete">补全</button><button :disabled="disabled" @click="format">格式化</button><button :disabled="disabled||previousFormat===null" @click="undoFormat">撤销格式化</button></header>
+  <header class="editor-tools"><strong>{{sourceLabel||'尚未绑定数据源'}}</strong><button :disabled="disabled" @click="run(false)">运行当前 / 选中语句</button><button :disabled="disabled" @click="run(false,true)">带参数运行…</button><button :disabled="disabled" @click="run(true)">运行脚本</button><button :disabled="disabled" @click="complete">补全</button><button :disabled="disabled" @click="format">格式化</button><button :disabled="disabled||previousFormat===null" @click="undoFormat">撤销格式化</button></header>
   <div class="editor-surface"><pre ref="backdrop" class="highlight" aria-hidden="true"><span v-for="(token,index) in highlighted" :key="index" :class="token.kind">{{token.text}}</span>{{'\n'}}</pre><textarea ref="input" :value="modelValue" :disabled="disabled" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="SQL 文本" aria-describedby="sql-editor-help" :aria-expanded="suggestions.length>0" aria-controls="sql-completions" wrap="off" @input="change" @keydown="key" @click="suggestions=[]" @blur="suggestions=[]" @scroll="syncScroll();suggestions=[]" @compositionstart="composing=true;suggestions=[]" @compositionend="composing=false;change($event)"/>
   <div v-if="suggestions.length" id="sql-completions" class="completions" :style="completionPosition" role="listbox" aria-label="SQL 补全候选"><button v-for="(item,index) in suggestions" :key="item.label" role="option" :aria-selected="chosen===index" @mousedown.prevent="choose(index)"><span>{{item.label}}</span><small>{{objects.includes(item.label)?'表 / 视图':columns.includes(item.label)?'字段':'SQL'}}</small></button></div></div>
   <div class="find"><input v-model="findText" type="search" placeholder="查找文本" aria-label="查找 SQL 文本" @keydown.enter.prevent="find"/><button @click="find">下一个</button><input v-model="replacement" placeholder="替换为" aria-label="替换文本"/><button :disabled="disabled" @click="replace">替换当前匹配</button></div>

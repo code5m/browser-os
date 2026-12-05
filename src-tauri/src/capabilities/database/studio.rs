@@ -489,7 +489,8 @@ fn transact(
             // This is our own read-only transaction. Close it through the
             // original control owner; do not publish success before cleanup.
             if owner.reusable && owner.transaction!=TransactionState::Idle { rollback_active(owner)?; }
-            Ok(json!({"result":result?,"transaction":owner.transaction}))
+            let result=result?;
+            Ok(json!({"result":result,"transaction":owner.transaction}))
         }
         "batch" => {
             if request.statements.is_empty()
@@ -933,6 +934,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result["rows"][0][0]["i64"], 0);
+    }
+    #[test]
+    fn studio_parameter_review_enforces_read_only_and_restores_idle() {
+        let mut owner=owner();
+        let cfg=cfg();
+        let cancel=QueryCancel::new();
+        let mut request=SessionRequest {
+            action:"execute_bound".into(),sql:Some("SELECT ?".into()),
+            parameters:Some(vec![BoundParameter::Text("test' ;".into())]),
+            confirmed:false,..Default::default()
+        };
+        assert!(transact(&mut owner,&cfg,&request,&cancel).is_err());
+        request.confirmed=true;
+        let result=transact(&mut owner,&cfg,&request,&cancel).unwrap();
+        assert_eq!(result["result"]["rows"][0][0]["text"],"test' ;");
+        assert_eq!(owner.transaction,TransactionState::Idle);
+        request.sql=Some("INSERT INTO fixture VALUES (1, ?)".into());
+        assert!(transact(&mut owner,&cfg,&request,&cancel).is_err());
+        request.sql=Some("SELECT ?, ?".into());
+        assert!(transact(&mut owner,&cfg,&request,&cancel).is_err());
+        assert_eq!(owner.transaction,TransactionState::Idle);
+        request.action="execute".into();
+        assert!(transact(&mut owner,&cfg,&request,&cancel).is_err());
     }
     #[test]
     fn studio_read_transaction_denies_write_even_with_confirmation() {

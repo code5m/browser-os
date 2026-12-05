@@ -201,3 +201,8 @@ assert.equal(comparePinnedSides([sideA,sideB],'a','a').right,null,'same snapshot
 const objectReturnSource=readFileSync(new URL('../src/capabilities/database/ui/DatabasePanel.vue',import.meta.url),'utf8');
 assert.match(objectReturnSource,/db\.activeId!==context\.connId\|\|db\.activeDocument!==context\.documentId/);
 assert.match(objectReturnSource,/const candidates=\[context\.origin,selectedTab,documentTab,host\]/,'object return has exact workspace fallbacks');
+
+const {parseBoundParameters}=await import('../src/capabilities/database/model/boundParameters.mjs');
+const rawBound="x'); DROP TABLE fixture; --";
+assert.deepEqual(parseBoundParameters([{kind:'text',value:rawBound},{kind:'i64',value:'9223372036854775807'},{kind:'bool',value:'false'},{kind:'null',value:'unused'},{kind:'f64',value:'2.5'}]),[{kind:'text',value:rawBound},{kind:'i64',value:'9223372036854775807'},{kind:'bool',value:false},{kind:'null'},{kind:'f64',value:2.5}]);
+for(const invalid of [[{kind:'i64',value:'9223372036854775808'}],[{kind:'f64',value:'Infinity'}],[{kind:'bool',value:'1'}],[],[{kind:'text',value:'x'.repeat(16385)}],Array(65).fill({kind:'null',value:''})])assert.throws(()=>parseBoundParameters(invalid));

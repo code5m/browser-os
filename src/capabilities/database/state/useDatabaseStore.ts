@@ -3,6 +3,7 @@ import { computed, ref, shallowRef, toRaw, watch } from "vue";
 import { capturePinnedResult, MAX_PINNED_RESULTS } from "../model/pinnedResults.mjs";
 import { resultSourceStatements } from "../model/resultGrid.mjs";
 import { sqlStatements, sqlReferencedTables } from "../model/studioSql.mjs";
+import type {BoundParameter} from "../model/boundParameters.mjs";
 import { makeTableDocument, dirtyTable } from "../model/studioTable.mjs";
 import { bridge } from "../../../bridge";
 import type { DbConnectionConfig, DbQueryResult } from "../../../types";
@@ -160,7 +161,7 @@ export const useDatabaseStore = defineStore("database", () => {
   const recentlyVerified = computed(() => !!activeId.value && verifiedConnectionId.value === activeId.value);
   // SQL history is opt-in, bounded and session-only. Never persist queries to disk.
   const rememberQueries = ref(false);
-  const queryHistory = ref<{id:string;connId:string;connection:string;sql:string;at:string;elapsed:string}[]>([]);
+  const queryHistory = ref<{id:string;connId:string;connection:string;sql:string;at:string;elapsed:string;bound?:boolean}[]>([]);
   const closePending = ref<string|null>(null);
   function lifecycleActive(): boolean {
     return databaseLifecycleSnapshot().active;
@@ -550,7 +551,7 @@ export const useDatabaseStore = defineStore("database", () => {
     if(text) void execute(text,true,batch);
   }
 
-  async function execute(text:string, confirmed:boolean, batch=false) {
+  async function execute(text:string, confirmed:boolean, batch=false, parameters?:BoundParameter[]) {
     if (!lifecycleActive()) return;
     const lifecycle=databaseLifecycleSnapshot(), doc=document.value, connId=doc.connId;
     if (!backendReady.value || !connId || doc.busy || doc.closing) return;
@@ -563,8 +564,9 @@ export const useDatabaseStore = defineStore("database", () => {
         const sessionId=await ensureSession(doc);
         if(doc.cancelState==='requested'&&!doc.queryDispatched){doc.cancelNotice='本轮查询未派发；连接资源保留，未提交或回滚事务。';return;}
         doc.queryDispatched=true;
-        const reply=await bridge.dbStudioCall(sessionId, batch
-          ? {action:'batch',statements,confirmed,timeout_secs:30}
+        const reply=await bridge.dbStudioCall(sessionId, parameters
+          ? {action:'execute_bound',sql:text,parameters,confirmed:true,timeout_secs:30}
+          : batch ? {action:'batch',statements,confirmed,timeout_secs:30}
           : {action:'execute',sql:text,confirmed,timeout_secs:30});
         doc.transaction=reply.transaction || doc.transaction;
         returned=reply.results || (reply.result ? [reply.result] : []);
@@ -573,7 +575,7 @@ export const useDatabaseStore = defineStore("database", () => {
       } else {
         // Compatibility for the existing simple-query bridge and its tests;
         // a batch or transaction never degrades to unrelated connections.
-        if(batch) throw new Error('当前运行版本未提供数据库会话，请重新安装');
+        if(batch||parameters) throw new Error('当前运行版本未提供所需数据库会话能力，请重新安装');
         doc.queryDispatched=true;
         result=await bridge.dbQuery({conn_id:connId,sql:text,timeout_secs:null,confirm_write:confirmed,query_id:doc.queryId});
       }
@@ -587,11 +589,15 @@ export const useDatabaseStore = defineStore("database", () => {
       doc.batchResults=returned; doc.raw=result; doc.result=next; doc.risk=next.risk; doc.verdict=next.verdict;
       if(rememberQueries.value && (result as any).state!=='failed') {
         const connection=connections.value.find(c=>c.id===connId)?.name || '数据库';
-        queryHistory.value.unshift({id:crypto.randomUUID(),connId,connection,sql:text,at:new Date().toLocaleTimeString(),elapsed:next.elapsedLabel});
+        queryHistory.value.unshift({id:crypto.randomUUID(),connId,connection,sql:text,at:new Date().toLocaleTimeString(),elapsed:next.elapsedLabel,...(parameters?{bound:true}:{})});
         queryHistory.value=queryHistory.value.slice(0,30);
       }
     } catch(e) {
       const structured=sessionFailure(doc,e);
+      if(parameters&&!structured){
+        const code=typeof e==='string'&&/^DB_(?:BOUND|SESSION)_[A-Z0-9_]{1,80}$/.test(e)?e:'DB_BOUND_EXECUTION_UNCONFIRMED';
+        doc.error=code+'：参数化查询未确认，请核对参数数量、类型及运行版本。';
+      }
       if(!structured && doc.sessionId && !doc.closing) {
         try { const state=await bridge.dbStudioCall(doc.sessionId,{action:'status'}); doc.transaction=state.transaction; }
         catch { doc.transaction='unknown'; doc.error+='；会话状态未知，请关闭会话，不要重复执行写入。'; }
@@ -723,6 +729,21 @@ export const useDatabaseStore = defineStore("database", () => {
       await execute(text,false,batch);
     }catch(e){doc.error=describeError(e);}
   }
+  async function requestRunBound(request:{documentId:string;connId:string;editorSql:string;text:string;parameters:BoundParameter[]}) {
+    const doc=document.value;
+    if(!lifecycleActive()||doc.busy||doc.pending||doc.closing||doc.closeFailed||doc.tableData
+      ||doc.id!==request.documentId||doc.connId!==request.connId||doc.sql!==request.editorSql)return false;
+    if(doc.transaction!=='idle'){doc.error='参数化查询仅支持空闲会话；请先处理当前事务。';return false;}
+    const cfg=configs.value.find(item=>item.id===doc.connId&&item.enabled);
+    if(!cfg||!['sqlite','mysql','postgres'].includes(cfg.kind)){doc.error='该数据源未提供参数化查询适配器。';return false;}
+    const gate=canRunQuery({backendReady:backendReady.value,connected:true,sql:request.text});
+    if(!gate.ok){doc.error=gate.reason;return false;}
+    try{
+      if(sqlStatements(request.text).length!==1||!request.parameters.length||request.parameters.length>64)throw Error('仅支持单语句及 1–64 个参数');
+      await execute(request.text,false,false,request.parameters);
+      return true;
+    }catch{doc.error='参数化查询未确认，请核对模板与当前数据源。';return false;}
+  }
   function selectBatchResult(index:number) {
     const doc=document.value;
     if(!Number.isInteger(index)||index<0||index>=doc.batchResults.length)return;
@@ -764,7 +785,7 @@ export const useDatabaseStore = defineStore("database", () => {
     completionCatalog,
     pinnedResults, pinNotice, pinCurrentResult, removePinnedResult, openPinnedOrigin, maxPinnedResults:MAX_PINNED_RESULTS,
     openDataEditor, tableOperation,
-    configs, activateDocument, requestRunText, sessionAction, releaseSession, selectBatchResult, resultSqlSource,
+    configs, activateDocument, requestRunText, requestRunBound, sessionAction, releaseSession, selectBatchResult, resultSqlSource,
     documents, activeDocument, document, closePending, newDocument, closeDocument, cancelQuery,
     schema, schemaBusy, schemaError, schemaLoaded, selectedObject, columnsBusy, objectDetailRows,
     objectDetailMode, selectObject, refreshSchema, previewTable, nextTablePage, previousTablePage,

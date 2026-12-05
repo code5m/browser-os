@@ -7,6 +7,8 @@ import SqlEditor from './SqlEditor.vue';
 import TableDataEditor from './TableDataEditor.vue';
 import DatabaseOutput from './DatabaseOutput.vue';
 import PinnedResultPanel from './PinnedResultPanel.vue';
+import {parseBoundParameters,type ParameterRow} from '../model/boundParameters.mjs';
+import {sqlStatements} from '../model/studioSql.mjs';
 const emit=defineEmits<{(e:'locate-object',value:{connId:string;name:string;documentId:string;origin:HTMLElement|null}):void}>();
 const db=useDatabaseStore();
 const workspaceTab=ref<'query'|'schema'|'assistant'|'pinned'>('query');
@@ -39,10 +41,38 @@ function workspaceTabKey(event:KeyboardEvent){
   event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;
   const keys=['query','schema','assistant','pinned'] as const;workspaceTab.value=keys[next];void nextTick(()=>tabs[next]?.focus());
 }
-function run(request:{text:string;batch:boolean}){void db.requestRunText(request.text,request.batch);}
-function transaction(action:string,writable=false){pendingTransaction.value={document:db.activeDocument,action,writable};acknowledged.value=false;}
+type ParameterReview={documentId:string;connId:string;editorSql:string;text:string;sourceKey:string;rows:(ParameterRow&{id:number})[]};
+const parameterReview=ref<ParameterReview|null>(null),parameterError=ref('');
+let parameterRowId=0;
+function sourceReviewKey(){const cfg=config.value;return cfg?JSON.stringify([cfg.id,cfg.kind,cfg.host,cfg.port,cfg.username,cfg.database,cfg.enabled,cfg.allow_write,cfg.ssl_mode,cfg.production_hint]):'';}
+function clearParameters(){parameterReview.value=null;parameterError.value='';}
+watch([()=>db.activeDocument,()=>db.document.connId,()=>db.sql,workspaceTab,sourceReviewKey,()=>db.document.transaction],clearParameters,{flush:'sync'});
+function newParameter(){return {id:++parameterRowId,kind:'text' as const,value:''};}
+function run(request:{text:string;batch:boolean;bound?:boolean}){
+  if(parameterReview.value)return;
+  if(!request.bound){void db.requestRunText(request.text,request.batch);return;}
+  if(db.busy||db.confirmOpen||pendingTransaction.value||db.document.closing||!db.document.connId||!config.value?.enabled||!['sqlite','mysql','postgres'].includes(config.value.kind)){
+    notice.value='请先确认当前数据源已启用，且没有待执行操作。';return;
+  }
+  if(db.document.transaction!=='idle'){notice.value='参数化查询仅支持空闲会话；请先处理当前事务。';return;}
+  try{if(request.batch||sqlStatements(request.text).length!==1)throw Error();}catch{notice.value='参数化查询仅支持单条只读语句。';return;}
+  parameterReview.value={documentId:db.activeDocument,connId:db.document.connId,editorSql:db.sql,text:request.text,sourceKey:sourceReviewKey(),rows:[newParameter()]};parameterError.value='';
+}
+function addParameter(){const review=parameterReview.value;if(review&&review.rows.length<64)review.rows.push(newParameter());}
+async function submitParameters(){
+  const review=parameterReview.value;
+  if(!review||db.busy||db.confirmOpen||pendingTransaction.value||review.documentId!==db.activeDocument||review.connId!==db.document.connId||review.editorSql!==db.sql||review.sourceKey!==sourceReviewKey()){clearParameters();notice.value='数据源、页签或 SQL 已改变，请重新审阅参数。';return;}
+  let parameters;
+  try{parameters=parseBoundParameters(review.rows);}catch(error){parameterError.value=error instanceof Error?error.message:'参数格式无效';return;}
+  const request={documentId:review.documentId,connId:review.connId,editorSql:review.editorSql,text:review.text,parameters};
+  clearParameters();
+  const admitted=await db.requestRunBound(request);
+  if(!admitted&&db.activeDocument===review.documentId)notice.value='本次参数化查询未受理，请重新核对并审阅。';
+}
+function transaction(action:string,writable=false){clearParameters();pendingTransaction.value={document:db.activeDocument,action,writable};acknowledged.value=false;}
 async function confirmTransaction(){const pending=pendingTransaction.value;if(!pending||!acknowledged.value||pending.document!==db.activeDocument)return;pendingTransaction.value=null;await db.sessionAction(pending.action,{writable:pending.writable,confirmed:true});}
 async function closeSession(){
+  clearParameters();
   const owner=db.document;
   notice.value='正在关闭会话资源，不会自动提交事务。';
   const closed=await db.releaseSession(owner);
@@ -66,10 +96,26 @@ async function closeSession(){
   <div v-if="pendingTransaction && !resultMaximized" class="confirmation"><strong>{{pendingTransaction.action==='commit'?'确认提交本会话的事务':pendingTransaction.action==='rollback'?'确认回滚本会话的未提交修改':'确认开启允许写入的事务'}}</strong><p>{{sourceLabel}}；生产环境及未知环境仍由原生安全策略拒绝写入。</p><label><input v-model="acknowledged" type="checkbox"/>我已核对当前页的数据源与事务</label><button :disabled="!acknowledged||db.busy" @click="confirmTransaction">确认</button><button @click="pendingTransaction=null">取消</button></div>
   <div v-if="db.document.tableData" class="actions"><strong>{{sourceLabel}} · {{db.document.tableData.name}}</strong><button type="button" :disabled="!db.document.connId" @click="locateTable">在对象树显示</button></div>
   <TableDataEditor v-if="db.document.tableData"/>
-  <SqlEditor v-else :key="db.activeDocument" v-show="!resultMaximized" :model-value="db.sql" :disabled="db.document.busy||db.confirmOpen||db.document.closing||db.document.closeFailed||db.document.transaction==='unknown'" :objects="db.schema.map(item=>item.name)" :columns="columns" :catalog="db.completionCatalog" :source-label="sourceLabel" @update:model-value="db.sql=$event" @run="run"/>
-  <div v-show="!resultMaximized" class="actions"><button :disabled="!db.document.queryId||db.document.cancelState==='requesting'||db.document.cancelState==='requested'" @click="db.cancelQuery()">{{db.document.cancelState==='requested'?'已请求取消':db.document.cancelState==='requesting'?'请求中…':'取消查询'}}</button><button :disabled="db.busy||!db.sql.trim()||config?.kind!=='mysql'" @click="db.explainCurrentSql()">EXPLAIN SELECT</button><button :disabled="!db.document.raw&&!db.document.error" @click="db.clearResult()">清空结果</button><button :aria-pressed="historyOpen" @click="historyOpen=!historyOpen">查询历史</button><span>{{riskLabel(db.risk)}} · {{productionLabel(db.verdict)}}</span></div>
+  <SqlEditor v-else :key="db.activeDocument" v-show="!resultMaximized" :model-value="db.sql" :disabled="db.document.busy||db.confirmOpen||!!parameterReview||db.document.closing||db.document.closeFailed||db.document.transaction==='unknown'" :objects="db.schema.map(item=>item.name)" :columns="columns" :catalog="db.completionCatalog" :source-label="sourceLabel" @update:model-value="db.sql=$event" @run="run"/>
+  <section v-if="parameterReview" class="confirmation bound-review" aria-label="SQL 参数审阅">
+    <strong>参数化只读查询 · {{sourceLabel}}</strong>
+    <p>只读单语句、空闲原生会话。SQLite / MySQL 使用 ?，PostgreSQL 使用 $1、$2…，必要时写明确类型转换（例如 $1::bigint）。参数数量由驱动核对，值不进入查询历史或 SQL 来源。</p>
+    <pre>{{parameterReview.text}}</pre>
+    <div class="bound-row" v-for="(row,index) in parameterReview.rows" :key="row.id">
+      <span>参数 {{index+1}}</span>
+      <select v-model="row.kind" :aria-label="'参数 '+(index+1)+' 类型'" @change="row.value=row.kind==='bool'?'true':''"><option value="text">文本</option><option value="i64">64 位整数</option><option value="f64">浮点数</option><option value="bool">布尔值</option><option value="null">NULL</option></select>
+      <select v-if="row.kind==='bool'" v-model="row.value" :aria-label="'参数 '+(index+1)+' 值'"><option value="true">true</option><option value="false">false</option></select>
+      <input v-else-if="row.kind!=='null'" v-model="row.value" maxlength="16384" autocomplete="off" :aria-label="'参数 '+(index+1)+' 值'"/>
+      <span v-else>NULL（无值）</span>
+      <button :disabled="parameterReview.rows.length<=1" @click="parameterReview.rows.splice(index,1)" :aria-label="'删除参数 '+(index+1)">移除</button>
+    </div>
+    <p v-if="parameterError" role="alert">{{parameterError}}</p>
+    <div class="actions"><button :disabled="parameterReview.rows.length>=64" @click="addParameter">添加参数</button><button :disabled="db.busy" @click="submitParameters">确认绑定并执行</button><button @click="clearParameters">取消（清除参数值）</button></div>
+    <small>仅绑定基础标量；SQLite 不接受命名/显式编号参数；PostgreSQL 未支持的类型明确拒绝。查询本身返回的值属于结果数据，不会被自动隐藏。</small>
+  </section>
+  <div v-show="!resultMaximized" class="actions"><button :disabled="!db.document.queryId||db.document.cancelState==='requesting'||db.document.cancelState==='requested'" @click="db.cancelQuery()">{{db.document.cancelState==='requested'?'已请求取消':db.document.cancelState==='requesting'?'请求中…':'取消查询'}}</button><button :disabled="db.busy||!!parameterReview||!db.sql.trim()||config?.kind!=='mysql'" @click="db.explainCurrentSql()">EXPLAIN SELECT</button><button :disabled="!db.document.raw&&!db.document.error" @click="db.clearResult()">清空结果</button><button :aria-pressed="historyOpen" @click="historyOpen=!historyOpen">查询历史</button><span>{{riskLabel(db.risk)}} · {{productionLabel(db.verdict)}}</span></div>
   <div v-if="db.confirmOpen && !resultMaximized" class="confirmation"><strong>确认执行本数据源上的 SQL</strong><p>{{sourceLabel}}；允许写入不表示绕过生产保护。</p><pre>{{db.pendingSql}}</pre><button :disabled="db.busy" @click="db.confirmRun()">确认执行</button><button @click="db.cancelConfirm()">取消</button></div>
-  <section v-if="historyOpen && !resultMaximized" class="history"><label><input type="checkbox" :checked="db.rememberQueries" @change="db.setRememberQueries(($event.target as HTMLInputElement).checked)"/>仅在本次会话记录 SQL（最多 30 条，不落盘）</label><button @click="db.clearQueryHistory()">清空历史</button><button v-for="item in db.queryHistory" :key="item.id" :disabled="db.busy" :title="item.sql" @click="db.reuseHistory(item)">{{item.at}} · {{item.connection}} · {{item.sql.slice(0,120)}}</button></section>
+  <section v-if="historyOpen && !resultMaximized" class="history"><label><input type="checkbox" :checked="db.rememberQueries" @change="db.setRememberQueries(($event.target as HTMLInputElement).checked)"/>仅在本次会话记录 SQL（最多 30 条，不落盘）</label><button @click="db.clearQueryHistory()">清空历史</button><button v-for="item in db.queryHistory" :key="item.id" :disabled="db.busy" :title="item.sql" @click="db.reuseHistory(item)">{{item.at}} · {{item.connection}} · {{item.bound?'参数模板 · ':''}}{{item.sql.slice(0,120)}}</button></section>
   <p v-if="db.error && !resultMaximized" class="error" role="alert">{{db.error}}</p><p v-if="notice" role="status">{{notice}}</p>
   <DatabaseOutput v-if="!db.document.tableData" @maximize="resultMaximized=$event" @pin="openPinned"/>
   </template>
@@ -91,6 +137,8 @@ async function closeSession(){
 </section>
 </template>
 <style scoped>
+.bound-review{display:flex;flex-direction:column;gap:6px}.bound-row{display:grid;grid-template-columns:auto minmax(90px,120px) minmax(80px,1fr) auto;gap:6px;align-items:center}.bound-row input{min-width:0}.bound-review pre{white-space:pre-wrap;overflow-wrap:anywhere}
+
 .schema-detail{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto}.workspace-placeholder{overflow:auto}
 .database-workspace{display:flex;flex-direction:column;min-width:0;min-height:0;gap:7px;flex:1;overflow:auto;padding:8px;background:#fff;color:#293c50;font-size:12px}.documents{display:flex;overflow-x:auto;gap:4px;min-height:34px}.document-tab{display:flex;white-space:nowrap;border-bottom:2px solid transparent}.document-tab.active{border-bottom-color:#3477bc;background:#edf4fc}.document-tab button{border:0;background:transparent}.workspace-tabs{display:flex;gap:4px;align-items:center;border-bottom:1px solid #2a3546;min-height:34px}.workspace-tabs button{border:0;border-bottom:2px solid transparent;background:transparent;color:#8794a8;border-radius:0}.workspace-tabs button.active{border-bottom-color:#5aa9ff;color:#fff;background:#1d293b}.session,.actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px}.session strong{margin-right:auto}.source-note{font-size:11px;color:#65798c;margin:3px 0}.confirmation{padding:10px;border:1px solid #d7b56a;background:#fff8e8;border-radius:5px}.confirmation pre{max-height:140px;overflow:auto;white-space:pre-wrap}.confirmation label{margin-right:10px}.results{border:1px solid #d3deea;border-radius:6px;padding:7px}.grid{overflow:auto;max-height:440px;min-height:70px}table{border-collapse:collapse;width:max-content;min-width:100%;font:12px/1.6 ui-monospace,monospace}th,td{border:1px solid #e0e7ef;padding:5px 9px;max-width:420px;white-space:pre;overflow:hidden;text-overflow:ellipsis}th{position:sticky;top:0;background:#f2f6fb;text-align:left;z-index:1}th button{background:transparent;border:0;padding:0}.history{display:flex;flex-direction:column;gap:5px;background:#f4f8fc;padding:8px}.history button{text-align:left}.error{color:#982828;background:#fff0f0;padding:8px}.warning{color:#846222}button,input,select{font:inherit;border:1px solid #c5d3e2;border-radius:4px;padding:5px 8px;color:inherit;background:#fff}button{cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}p{overflow-wrap:anywhere}.workspace-placeholder{display:flex;flex-direction:column;gap:14px;min-height:330px;padding:28px 34px;background:#151c29;border:1px solid #2a3546;color:#d8dee9}.workspace-placeholder header{display:flex;justify-content:space-between;align-items:center;font-size:14px}.schema-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.schema-summary div{display:flex;flex-direction:column;gap:6px;padding:14px;background:#1b2636;border:1px solid #2a3546;border-radius:7px}.schema-summary b{font-size:18px;color:#a9d4ff}.schema-summary span{color:#8794a8}.assistant-workspace code{display:block;padding:12px;background:#101722;border:1px solid #2a3546;white-space:pre-wrap}.assistant-suggestions{display:flex;gap:8px;flex-wrap:wrap}
 .dbx-bottom{display:grid;grid-template-columns:1fr 1fr;min-height:150px;background:#151c29;border:1px solid #2a3546}.dbx-bottom-pane{min-width:0;overflow:auto;border-right:1px solid #2a3546}.dbx-bottom-pane:last-child{border-right:0}.dbx-bottom .pane-head{height:34px;padding:0 10px;color:#aebbd0;border-bottom:1px solid #2a3546}.dbx-bottom .small-btn{padding:4px 7px;background:transparent}.history-row,.dbx-bottom .list-row{display:flex;width:100%;justify-content:space-between;gap:10px;text-align:left;padding:8px 10px;border:0;border-bottom:1px solid #263143;border-radius:0;background:transparent;color:#bdc8d7;font-size:11px}.history-row:hover{background:#1d293b}.history-row span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bottom-empty{padding:20px 10px;color:#8794a8;font-size:11px}.muted{color:#8794a8}.status-dot{display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:#46d18d}.status-dot.off{background:#f4b860}
