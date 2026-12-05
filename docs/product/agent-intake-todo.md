@@ -398,3 +398,18 @@
 - [ ] DBUX-17 补项真实 GUI、宽窄窗口、读屏、键盘、内存、跨平台验收 NOT_RUN；新增 `tests/check-database-idea-dock.mjs` 对准确快照身份/移除/重复选择的合成断言，未运行。旧固定快照功能不重复实施。
 
 原有 TASKUX-08/09/10、DBUX-15、DLUX-06 剩余历史/平台范围、GITUX-02 及 PERF/OS 等旧专项未因本轮而关闭。本轮未运行编译、CI、自动化测试、构建、实际模型请求、文件写入验收或安装。不得用新增 UI、测试候选或提交数冒充正式验收。
+
+
+## 2026-12-05 · FCTX 剩余五类整改补齐
+
+固定分支 `ci/browseros-v2-final-20261127`。本段覆盖上述相同源码子项的旧状态，保留未完成的扩展范围与真实验收。并行提交按实际内容复核，不重复覆盖。
+
+- [x] FCTX-04（P1 / 中 / 高）：工作台重命名、删除使用自定义菜单确认表单；键盘、焦点、忙碌门禁及原生 owner 保持。[bd076da](https://github.com/code5m/browser-os/commit/bd076daba8a9ca64f5b31b4176518e67fcfe5d21)、[f938bfc](https://github.com/code5m/browser-os/commit/f938bfc586c5bd712ec65d203abfd1e8ceccdc42)。
+- [x] FCTX-09/11（P1 / 高 / 高）：剪切复用 move_path；复制接入 main-only copy_path，Linux/Windows 复用受限原生句柄、独占创建和目录暂存后不覆盖发布，支持二进制及普通文件/目录；单文件 64 MiB、目录累计 256 MiB / 10000 项 / 64 层，拒绝链接/reparse/特殊项；多选最多 50 项，批量粘贴/永久删除明确确认，拒绝同名、源目标重叠、父子重复和脏文档，逐项回执、失败即停，失败暂存可能保留供核对。[6ba05fc](https://github.com/code5m/browser-os/commit/6ba05fc2039dc821c58a7569593840f473b48f68)、[a2e637b](https://github.com/code5m/browser-os/commit/a2e637bf244a15894c6ce3be37dc94da7d949c0f)。
+- [x] FCTX-10（P1 / 中 / 高）：main-only file_properties 读取授权原生句柄元数据，文件大小、mtime、可用的创建时间、只读标志、Linux Unix 权限位/Windows 文件属性位；明确点击统计目录文件数、子目录数、逻辑字节数，最多 10000 项/64 层；失败不冒充完整总数，结果不是快照或有效 ACL。前端只展示真实返回值，关闭/切换代次失效。[c163605](https://github.com/code5m/browser-os/commit/c1636050ac9ed4d6a1648215085e7d3e4bc1a364)、[c90c6ce](https://github.com/code5m/browser-os/commit/c90c6ce68255fbbee27bc1292cf7bee965751b83)。
+- [x] FCTX-12（P1 / 中 / 高）：文件或目录 AI 助手接入既有统一模型配置；读取已保存文件文本或首层最多 100 项目录清单，文本上下文最多 12000 字符，用户明确勾选并发送；不自动发送或修改文件。[a2e637b](https://github.com/code5m/browser-os/commit/a2e637bf244a15894c6ce3be37dc94da7d949c0f)。
+- [x] FCTX-13（P1 / 中 / 高）：真实 pom.xml / Gradle 工程标记识别；平台 wrapper 优先，Maven package/test/clean/verify、Gradle build/test/tasks/clean；复制明确命令并打开实际项目终端，由用户手动执行，不自动下载依赖或执行项目脚本。[e9ccf60](https://github.com/code5m/browser-os/commit/e9ccf60959f853297c6f7d7704b112302e29311f)、[a2e637b](https://github.com/code5m/browser-os/commit/a2e637bf244a15894c6ce3be37dc94da7d949c0f)、[c90c6ce](https://github.com/code5m/browser-os/commit/c90c6ce68255fbbee27bc1292cf7bee965751b83)。
+- [x] FCTX-07：分支入口实际进入 Git Log 并打开分支操作菜单，文件/目录历史范围及路径语义核对；不自动扩大范围或执行 checkout。[e9ccf60](https://github.com/code5m/browser-os/commit/e9ccf60959f853297c6f7d7704b112302e29311f)。
+- [ ] FCTX-09/10/11 扩展：超预算大文件/目录、系统文件剪贴板互通、跨卷移动回退、复制时间戳/ACL 保留、属性编辑、macOS 安全适配器未实现；非用户本次明确的只读属性/工作台联动交付。
+- [ ] FCTX-12/13 扩展：AI 编辑提案/Diff 应用和独立 IDE 构建任务运行、输出、取消仍未接入；当前真实能力为只读 AI 助手和终端联动，不能标记为自动执行。
+- [ ] FCTX-08/15 与全部上述源码真实验收、独立复核：NOT_RUN / GUI_PENDING。已补 native 复制/属性与前端批量计划、构建命令测试候选但未执行。未编译、未启动 CI、未打包、未安装。浏览器原生 WebView 侧 Dock 保留现有菜单，不增加覆盖网页的浮层。
