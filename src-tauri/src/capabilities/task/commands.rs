@@ -124,7 +124,7 @@ pub fn task_list(app: AppHandle, webview: Webview) -> Result<TaskListView, Strin
         tasks: list,
         runs,
         history_error,
-        active_runs: crate::scheduler::active_task_runs(&app),
+        active_runs: crate::scheduler::active_task_runs(&app)?,
     })
 }
 

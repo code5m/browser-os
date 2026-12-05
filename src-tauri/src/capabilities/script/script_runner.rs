@@ -1262,6 +1262,23 @@ pub(crate) fn start_run_owned(
     app: Option<AppHandle>,
     records_file: Option<PathBuf>,
 ) -> Result<StartedRun, RunError> {
+    start_run_owned_with_admission(table, meta, script_abs_path, values, roots, home_dir, app, records_file, None, || Ok(()))
+}
+
+/// The native owner reserves a run ID and writes its exact durable fence
+/// inside the existing runner's admission window, before external spawn.
+pub(crate) fn start_run_owned_with_admission(
+    table: &Arc<ScriptProcessTable>,
+    meta: &ScriptMeta,
+    script_abs_path: &Path,
+    values: &HashMap<String, String>,
+    roots: &[PathBuf],
+    home_dir: &Path,
+    app: Option<AppHandle>,
+    records_file: Option<PathBuf>,
+    owned_id: Option<uuid::Uuid>,
+    before_spawn: impl FnOnce() -> Result<(), RunError>,
+) -> Result<StartedRun, RunError> {
     let argv = build_argv(
         meta.interpreter,
         script_abs_path,
@@ -1286,8 +1303,8 @@ pub(crate) fn start_run_owned(
         home_dir,
         app,
         records_file,
-        None,
-        || Ok(()),
+        owned_id,
+        before_spawn,
     )
 }
 

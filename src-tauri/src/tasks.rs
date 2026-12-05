@@ -460,6 +460,76 @@ pub fn task_runs_file(app: &tauri::AppHandle) -> PathBuf {
     crate::workspace::data_dir(app).join("task-runs.json")
 }
 
+/// Private owner metadata only: no command, parameter values, output, paths
+/// or credentials. A durable entry is a fence, NOT proof that spawn happened.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TaskAdmission {
+    pub task_id: String,
+    pub target_id: String,
+    pub run_id: String,
+    pub trigger: crate::domain::TaskRunTrigger,
+    pub scheduled_at: DateTime<Utc>,
+    pub attempt: u32,
+    pub admitted_at: DateTime<Utc>,
+}
+pub(crate) fn task_admissions_file(app: &tauri::AppHandle) -> PathBuf {
+    crate::workspace::data_dir(app).join("task-admissions.json")
+}
+fn validate_admissions(rows: &[TaskAdmission]) -> Result<(), String> {
+    use std::collections::HashSet;
+    let (mut task_ids, mut target_ids, mut run_ids) = (HashSet::new(),HashSet::new(),HashSet::new());
+    if rows.len() > crate::domain::SCHED_MAX_TASKS ||
+        rows.iter().any(|row| {
+            row.task_id.is_empty() || row.task_id.len()>128 ||
+            row.target_id.is_empty() || row.target_id.len()>128 ||
+            row.run_id.strip_prefix("run-").and_then(|id|uuid::Uuid::parse_str(id).ok()).is_none_or(|id|id.get_version_num()!=4) ||
+            row.attempt==0 || row.attempt>SCHED_MAX_ATTEMPTS ||
+            !task_ids.insert(&row.task_id) || !target_ids.insert(&row.target_id) || !run_ids.insert(&row.run_id)
+        }) {
+        return Err("TASK_ADMISSION_STORE_INVALID".into());
+    }
+    Ok(())
+}
+pub(crate) fn load_task_admissions(path: &Path) -> Result<Vec<TaskAdmission>, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if !meta.is_file() || meta.len()>512*1024 => return Err("TASK_ADMISSION_STORE_INVALID".into()),
+        Ok(_) => {},
+        Err(error) if error.kind()==std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err("TASK_ADMISSION_STORE_UNAVAILABLE".into()),
+    }
+    let rows: Vec<TaskAdmission> = crate::workspace::load_json_list_at(path,"任务准入记录")
+        .map_err(|_|"TASK_ADMISSION_STORE_UNAVAILABLE".to_string())?;
+    validate_admissions(&rows)?;
+    Ok(rows)
+}
+fn save_task_admissions(path: &Path, rows: &[TaskAdmission]) -> Result<(), String> {
+    validate_admissions(rows)?;
+    let json=serde_json::to_string(rows).map_err(|_|"TASK_ADMISSION_STORE_INVALID")?;
+    crate::session::atomic_write(path,&json).map_err(|_|"TASK_ADMISSION_STORE_UNAVAILABLE")?;
+    if load_task_admissions(path)?!=rows { return Err("TASK_ADMISSION_PUBLICATION_UNCONFIRMED".into()); }
+    Ok(())
+}
+/// All calls hold task_store_lock. The runner calls this only after local
+/// validation/reservation and immediately before external process spawn.
+pub(crate) fn admit_task_run(path: &Path, row: TaskAdmission) -> Result<(), String> {
+    let mut rows=load_task_admissions(path)?;
+    if rows.iter().any(|old|old.task_id==row.task_id||old.target_id==row.target_id||old.run_id==row.run_id) {
+        return Err("TASK_ADMISSION_UNRESOLVED".into());
+    }
+    rows.push(row);
+    save_task_admissions(path,&rows)
+}
+/// Retire only the exact durable identity after a real terminal receipt has
+/// reached task history. An unrelated run can never erase an older fence.
+pub(crate) fn retire_task_admission(path: &Path, task_id: &str, run_id: &str) -> Result<(), String> {
+    let mut rows=load_task_admissions(path)?;
+    let before=rows.len();
+    rows.retain(|row|row.task_id!=task_id||row.run_id!=run_id);
+    if before==rows.len(){return Ok(());}
+    save_task_admissions(path,&rows)
+}
+
 /// 任务列表落盘（原子写：tmp + rename）。
 pub fn save_tasks_at(path: &Path, list: &[TaskDef]) -> Result<(), String> {
     let content =

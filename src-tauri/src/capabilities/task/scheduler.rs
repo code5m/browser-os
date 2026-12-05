@@ -43,6 +43,7 @@ const STOP_POLL_MS: u64 = 50;
 const SKIP_STOPPING: &str = "stopping";
 static TASK_STORE_ERROR_REPORTED: AtomicBool = AtomicBool::new(false);
 static TASK_HISTORY_ERROR_REPORTED: AtomicBool = AtomicBool::new(false);
+static TASK_ADMISSION_ERROR_REPORTED: AtomicBool = AtomicBool::new(false);
 
 // ----------------------------- 时钟（契约 §4.1） -----------------------------
 
@@ -392,6 +393,19 @@ fn tick(app: &AppHandle, now: DateTime<Utc>, retries: &mut Vec<PendingRetry>) {
         }
     }
 
+    // A corrupt/unavailable admission ledger fails closed; do not advance
+    // any more scheduled watermarks or dispatch manual/automatic retries.
+    let admissions = match recover_admissions(app) {
+        Ok(rows) => { TASK_ADMISSION_ERROR_REPORTED.store(false, Ordering::Release); rows }
+        Err(_) => {
+            if !TASK_ADMISSION_ERROR_REPORTED.swap(true, Ordering::AcqRel) {
+                eprintln!("[scheduler] TASK_ADMISSION_STORE_UNAVAILABLE: scheduling paused");
+            }
+            if dirty { let _ = tasks::save_tasks_at(&path,&list); }
+            return;
+        }
+    };
+
     // 2) 到期的重试。Recheck revision and the actual dispatch time.
     let mut deferred: Vec<PendingRetry> = Vec::new();
     for retry in retries.drain(..) {
@@ -403,6 +417,7 @@ fn tick(app: &AppHandle, now: DateTime<Utc>, retries: &mut Vec<PendingRetry>) {
             deferred.push(retry);
             continue;
         }
+        if blocked_by_admission(&admissions, task) { continue; }
         if is_occupied(&task.id) {
             record_skip(app, &task.id, tasks::SKIP_REENTRANT);
             continue;
@@ -432,7 +447,7 @@ fn tick(app: &AppHandle, now: DateTime<Utc>, retries: &mut Vec<PendingRetry>) {
     for index in 0..list.len() {
         let mut owned_task = list[index].clone();
         let task = &mut owned_task;
-        if !task.enabled {
+        if !task.enabled || blocked_by_admission(&admissions, task) {
             continue;
         }
         let anchor = task.last_fired_at.unwrap_or(task.created_at);
@@ -536,6 +551,52 @@ fn tick(app: &AppHandle, now: DateTime<Utc>, retries: &mut Vec<PendingRetry>) {
     }
 }
 
+fn blocked_by_admission(rows: &[tasks::TaskAdmission], task: &TaskDef) -> bool {
+    rows.iter().any(|row|row.task_id==task.id||row.target_id==task.target_id)
+}
+fn receipt_matches(row: &tasks::TaskAdmission, record: &TaskRunRecord) -> bool {
+    record.task_id==row.task_id && record.run_id==row.run_id && record.trigger==row.trigger
+        && record.scheduled_at==row.scheduled_at && record.attempt==row.attempt
+        && record.status.is_terminal() && record.finished_at.is_some_and(|end|end>=record.started_at)
+}
+fn recover_admissions(app: &AppHandle) -> Result<Vec<tasks::TaskAdmission>,String> {
+    let path=tasks::task_admissions_file(app);
+    let rows=tasks::load_task_admissions(&path)?;
+    let orphaned:Vec<_>=rows.iter().filter(|row|!is_occupied(&row.task_id)).collect();
+    if orphaned.is_empty(){return Ok(rows);}
+    // No per-second scanning of the bounded but potentially large script output
+    // history. Missing/ambiguous data never means that a run did not happen.
+    static LAST_RECOVERY: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+    let mut previous=LAST_RECOVERY.get_or_init(||Mutex::new(None)).lock().unwrap_or_else(|p|p.into_inner());
+    if previous.as_ref().is_some_and(|time|time.elapsed()<Duration::from_secs(30)){return Ok(rows);}
+    *previous=Some(Instant::now());drop(previous);
+    let task_history=tasks::load_task_runs_at(&tasks::task_runs_file(app))?;
+    // This is the existing runner's terminal receipt store. No output or raw
+    // driver errors are copied into the task ledger.
+    let script_history=crate::script_runner::load_run_records(&crate::workspace::script_runs_file(app));
+    for row in orphaned {
+        let recorded=task_history.iter().filter(|record|record.run_id==row.run_id).collect::<Vec<_>>();
+        if recorded.len()==1 && receipt_matches(row,recorded[0]){
+            tasks::retire_task_admission(&path,&row.task_id,&row.run_id)?;
+            continue;
+        }
+        if !recorded.is_empty(){continue;}
+        let mut matches=script_history.iter().filter(|record|record.run_id==row.run_id);
+        let Some(receipt)=matches.next() else {continue;};
+        if matches.next().is_some() || receipt.script_id!=row.target_id || !receipt.status.is_terminal()
+            || receipt.finished_at<receipt.started_at { continue; }
+        let record=TaskRunRecord{task_id:row.task_id.clone(),run_id:row.run_id.clone(),
+            trigger:row.trigger,scheduled_at:row.scheduled_at,attempt:row.attempt,
+            started_at:receipt.started_at,finished_at:Some(receipt.finished_at),status:receipt.status,
+            exit_code:receipt.exit_code,error_code:if receipt.error.is_some(){Some("TASK_RUN_ERROR".into())}else{None}};
+        tasks::append_task_run(&tasks::task_runs_file(app),&record)?;
+        tasks::retire_task_admission(&path,&row.task_id,&row.run_id)?;
+        // Recovered receipts are history only. Never reconstruct an automatic
+        // retry chain from the previous process's task configuration.
+    }
+    tasks::load_task_admissions(&path)
+}
+
 fn is_occupied(task_id: &str) -> bool {
     in_flight()
         .lock()
@@ -633,6 +694,12 @@ fn reap_finished(
             }
             continue;
         }
+        if tasks::retire_task_admission(&tasks::task_admissions_file(app),&task_id,&flight.run_id).is_err(){
+            if !TASK_ADMISSION_ERROR_REPORTED.swap(true,Ordering::AcqRel){
+                eprintln!("[scheduler] TASK_ADMISSION_RETIRE_UNCONFIRMED: terminal receipt retained");
+            }
+            continue;
+        }
         TASK_HISTORY_ERROR_REPORTED.store(false, Ordering::Release);
         let mut guard = in_flight().lock().unwrap_or_else(|p| p.into_inner());
         if guard
@@ -717,6 +784,19 @@ fn fire(
     if stop_requested(app) {
         return FireOutcome::Skipped(SKIP_STOPPING);
     }
+    let admission_path=tasks::task_admissions_file(app);
+    let admissions=match tasks::load_task_admissions(&admission_path){
+        Ok(rows)=>rows,
+        Err(_)=>return FireOutcome::Skipped("TASK_ADMISSION_STORE_UNAVAILABLE"),
+    };
+    if blocked_by_admission(&admissions,task){return FireOutcome::Skipped("TASK_ADMISSION_UNRESOLVED");}
+    let run_uuid=uuid::Uuid::new_v4();
+    let admission=tasks::TaskAdmission{task_id:task.id.clone(),target_id:task.target_id.clone(),
+        run_id:format!("run-{run_uuid}"),trigger,scheduled_at:slot,attempt,admitted_at:SystemClock.now_utc()};
+    let before_spawn=||{
+        if stop_requested(app){return Err(RunError::AdmissionRejected("TASK_STOPPING".into()));}
+        tasks::admit_task_run(&admission_path,admission.clone()).map_err(RunError::AdmissionRejected)
+    };
     let roots = crate::workspace::allowed_roots(app);
     let home = match app.path().home_dir() {
         Ok(h) => h,
@@ -752,7 +832,7 @@ fn fire(
             if task.timeout_secs > 0 {
                 meta.timeout_secs = task.timeout_secs;
             }
-            crate::script_runner::start_run_owned(
+            crate::script_runner::start_run_owned_with_admission(
                 &table,
                 &meta,
                 &body,
@@ -761,6 +841,8 @@ fn fire(
                 &home,
                 Some(app.clone()),
                 records,
+                Some(run_uuid),
+                before_spawn,
             )
         }
         crate::domain::TaskKind::Command => {
@@ -791,8 +873,8 @@ fn fire(
                 &home,
                 Some(app.clone()),
                 records,
-                None,
-                || Ok(()),
+                Some(run_uuid),
+                before_spawn,
             )
         }
     };
@@ -807,6 +889,14 @@ fn fire(
             FireOutcome::Started(run_id)
         }
         Err(e) => {
+            // If publication was attempted and we cannot exclude a durable
+            // fence, retain it. Never auto-retry an uncertain dispatch.
+            match tasks::load_task_admissions(&admission_path){
+                Ok(rows) if rows.iter().any(|row|row.run_id==admission.run_id)=>return FireOutcome::Skipped("TASK_ADMISSION_UNRESOLVED"),
+                Err(_)=>return FireOutcome::Skipped("TASK_ADMISSION_STORE_UNAVAILABLE"),
+                _=>{}
+            }
+            if matches!(&e,RunError::AdmissionRejected(_)){return FireOutcome::Skipped("TASK_ADMISSION_REJECTED");}
             let code = e.code();
             match e {
                 RunError::AlreadyRunning { .. } => {
@@ -848,12 +938,15 @@ pub fn fire_now(app: &AppHandle, id: &str) -> Result<RunSnapshot, String> {
     if is_occupied(id) {
         return Err(tasks::TASK_ALREADY_RUNNING.to_string());
     }
+    let admissions=recover_admissions(app)?;
+    if blocked_by_admission(&admissions,&task){return Err("TASK_ADMISSION_UNRESOLVED".into());}
     let now = SystemClock.now_utc();
     match fire(app, &task, now, TaskRunTrigger::Manual, 1) {
         FireOutcome::Started(run_id) => in_flight().lock().unwrap_or_else(|p| p.into_inner())
             .get(id).filter(|flight| flight.run_id == run_id)
             .map(|flight| flight.supervisor.snapshot())
             .ok_or_else(|| "UNKNOWN_RUN".to_string()),
+        FireOutcome::Skipped(reason) if reason.starts_with("TASK_ADMISSION_") => Err(reason.to_string()),
         FireOutcome::Skipped(_) => Err(tasks::TASK_ALREADY_RUNNING.to_string()),
         FireOutcome::Reject(code) | FireOutcome::Retryable(code) => Err(code.to_string()),
     }
@@ -874,10 +967,10 @@ pub struct ActiveTaskRun {
 
 /// Called under the existing task-store lock. No new process, command or timer.
 /// A missing process snapshot is unknown, not evidence of a running process.
-pub fn active_task_runs(app: &AppHandle) -> Vec<ActiveTaskRun> {
+pub fn active_task_runs(app: &AppHandle) -> Result<Vec<ActiveTaskRun>,String> {
     let entries: Vec<_> = in_flight().lock().unwrap_or_else(|p| p.into_inner())
         .iter().map(|(id, flight)| (id.clone(), flight.clone())).collect();
-    let _ = app;
+    let admissions=tasks::load_task_admissions(&tasks::task_admissions_file(app))?;
     let mut rows: Vec<_> = entries.into_iter().map(|(task_id, flight)| {
         let snapshot = Some(flight.supervisor.snapshot());
         let state = if flight.receipt.is_some() || snapshot.as_ref().is_some_and(|s| s.status.is_terminal()) {
@@ -899,8 +992,13 @@ pub fn active_task_runs(app: &AppHandle) -> Vec<ActiveTaskRun> {
             cancel_available: state == "running",
         }
     }).collect();
+    for row in admissions {
+        if rows.iter().any(|active|active.run_id==row.run_id){continue;}
+        rows.push(ActiveTaskRun{task_id:row.task_id,run_id:row.run_id,trigger:row.trigger,
+            scheduled_at:row.scheduled_at,attempt:row.attempt,started_at:None,state:"unknown",cancel_available:false});
+    }
     rows.sort_by(|a,b| b.scheduled_at.cmp(&a.scheduled_at).then_with(|| a.task_id.cmp(&b.task_id)));
-    rows
+    Ok(rows)
 }
 
 /// `task_remove` 前的收口：取消该任务的在飞运行（契约 §5.4）。
