@@ -12,7 +12,7 @@ const db=useDatabaseStore();
 const workspaceTab=ref<'query'|'schema'|'assistant'|'pinned'>('query');
 const selectedPin=ref('');
 function openPinned(id:string){selectedPin.value=id;workspaceTab.value='pinned';}
-function returnPinned(id:string){const result=db.openPinnedOrigin(id);if(result==='missing'){notice.value='原查询页或数据源已关闭；固定结果仍是独立快照。';return;}workspaceTab.value='query';void nextTick(()=>{notice.value=result==='exact'?'已回到原始结果。':'已回到原查询页；原结果已被替换或正在执行，不会重跑 SQL。';});}
+function returnPinned(id:string){const result=db.openPinnedOrigin(id);if(result==='missing'){db.pinNotice='原查询页或数据源已关闭；固定结果仍是独立快照。';return;}workspaceTab.value='query';void nextTick(()=>{notice.value=result==='exact'?'已回到原始结果。':'已回到原查询页；原结果已被替换或正在执行，不会重跑 SQL。';});}
 function locateTable(event:MouseEvent){const doc=db.document;if(doc.connId&&doc.tableData)emit('locate-object',{connId:doc.connId,name:doc.tableData.name,documentId:doc.id,origin:event.currentTarget as HTMLElement});}
 const detailLabels={columns:'字段',indexes:'索引',foreign_keys:'外键',ddl:'DDL'};
 const historyOpen=ref(false);

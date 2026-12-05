@@ -422,7 +422,7 @@ async function locateTableObject(request:{connId:string;name:string;documentId:s
   locateNotice.value='已定位 '+request.name+'（当前数据源）。未切换查询或执行 SQL；Esc 可返回并恢复搜索。';
   await nextTick();
   if(db.activeId!==request.connId||db.activeDocument!==request.documentId)return;
-  const tree=workspaceHost.value?.querySelector<HTMLElement>('[data-connection-tree="'+CSS.escape(request.connId)+'"]');
+  const tree=workspaceHost.value&&Array.from(workspaceHost.value.querySelectorAll<HTMLElement>('[data-connection-tree]')).find(item=>item.dataset.connectionTree===request.connId);
   const target=tree&&Array.from(tree.querySelectorAll<HTMLElement>('[data-object-key]')).find(item=>item.dataset.objectKey===key);
   if(target){target.scrollIntoView({block:'nearest'});target.focus();}
   else locateNotice.value='未找到可见对象节点；请核对资源树。';

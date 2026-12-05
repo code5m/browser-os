@@ -15,7 +15,7 @@ const NAMES = ['info','pane','branchTarget','stashTarget','worktreeTarget','revi
   'logSelection','message','pr','prText','resolution','notice','commits','stashes',
   'worktrees','blame','selectedLines','selected','activeFile','patch','file',
   'conflict','remote','prDetail','offset','error','preview','acknowledged',
-  'writeBusy','refresh','prepare','confirm','selectRepo','inspectFile','loadLog','loadComparison','compareLeft','compareRight','compareFiles','compareReceipt','comparePatch','fileHistoryContext','search','author','dateFilter','branchWidgetOpen','toggleBranchWidget'];
+  'writeBusy','refresh','prepare','confirm','selectRepo','inspectFile','loadLog','loadComparison','compareLeft','compareRight','compareFiles','compareReceipt','comparePatch','fileHistoryContext','search','author','dateFilter','branchWidgetOpen','toggleBranchWidget','selectPane','openFile','selectCommit','staged','commitFilePath','selectedParent'];
 const flush = async () => { for (let i=0;i<8;i++) { await Promise.resolve(); await nextTick(); } };
 const status = id => ({root:'/fixture/'+id,branch:'main-'+id,state:'Clean',files:[],branches:[['main-'+id,'HEAD',''] ]});
 
@@ -164,6 +164,33 @@ export async function checkGitStudioSourceIsolation({sourceText=readFileSync(SOU
     vm.pane='changes';vm.toggleBranchWidget();eq(vm.pane,'changes','opening branch menu does not navigate');
     eq(vm.branchWidgetOpen,true,'branch menu remains visible in changes');
   }finally{await interaction.dispose();}
+  const resume=await mountSource(sourceText);
+  try{
+    const {vm,fixture}=resume;
+    const oid='c'.repeat(40),parent='d'.repeat(40);
+    fixture.readOverride=(source,input)=>{
+      if(input.action==='status')return {...status(source.repo_id),files:[{path:'work.txt',staged:true,unstaged:true}]};
+      if(input.action==='log')return {commits:[{oid,parents:[parent],summary:'fixture commit'}],has_more:false};
+      if(input.action==='commit_files')return {files:[{path:'past.txt',status:'M'}],selected_parent:parent};
+      if(input.action==='commit_file_diff'||input.action==='diff')return {patch:'fixture patch'};
+      if(input.action==='commit_file_content')return {content:'historical'};
+      if(input.action==='file')return {worktree:'working',index:'indexed'};
+      return null;
+    };
+    await vm.refresh();vm.selected=['work.txt'];vm.message='draft commit';await vm.openFile('work.txt',true);
+    await vm.selectPane('log');vm.search='text:fixture';await vm.loadLog(0);await vm.selectCommit(oid);
+    eq(vm.commitFilePath,'past.txt','original history detail loaded');
+    await vm.selectPane('changes');
+    eq(vm.activeFile,'work.txt','changes returns to exact file');
+    eq(vm.staged,true,'changes returns to exact index scope');
+    eq(vm.selected,['work.txt'],'checked commit selection preserved');
+    eq(vm.message,'draft commit','commit draft preserved');
+    await vm.selectPane('log');
+    eq(vm.search,'text:fixture','history filter restored');
+    eq(vm.logSelection,oid,'history commit restored from fresh list');
+    eq(vm.commitFilePath,'past.txt','history file restored from fresh changed files');
+    fixture.git.repoId='B';await flush();eq(vm.logSelection,'','repository replacement clears previous history position');
+  }finally{await resume.dispose();}
   return {assertions,scope:'real Vue SFC setup and watchers; native IO fixtures; no browser/GUI or real Git writes'};
 }
 
