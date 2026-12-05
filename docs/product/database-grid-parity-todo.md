@@ -343,3 +343,8 @@
 3. 两个同名表/查询页切换，旧选区、菜单、异步复制/导入回执不得串页；切到固定结果或对照页、返回原页后检查滚动/焦点，列宽、最大化/缩窄、冻结表头与行号实际可用。
 4. 隔离的可写事务表：对准确矩形粘贴合法 TSV 和 JSON null，再尝试错误尺寸、只读/生成/二进制列、待删除行、超过预算以及切批/切源；非法操作不得局部更新草稿。合法修改只进入草稿，原 DML 预览和明确提交/回滚仍生效；禁止对生产库验证写入。
 5. Linux/Windows/macOS 可用平台分别检查真实键鼠/主题/缩放/窄窗、原生连接适配边界、实际已读范围、回执与图标安装版；如驱动/连接不可用标记 BLOCKED，不得填写 PASS。回归候选命令 `npm run check:database-idea-dock` 尚未执行。
+
+## 2026-12-05 21:40 北京 · 单元格菜单退出后的 Tab 顺序（dot）
+
+- [ ] **DBUX-03 补验收 · P1 建议 · 键盘交互 / 无障碍 · 重要性中 · 难度低。** 最新[数据库 TODO](#独立实机验收清单全部-not_run隔离测试库)已覆盖菜单与 Esc；本项只区分退出后的下一站，不重做矩形选区、菜单或键位映射。[IDEA Cells](https://www.jetbrains.com/help/idea/cells.html)与 [DBX Data Grid](https://dbxio.com/en/docs/data-grid)用于核对网格操作入口，不推断竞品的 Tab 行为。[WAI 菜单键盘规范](https://www.w3.org/WAI/ARIA/apg/patterns/menubar/#keyboard-interaction)区分 Tab / Shift+Tab 离开菜单与 Esc 回到触发对象。BrowserOS [共用菜单](https://github.com/code5m/browser-os/blob/fa8c63325b6a271a7251e7d9851ad12e1673aaab/src/capabilities/database/ui/GridCellMenu.vue#L14-L24)对三者执行同一个关闭并回焦动作；[网格回焦](https://github.com/code5m/browser-os/blob/fa8c63325b6a271a7251e7d9851ad12e1673aaab/src/capabilities/database/ui/useGridSurface.ts)在原格不再挂载时回到同一网格容器。源码上，Tab 的正向和逆向离开没有得到区分。
+  - **验收（NOT_RUN）：** 在查询结果和可写表各以 Shift+F10 打开同一矩形选区内的单元格菜单，验证方向键只在菜单内移动；Esc 关闭并回到原格，Tab 或 Shift+Tab 一次关闭并按正常页面顺序前进或后退到可见控件，不落到 body，也不顺便执行菜单项。另测滚动导致原行卸载、切换查询页、只读结果和窄窗；只在同一活动网格回焦，不抢走外部控件焦点，不改变选区、草稿和事务。执行／独立复核待定。
