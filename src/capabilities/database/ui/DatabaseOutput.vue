@@ -44,6 +44,10 @@ const valueText=ref<HTMLTextAreaElement|null>(null);
 let valueOrigin:HTMLElement|null=null;
 const sourceOpen=ref(false);
 const notice=ref('');
+let copyGeneration=0;
+let outputGeneration=0;
+let outputDisposed=false;
+const copyBusy=ref(false);
 const outputHost=ref<HTMLElement|null>(null);
 const raw=computed(()=>db.document.raw);
 const view=computed(()=>raw.value?buildResultView(raw.value):null);
@@ -94,6 +98,7 @@ const textPreview=computed(()=>{
   }catch(error){return '无法生成文本预览：'+String(error);}
 });
 watch(()=>[db.activeDocument,raw.value],()=>{
+  ++outputGeneration;++copyGeneration;copyBusy.value=false;
   page.value=0;filter.value='';filterColumn.value=-1;sortOrder.value=[];columnLayout.value=readColumnLayout(layoutScope.value,view.value?.columns.length||0);selectedRows.value=new Set();expandedResultRows.value=new Set();exportScope.value='matched';includeHidden.value=false;valueEditor.value=null;valueOrigin=null;sourceOpen.value=false;notice.value='';recordIndex.value=null;
   if(raw.value){resultOpen.value=true;saveResultDock();}
 },{immediate:true});
@@ -103,8 +108,13 @@ watch([pageSize,effectivePageSize],()=>{page.value=0;});
 function saveResultDock(){
   writeDock({...readDock(),output:resultHeight.value,resultOpen:resultOpen.value,resultMaximized:resultMaximized.value});
 }
+function toggleSqlSource(){
+  if(!resultOpen.value){resultOpen.value=true;sourceOpen.value=true;saveResultDock();return;}
+  sourceOpen.value=!sourceOpen.value;
+}
 function toggleResults(){
   resultOpen.value=!resultOpen.value;
+  if(!resultOpen.value)sourceOpen.value=false;
   if(!resultOpen.value && resultMaximized.value){resultMaximized.value=false;emit('maximize',false);}
   saveResultDock();
 }
@@ -153,7 +163,14 @@ async function locateColumn(index:number){
 function exportText(){
   const v=view.value;
   if(!v)return '';
-  assertLosslessQueryExport(raw.value?.rows ?? []);
+  // Validate the exact raw row/column projection before decoding binary placeholders.
+  const nativeRows=raw.value?.rows??[];
+  const projected=exportSourceRows.value.map(row=>{
+    const index=rowIndices.value.get(row);
+    if(index===undefined||!Array.isArray(nativeRows[index]))throw new Error('结果范围已变化，请重新选择');
+    return exportIndices.value.map(column=>nativeRows[index][column]);
+  });
+  assertLosslessQueryExport(projected);
   const scope=projectResultExport(v.columns,exportSourceRows.value,exportIndices.value);
   if(exportScope.value==='selected'&&!scope.rows.length)throw new Error('请先勾选要导出的行');
   if(exportFormat.value==='markdown')return markdownResult(scope.columns,scope.rows);
@@ -161,8 +178,14 @@ function exportText(){
   return exportRows(scope.columns,scope.rows,exportFormat.value);
 }
 async function copyData(){
-  try{await navigator.clipboard.writeText(exportText());notice.value='已复制所选范围（仅已读取数据）';}
-  catch(error){notice.value='复制失败：'+String(error);}
+  if(copyBusy.value)return;
+  const generation=outputGeneration,request=++copyGeneration,owner=db.activeDocument,result=raw.value;
+  const owns=()=>!outputDisposed&&generation===outputGeneration&&request===copyGeneration&&owner===db.activeDocument&&result===raw.value;
+  const summary=exportSourceRows.value.length+' 行 × '+exportIndices.value.length+' 列 · '+exportFormat.value.toUpperCase();
+  copyBusy.value=true;
+  try{const text=exportText();await navigator.clipboard.writeText(text);if(owns())notice.value='已复制本次请求的范围：'+summary+'（仅已读取数据）';}
+  catch(error){if(owns())notice.value='复制失败：'+String(error);}
+  finally{if(owns())copyBusy.value=false;}
 }
 function downloadData(){
   try{
@@ -174,7 +197,8 @@ function downloadData(){
     link.href=url;link.download='browseros-result-'+new Date().toISOString().slice(0,10)+'.'+ext;
     link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
-    notice.value='已导出所选范围（不会查询更多数据）';
+    ++copyGeneration;copyBusy.value=false;
+    notice.value='已向 WebView 发起 '+link.download+' 的下载请求；实际文件是否保存尚未确认，不会查询更多数据。';
   }catch(error){notice.value='导出失败：'+String(error);}
 }
 function openCell(name:string,value:unknown,origin?:Event){
@@ -185,22 +209,26 @@ function openCell(name:string,value:unknown,origin?:Event){
 function closeCell(){const target=valueOrigin;valueEditor.value=null;valueOrigin=null;void nextTick(()=>{if(target?.isConnected)target.focus();});}
 function resultCellKey(event:KeyboardEvent,name:string,value:unknown){if(moveGridFocus(event))return;if(event.target===event.currentTarget&&event.key==='Enter'&&!event.isComposing){event.preventDefault();event.stopPropagation();openCell(name,value,event);}}
 onMounted(()=>emit('maximize',resultMaximized.value));
-onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
+onBeforeUnmount(()=>{outputDisposed=true;++outputGeneration;++copyGeneration;clearOutputDrag();emit('maximize',false);});
 </script>
 
 <template>
 <div ref="outputHost" class="db-result-dock" :class="{'is-collapsed':!resultOpen,'is-maximized':resultMaximized}" :style="{'--db-result-height':resultHeight+'px'}">
-  <div v-if="resultOpen&&!resultMaximized" class="db-output-splitter" role="separator" tabindex="0" aria-label="拖动调整 Output 高度" aria-orientation="horizontal" :aria-valuenow="resultHeight" @pointerdown="onOutputPointerDown" @keydown="onOutputKeyDown"></div>
+  <div v-if="resultOpen&&!resultMaximized" class="db-output-splitter" role="separator" tabindex="0" aria-label="拖动调整 Output 高度" aria-orientation="horizontal" aria-valuemin="130" aria-valuemax="750" :aria-valuenow="resultHeight" :aria-valuetext="resultHeight+' 像素'" @pointerdown="onOutputPointerDown" @keydown="onOutputKeyDown"></div>
   <section class="ide-result-pane" aria-label="SQL Output 结果面板">
     <header class="ide-output-head">
       <strong>▤ Output</strong>
       <span class="output-source" :title="sourceLabel">{{sourceLabel}}</span>
       <span v-if="view" class="output-status">{{view.rowLabel}} · {{view.elapsedLabel}}</span>
-      <button v-if="view" type="button" :aria-expanded="sourceOpen" @click="sourceOpen=!sourceOpen">SQL 来源</button>
+      <button v-if="view" type="button"  :aria-expanded="resultOpen&&sourceOpen" @click="toggleSqlSource">SQL 来源</button>
+      <span v-if="db.document.queryId" class="output-status" role="status">{{db.document.cancelNotice||'当前查询进行中；已有结果不代表本轮成功'}}</span>
+      <button v-if="db.document.queryId" type="button" :disabled="db.document.cancelState==='requesting'||db.document.cancelState==='requested'" @click="db.cancelQuery()">{{db.document.cancelState==='requested'?'已请求取消':db.document.cancelState==='requesting'?'请求中…':db.document.cancelState==='unknown'?'重新请求取消':'取消当前查询'}}</button>
       <span class="output-spacer"></span>
       <button type="button" :aria-pressed="resultMaximized" :title="resultMaximized?'退出最大化':'最大化 Output'" @click="toggleMaximized">{{resultMaximized?'▣ 还原':'□ 最大化'}}</button>
       <button type="button" :aria-expanded="resultOpen" @click="toggleResults">{{resultOpen?'⌄ 收起':'⌃ 展开'}}</button>
     </header>
+    <p v-if="!db.document.queryId&&db.document.cancelNotice" class="output-note" role="status">{{db.document.cancelNotice}}</p>
+    <p v-if="resultMaximized&&db.document.error" class="output-warning" role="alert">{{db.document.error}}</p>
     <div v-if="resultOpen" class="ide-output-body">
       <section v-if="sourceOpen&&view" class="db-result-source" aria-label="本次结果的 SQL 来源"><strong>本次会话 · 实际执行语句</strong><pre v-if="db.resultSqlSource">{{db.resultSqlSource}}</pre><p v-else>此结果没有可验证的语句来源，不猜测或使用当前编辑器草稿。</p><small>只读查看，不自动执行、复制或持久化 SQL。</small></section>
       <nav class="db-result-toolbar" aria-label="数据结果操作">
@@ -213,7 +241,7 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
         <label v-if="view">导出范围 <select v-model="exportScope" aria-label="导出行范围"><option value="matched">已加载匹配结果</option><option value="page">当前页</option><option value="selected">勾选行</option></select></label>
         <label v-if="view"><input v-model="includeHidden" type="checkbox"/>包含隐藏列（显式选择）</label>
         <span v-if="view" class="output-status">复制／导出：{{exportSourceRows.length}} 行 × {{exportIndices.length}} 列；{{includeHidden?'含隐藏列':'仅可见列'}}；不是全库。列按原字段顺序导出；JSON 保留 NULL；Markdown 为展示格式。</span>
-        <button type="button" :disabled="!view||!exportIndices.length||(exportScope==='selected'&&!exportSourceRows.length)" @click="copyData">复制</button>
+        <button type="button" :disabled="copyBusy||!view||!exportIndices.length||(exportScope==='selected'&&!exportSourceRows.length)" @click="copyData">{{copyBusy?'复制中…':'复制'}}</button>
         <button type="button" :disabled="!view||!exportIndices.length||(exportScope==='selected'&&!exportSourceRows.length)" @click="downloadData">导出</button>
         <span class="output-divider"></span>
         <button v-for="mode in (['table','tree','text'] as const)" :key="mode" type="button" :aria-pressed="resultViewMode===mode" @click="resultViewMode=mode">{{mode==='table'?'Table':mode==='tree'?'Tree':'Text'}}</button>
@@ -227,7 +255,7 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
       </nav>
       <p v-if="view&&filter&&rows.length===0" class="output-note" role="status">当前已读取 {{rawRows.length}} 行无匹配；这不代表整个数据库无匹配。</p>
       <p v-if="notice" class="output-note" role="status">{{notice}}</p>
-      <nav v-if="db.document.batchResults?.length>1" class="db-batch-tabs" aria-label="多语句执行结果"><button v-for="(_,index) in db.document.batchResults" :key="index" @click="db.selectBatchResult(index)">结果 {{index+1}}</button></nav>
+      <nav v-if="db.document.batchResults?.length>1" class="db-batch-tabs" aria-label="多语句执行结果"><button v-for="(batch,index) in db.document.batchResults" :key="index" :aria-pressed="batch===raw" @click="db.selectBatchResult(index)">结果 {{index+1}}</button></nav>
       <div v-if="view" class="ide-result-content">
         <p v-if="optimizerEstimate" class="output-note" role="status">MySQL 优化器估算计划 · EXPLAIN SELECT · 非实际运行耗时或实测行数。</p>
         <p v-for="warning in view.warnings" :key="warning" class="output-warning">{{warning}}</p>
@@ -264,7 +292,7 @@ onBeforeUnmount(()=>{clearOutputDrag();emit('maximize',false);});
         <span>会话：{{db.document.sessionId?'独立会话':'按需连接'}}</span>
       </details>
       <aside v-if="recordRow" class="db-value-panel" aria-label="只读记录详情">
-        <div><strong>Record View · 已读取记录 · 可见列</strong><button @click="recordIndex=null" aria-label="关闭记录查看器">×</button></div>
+        <div><strong>Record View · 原始返回第 {{(recordIndex??0)+1}} 行 · 可见列</strong><button @click="recordIndex=null" aria-label="关闭记录查看器">×</button></div>
         <dl><div v-for="column in visibleColumns" :key="column.index" class="record-field"><dt>{{column.name}}</dt><dd><button type="button" @click="openCell(column.name,recordRow[column.index],$event)">{{displayCell(recordRow[column.index])}}</button></dd></div></dl>
         <p>选择字段查看已返回的值。原生截断的内容不可恢复；不额外查询、不修改数据库。</p>
       </aside>
