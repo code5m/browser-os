@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 #[cfg(target_os = "linux")]
 use std::{cell::Cell, rc::Rc};
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, path::{Component, Path, PathBuf}};
 #[cfg(target_os = "linux")]
 use webkit2gtk::{DownloadExt, WebContextExt, WebViewExt};
 #[cfg(target_os = "windows")]
@@ -54,22 +54,94 @@ fn exact_count(value: u64) -> Option<String> {
     Some(value.to_string())
 }
 
+// The renderer never receives a caller-supplied path. Opening is available
+// only for the exact completed engine object and requires explicit main-UI
+// confirmation. A history row is an observation, never an open grant.
+fn valid_destination(path: &Path) -> bool {
+    if !path.is_absolute() || path.file_name().is_none()
+        || path.to_str().is_none_or(|s| s.chars().any(char::is_control))
+        || path.components().any(|part| matches!(part, Component::ParentDir | Component::CurDir))
+    {
+        return false;
+    }
+    #[cfg(target_os = "windows")]
+    if !matches!(path.components().next(),
+        Some(Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_)))
+    {
+        return false;
+    }
+    true
+}
+fn safe_file_association(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|s| s.to_str()) else { return false; };
+    // Don't open a name that was truncated or stripped for display.
+    if basename(name).as_deref() != Some(name) { return false; }
+    matches!(path.extension().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(),
+        Some("txt" | "md" | "pdf" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" |
+            "mp3" | "wav" | "flac" | "ogg" | "mp4" | "mkv" | "webm"))
+}
+fn completed_controls(path: Option<&Path>) -> Vec<&'static str> {
+    let Some(path) = path.filter(|p| valid_destination(p)) else { return vec![]; };
+    if safe_file_association(path) { vec!["open_file", "open_folder"] } else { vec!["open_folder"] }
+}
+fn checked_open_target(path: &Path, operation: &str) -> Result<PathBuf, String> {
+    if !valid_destination(path) { return Err("DOWNLOAD_DESTINATION_UNAVAILABLE".into()); }
+    // No guessed download directory, URL, link, junction, or device target.
+    // Recheck all existing absolute ancestors at admission, without granting
+    // arbitrary path access. Normal desktop association opens are not a
+    // filesystem CAS against non-cooperating external editors.
+    for entry in path.ancestors().filter(|entry| entry.is_absolute()) {
+        let meta = std::fs::symlink_metadata(entry).map_err(|_| "DOWNLOAD_DESTINATION_UNAVAILABLE")?;
+        if meta.file_type().is_symlink() { return Err("DOWNLOAD_DESTINATION_LINK".into()); }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 { return Err("DOWNLOAD_DESTINATION_LINK".into()); }
+        }
+        if entry == path {
+            if !meta.is_file() { return Err("DOWNLOAD_DESTINATION_UNAVAILABLE".into()); }
+            if operation == "open_file" {
+                if !safe_file_association(path) { return Err("DOWNLOAD_FILE_TYPE_UNSUPPORTED".into()); }
+                #[cfg(target_os = "linux")]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if meta.permissions().mode() & 0o111 != 0 { return Err("DOWNLOAD_FILE_TYPE_UNSUPPORTED".into()); }
+                }
+            }
+        } else if !meta.is_dir() {
+            return Err("DOWNLOAD_DESTINATION_UNAVAILABLE".into());
+        }
+    }
+    match operation {
+        "open_file" => Ok(path.to_path_buf()),
+        "open_folder" => path.parent().map(Path::to_path_buf).ok_or_else(|| "DOWNLOAD_DESTINATION_UNAVAILABLE".into()),
+        _ => Err("DOWNLOAD_CONTROL_UNSUPPORTED".into()),
+    }
+}
+
 impl NativeTransfer {
+    #[cfg(target_os = "linux")]
+    fn destination_path(&self) -> Option<PathBuf> {
+        self.download.destination().and_then(|uri| tauri::Url::parse(uri.as_str()).ok()?.to_file_path().ok())
+    }
+    #[cfg(target_os = "windows")]
+    fn destination_path(&self) -> Option<PathBuf> {
+        use windows::core::PWSTR;
+        let mut path = PWSTR::null();
+        let read = unsafe { self.download.ResultFilePath(&mut path) }.is_ok();
+        let value = unsafe { webview2_com::take_pwstr(path) };
+        if read && !value.is_empty() { Some(PathBuf::from(value)) } else { None }
+    }
     #[cfg(target_os = "linux")]
     fn observe(&self, id: &str) -> Value {
         let state = self.state.get();
-        let name = self.download.destination().and_then(|uri| {
-            tauri::Url::parse(uri.as_str())
-                .ok()?
-                .to_file_path()
-                .ok()
-                .and_then(|path| basename(&path.file_name()?.to_string_lossy()))
-        });
+        let path = self.destination_path();
+        let name = path.as_ref().and_then(|path| basename(&path.file_name()?.to_string_lossy()));
         let progress = self.download.estimated_progress();
         json!({"transfer_id":id,"name":name,"state":state,
             "received_bytes":exact_count(self.download.received_data_length()),"total_bytes":null,
             "progress":if progress.is_finite() && (0.0..=1.0).contains(&progress) {Some(progress)} else {None},
-            "controls":if state == "in_progress" {vec!["cancel"]} else {vec![]}})
+            "controls":if state == "in_progress" {vec!["cancel"]} else if state == "completed" {completed_controls(path.as_deref())} else {vec![]}})
     }
 
     #[cfg(target_os = "windows")]
@@ -81,7 +153,7 @@ impl NativeTransfer {
         let mut received = -1i64;
         let mut total = -1i64;
         let mut path = PWSTR::null();
-        let (state, can_resume, received, total, name) = unsafe {
+        let (state, can_resume, received, total, destination) = unsafe {
             let state = if self.download.State(&mut state).is_err() {
                 "unknown"
             } else if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
@@ -119,10 +191,12 @@ impl NativeTransfer {
                 can_resume,
                 received,
                 total,
-                if path_read { basename(&path) } else { None },
+                if path_read && !path.is_empty() { Some(PathBuf::from(path)) } else { None },
             )
         };
+        let name = destination.as_ref().and_then(|path| basename(&path.file_name()?.to_string_lossy()));
         let controls = match state {
+            "completed" => completed_controls(destination.as_deref()),
             "in_progress" => vec!["pause", "cancel"],
             "paused" | "interrupted" if can_resume => vec!["resume", "cancel"],
             "paused" => vec!["cancel"],
@@ -142,6 +216,13 @@ impl NativeTransfer {
             .is_some_and(|items| items.iter().any(|v| v.as_str() == Some(operation)))
         {
             return Err("DOWNLOAD_CONTROL_UNAVAILABLE_OR_STALE".into());
+        }
+        if matches!(operation, "open_file" | "open_folder") {
+            let destination = self.destination_path().ok_or("DOWNLOAD_DESTINATION_UNAVAILABLE")?;
+            let target = checked_open_target(&destination, operation)?;
+            // Use the locked desktop association library, not a shell command
+            // constructed from a filename. This reports dispatch only.
+            return open::that_detached(&target).map_err(|_| "DOWNLOAD_DESKTOP_DISPATCH_FAILED".into());
         }
         #[cfg(target_os = "linux")]
         {
@@ -352,4 +433,25 @@ pub(super) fn request(instance: u64, control: Option<(&str, &str)>) -> Result<Va
         "platform":std::env::consts::OS,"limited":limited,"limit":LIMIT,
         "control_dispatched":dispatched,"items":rows}),
     )
+}
+
+#[cfg(test)]
+mod completed_download_tests {
+    use super::*;
+    #[test]
+    fn file_open_types_are_deliberately_limited() {
+        for name in ["file.pdf", "photo.JPG", "audio.mp3"] {
+            assert!(safe_file_association(Path::new(name)));
+        }
+        for name in ["file.exe", "shortcut.lnk", "program.sh", "launch.desktop", "page.html", "archive.zip", "file.pdf.exe"] {
+            assert!(!safe_file_association(Path::new(name)));
+        }
+        assert!(completed_controls(Some(Path::new("file.pdf"))).is_empty());
+    }
+    #[test]
+    fn missing_or_non_regular_destination_is_not_openable() {
+        let dir = std::env::temp_dir();
+        assert!(checked_open_target(&dir, "open_file").is_err());
+        assert!(checked_open_target(Path::new("relative.pdf"), "open_folder").is_err());
+    }
 }

@@ -66,7 +66,8 @@ export type DownloadOwnerObservation = {
   observed_unfinished: number | null; outcome: "unknown";
 };
 export type DownloadTaskTarget = {id:string;pid?:number|null;spawn_epoch?:string|null};
-export type NativeDownloadTask = {transfer_id:string;name:string|null;state:string;received_bytes:string|null;total_bytes:string|null;progress:number|null;controls:("pause"|"resume"|"cancel")[]};
+export type DownloadOperation = "pause"|"resume"|"cancel"|"open_file"|"open_folder";
+export type NativeDownloadTask = {transfer_id:string;name:string|null;state:string;received_bytes:string|null;total_bytes:string|null;progress:number|null;controls:DownloadOperation[]};
 export type DownloadTaskView = {id:string;pid:number|null;spawn_epoch:string|null;observation:{native_instance:string;coverage:"since_registration";platform:string;limited:boolean;limit:number;control_dispatched:boolean;items:NativeDownloadTask[]}};
 export type DownloadHistoryRow = {session:string;id:string;pid:number|null;spawn_epoch:string|null;transfer_id:string;name:string|null;state:string;received_bytes:string|null;total_bytes:string|null;observed_at_ms:number};
 export type DownloadHistoryView = {coverage:"explicit_observations";limit:number;rows:DownloadHistoryRow[]};
@@ -1205,7 +1206,7 @@ export const bridge = {
   inspectDownloadInventory: () => tabReceiptCall({phase:"inspect_downloads"}, true),
   sampleDownload: (row: DownloadOwnerObservation) =>
     tabReceiptCall({phase:"sample_download",id:row.id,pid:row.pid,spawn_epoch:row.spawn_epoch}, true),
-  downloadTasks: (target:DownloadTaskTarget, control?:{transfer_id:string;operation:"pause"|"resume"|"cancel"}, remember=false) =>
+  downloadTasks: (target:DownloadTaskTarget, control?:{transfer_id:string;operation:DownloadOperation}, remember=false) =>
     tabReceiptCall({phase:"download_tasks",id:target.id,pid:target.pid??null,spawn_epoch:target.spawn_epoch??null,
       remember,...(control?{...control,confirmed:true}:{})},true),
   inspectDownloadHistory: () => tabReceiptCall({phase:"inspect_download_history"},true),

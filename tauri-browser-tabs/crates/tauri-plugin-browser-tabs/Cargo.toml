@@ -22,6 +22,8 @@ thiserror.workspace = true
 log.workspace = true
 parking_lot.workspace = true
 base64 = "0.22"
+# Already locked by the application; only explicit completed-download desktop dispatch.
+open = "=5.4.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 browseros-platform-security = { path = "../../../crates/browseros-platform-security" }

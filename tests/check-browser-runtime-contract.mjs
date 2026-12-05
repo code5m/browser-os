@@ -48,3 +48,9 @@ assert.equal(validDomainRecoveryTarget({epoch:session,sequence:'1',ticket:null,s
 assert.equal(validDomainRecoveryTarget({epoch:session,sequence:'01',ticket:session,scope:'renderer'}),false);
 assert.equal(validDomainRecoveryTarget({epoch:session,sequence:'1',ticket:session,scope:'renderer'}),true);
 console.log('BROWSER_RUNTIME_CONTRACT=PASS (source fixtures only)');
+
+assert.equal(validDownloadTaskView(withRow({state:'completed',controls:['open_file','open_folder']}),tab,linux),true);
+assert.equal(validDownloadTaskView(withRow({state:'completed',name:'run.exe',controls:['open_file']}),tab,linux),false);
+assert.equal(validDownloadTaskView(withRow({state:'completed',name:'run.exe',controls:['open_folder']}),tab,linux),true);
+assert.equal(validDownloadTaskView(withRow({state:'in_progress',controls:['open_folder']}),tab,linux),false);
+assert.equal(validDownloadTaskView(withRow({state:'completed',name:null,controls:['open_folder']}),tab,linux),false);

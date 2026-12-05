@@ -5,7 +5,7 @@ import { ref, computed, watch, nextTick, onUnmounted } from "vue";
 import { useFileStore } from "../../capabilities/workspace/public";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Globe, Plus, X, Download, File, RefreshCw } from '@lucide/vue';
-import { bridge, isDownloadOwnerObservation, type DownloadInventory, type DownloadOwnerObservation, type DownloadTaskTarget, type DownloadTaskView, type NativeDownloadTask, type DownloadHistoryView } from '../../bridge';
+import { bridge, isDownloadOwnerObservation, type DownloadInventory, type DownloadOwnerObservation, type DownloadTaskTarget, type DownloadTaskView, type NativeDownloadTask, type DownloadHistoryView, type DownloadOperation } from '../../bridge';
 import { useUnifiedTabs } from "../../composables/useUnifiedTabs";
 import { documentPathName, relativeDocumentPath } from "../../application/documentPaths.mjs";
 import { canQueryDownloads, validDownloadTarget, validDownloadTaskView, validDownloadHistory } from "../../application/browserRuntimeContract.mjs";
@@ -77,7 +77,7 @@ const downloadSampleLabel = ref("");
 const taskTarget=ref<DownloadTaskTarget|null>(null);
 const taskView=ref<DownloadTaskView|null>(null);
 const taskBusy=ref(false),taskNotice=ref("");
-const taskConfirm=ref<{target:DownloadTaskTarget;task:NativeDownloadTask;operation:"pause"|"resume"|"cancel"}|null>(null);
+const taskConfirm=ref<{target:DownloadTaskTarget;task:NativeDownloadTask;operation:DownloadOperation}|null>(null);
 let taskEpoch=0;
 const savedHistory=ref<DownloadHistoryView|null>(null);
 const historyBusy=ref(false),historyNotice=ref(""),confirmClearHistory=ref(false);
@@ -100,7 +100,7 @@ async function readSavedHistory(clear=false){
     if(epoch===downloadPanelEpoch){savedHistory.value=null;historyNotice.value=clear?"清空结果未确认，请重新查询。":"本机历史不可读取。";}
   }finally{historyBusy.value=false;}
 }
-async function readDownloadTasks(target:DownloadTaskTarget,control?:{transfer_id:string;operation:"pause"|"resume"|"cancel"},remember=false, polling=false){
+async function readDownloadTasks(target:DownloadTaskTarget,control?:{transfer_id:string;operation:DownloadOperation},remember=false, polling=false){
   if(taskBusy.value||historyBusy.value||!downloadPanelOpen.value||!downloadAvailable.value
       ||!validDownloadTarget(target,browser.downloadCapability))return;
   const capability = browser.downloadCapability;
@@ -115,7 +115,7 @@ async function readDownloadTasks(target:DownloadTaskTarget,control?:{transfer_id
     if(browser.downloadCapability !== capability ||
         !validDownloadTaskView(view,target,capability,!!control))throw Error("DOWNLOAD_RESULT_INVALID");
     taskView.value=view;
-    if(control)taskNotice.value="原生控制已派发，以下为当前观察状态；操作结果尚需核对。";
+    if(control)taskNotice.value=control.operation==="open_file"||control.operation==="open_folder"?"已向系统派发打开请求；不代表文件已成功打开。":"原生控制已派发，以下为当前观察状态；操作结果尚需核对。";
     if(remember){
       taskNotice.value=result.download_history_saved===true?"已将本次原生观察保存到本机历史。":"本次观察已返回，但历史保存未确认；请重新查询历史。";
       savedHistory.value=null;
@@ -124,7 +124,7 @@ async function readDownloadTasks(target:DownloadTaskTarget,control?:{transfer_id
     if(epoch===taskEpoch){taskView.value=null;taskNotice.value=control?"下载操作结果未确认；不会自动重试，请先重新读取原任务。":"原生下载对象暂不可用，请重新查询。";}
   }finally{taskBusy.value=false;}
 }
-function confirmTask(row:NativeDownloadTask,operation:"pause"|"resume"|"cancel"){
+function confirmTask(row:NativeDownloadTask,operation:DownloadOperation){
   if(!downloadAvailable.value||!taskTarget.value||!taskView.value||taskBusy.value||downloadPanelBusy.value
       ||!validDownloadTaskView(taskView.value,taskTarget.value,browser.downloadCapability,taskView.value.observation.control_dispatched)
       ||!taskView.value.observation.items.some(item=>item.transfer_id===row.transfer_id&&item.controls.includes(operation)))return;
@@ -141,7 +141,7 @@ function executeTaskControl(){
   }
 }
 const transferLabels:Record<string,string>={in_progress:"下载中",paused:"已暂停",interrupted:"已中断",completed:"已完成",cancelled:"已取消",failed:"失败",unknown:"未知"};
-const controlLabels={pause:"暂停",resume:"继续",cancel:"取消"};
+const controlLabels:Record<DownloadOperation,string>={pause:"暂停",resume:"继续",cancel:"取消",open_file:"打开文件",open_folder:"打开所在文件夹"};
 async function refreshDownloadInventory(sample?: DownloadOwnerObservation) {
   if (downloadPanelBusy.value || taskBusy.value || historyBusy.value || !downloadPanelOpen.value
       || browser.downloadCapability.mode !== "isolated") return;
@@ -510,6 +510,7 @@ async function newTab() {
             <strong class="download-name" :title="task.name || '未命名下载'">{{task.name || '未命名下载'}}</strong>
             <div class="download-meta">{{transferLabels[task.state] || '未知'}} · {{downloadBytes(task.received_bytes)}}<template v-if="task.total_bytes!==null"> / {{downloadBytes(task.total_bytes)}}</template><template v-if="task.progress!==null"> · {{Math.round(task.progress*100)}}%</template></div>
             <progress v-if="task.progress!==null && (task.state==='in_progress' || task.state==='paused')" class="download-progress" :value="task.progress" max="1" :aria-label="(task.name || '下载')+'的已观察进度'"/>
+            <div v-if="task.state==='completed'&&!task.controls.includes('open_file')" class="download-meta">未提供可安全直接打开的文件类型；如原生路径可用，可打开所在文件夹。</div>
             <div v-if="task.controls.length" class="download-controls"><button v-for="operation in task.controls" :key="operation" type="button" :disabled="taskBusy||downloadPanelBusy||historyBusy" @click="confirmTask(task,operation)">{{controlLabels[operation]}}</button></div>
           </div>
         </article>
@@ -517,6 +518,7 @@ async function newTab() {
       <p v-else-if="!downloadPanelBusy&&!taskBusy&&!downloadPanelError&&!taskNotice" class="downloads-empty">选择网页查看下载，或展开本机记录。</p>
       <div v-if="taskConfirm" class="download-confirm" role="group" aria-label="确认下载操作">
         <span>确认{{controlLabels[taskConfirm.operation]}} {{taskConfirm.task.name||taskConfirm.task.transfer_id}}？</span>
+        <p v-if="taskConfirm.operation==='open_file'||taskConfirm.operation==='open_folder'" class="download-meta">只使用仍存活的原生下载对象；文件可能已移动。打开文件将交给系统默认应用，请确认信任该下载来源。可执行文件和快捷方式不支持直接打开。</p>
         <button type="button" :disabled="taskBusy||downloadPanelBusy||historyBusy" @click="executeTaskControl">确认执行</button><button type="button" @click="taskConfirm=null">返回</button>
       </div>
       <div v-if="taskTarget" class="download-controls download-save"><button type="button" :disabled="taskBusy||historyBusy||downloadPanelBusy" @click="readDownloadTasks(taskTarget,undefined,true)">保存当前观察到本机</button></div>

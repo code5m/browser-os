@@ -1456,7 +1456,7 @@ pub(crate) async fn tab_mutation(
                                     .is_ok_and(|v| v > 0 && v.to_string() == part)
                             })
                         })
-                        && matches!(operation.as_str(), "pause" | "resume" | "cancel") =>
+                        && matches!(operation.as_str(), "pause" | "resume" | "cancel" | "open_file" | "open_folder") =>
                 {
                     Some((transfer, operation))
                 }

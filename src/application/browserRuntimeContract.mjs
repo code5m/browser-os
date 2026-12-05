@@ -32,7 +32,10 @@ export function validDownloadTarget(target, capability) {
     ? target.pid == null && target.spawn_epoch == null
     : capability?.mode === 'isolated' && pid(target.pid) && u64(target.spawn_epoch);
 }
-function allowedControls(adapter, state) {
+function allowedControls(adapter, state, filename) {
+  if (state === 'completed' && filename && (adapter === 'webkitgtk' || adapter === 'webview2')) {
+    return /\.(txt|md|pdf|png|jpe?g|gif|webp|bmp|mp3|wav|flac|ogg|mp4|mkv|webm)$/i.test(filename) ? ['open_file','open_folder'] : ['open_folder'];
+  }
   if (adapter === 'webkitgtk') return state === 'in_progress' ? ['cancel'] : [];
   if (adapter === 'webview2') {
     if (state === 'in_progress') return ['pause','cancel'];
@@ -60,7 +63,7 @@ export function validDownloadTaskView(view, target, capability, dispatched=false
           (typeof row.progress === 'number' && Number.isFinite(row.progress) &&
            row.progress >= 0 && row.progress <= 1)) || !Array.isArray(row.controls) ||
         new Set(row.controls).size !== row.controls.length ||
-        !row.controls.every(op => allowedControls(capability.adapter,row.state).includes(op))) return false;
+        !row.controls.every(op => allowedControls(capability.adapter,row.state,row.name).includes(op))) return false;
     ids.add(row.transfer_id);
   }
   return true;
