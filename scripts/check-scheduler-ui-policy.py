@@ -49,13 +49,14 @@ TASK_INDEX = "src/capabilities/task/index.ts"
 BRIDGE = "src/bridge.ts"
 MAIN_AREA = "src/components/layout/MainArea.vue"
 
-# A1 展开卡 + A6 §6 冻结的 5 条命令，前端不得自行发明第 6 条。
+# A1/A6 原命令 + TASKUX-10 经用户批准、已登记的独立人工对账命令。
 FROZEN_COMMANDS = {
     "task_list",
     "task_add",
     "task_update",
     "task_remove",
     "task_run_now",
+    "task_reconcile_unknown",
 }
 
 # 本卡无 pending 码位（M4-8.a/b/c 一次交付），保留集合以便后续卡转默认。

@@ -472,6 +472,17 @@ pub(crate) struct TaskAdmission {
     pub scheduled_at: DateTime<Utc>,
     pub attempt: u32,
     pub admitted_at: DateTime<Utc>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub review: Option<TaskAdmissionReview>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum ReconciledOutcome { Applied, NotApplied }
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TaskAdmissionReview {
+    pub outcome: ReconciledOutcome,
+    pub reviewed_at: DateTime<Utc>,
 }
 pub(crate) fn task_admissions_file(app: &tauri::AppHandle) -> PathBuf {
     crate::workspace::data_dir(app).join("task-admissions.json")
@@ -479,19 +490,21 @@ pub(crate) fn task_admissions_file(app: &tauri::AppHandle) -> PathBuf {
 fn validate_admissions(rows: &[TaskAdmission]) -> Result<(), String> {
     use std::collections::HashSet;
     let (mut task_ids, mut target_ids, mut run_ids) = (HashSet::new(),HashSet::new(),HashSet::new());
-    if rows.len() > crate::domain::SCHED_MAX_TASKS ||
+    if rows.iter().filter(|row|row.review.is_none()).count()>crate::domain::SCHED_MAX_TASKS ||
+        rows.iter().filter(|row|row.review.is_some()).count()>SCHED_MAX_HISTORY ||
         rows.iter().any(|row| {
             row.task_id.is_empty() || row.task_id.len()>128 ||
             row.target_id.is_empty() || row.target_id.len()>128 ||
             row.run_id.strip_prefix("run-").and_then(|id|uuid::Uuid::parse_str(id).ok()).is_none_or(|id|id.get_version_num()!=4) ||
             row.attempt==0 || row.attempt>SCHED_MAX_ATTEMPTS ||
-            !task_ids.insert(&row.task_id) || !target_ids.insert(&row.target_id) || !run_ids.insert(&row.run_id)
+            (row.review.is_none()&&(!task_ids.insert(&row.task_id)||!target_ids.insert(&row.target_id))) ||
+            !run_ids.insert(&row.run_id)
         }) {
         return Err("TASK_ADMISSION_STORE_INVALID".into());
     }
     Ok(())
 }
-pub(crate) fn load_task_admissions(path: &Path) -> Result<Vec<TaskAdmission>, String> {
+fn read_task_admission_records(path: &Path) -> Result<Vec<TaskAdmission>, String> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if !meta.is_file() || meta.len()>512*1024 => return Err("TASK_ADMISSION_STORE_INVALID".into()),
         Ok(_) => {},
@@ -503,18 +516,26 @@ pub(crate) fn load_task_admissions(path: &Path) -> Result<Vec<TaskAdmission>, St
     validate_admissions(&rows)?;
     Ok(rows)
 }
+pub(crate) fn load_task_admissions(path: &Path) -> Result<Vec<TaskAdmission>, String> {
+    Ok(read_task_admission_records(path)?.into_iter().filter(|row|row.review.is_none()).collect())
+}
+pub(crate) fn task_admission_reviews(path: &Path) -> Result<Vec<TaskAdmission>, String> {
+    Ok(read_task_admission_records(path)?.into_iter().rev().filter(|row|row.review.is_some()).take(50).collect())
+}
 fn save_task_admissions(path: &Path, rows: &[TaskAdmission]) -> Result<(), String> {
     validate_admissions(rows)?;
     let json=serde_json::to_string(rows).map_err(|_|"TASK_ADMISSION_STORE_INVALID")?;
+    if json.len()>512*1024{return Err("TASK_ADMISSION_STORE_INVALID".into());}
     crate::session::atomic_write(path,&json).map_err(|_|"TASK_ADMISSION_STORE_UNAVAILABLE")?;
-    if load_task_admissions(path)?.as_slice()!=rows { return Err("TASK_ADMISSION_PUBLICATION_UNCONFIRMED".into()); }
+    if read_task_admission_records(path)?.as_slice()!=rows { return Err("TASK_ADMISSION_PUBLICATION_UNCONFIRMED".into()); }
     Ok(())
 }
 /// All calls hold task_store_lock. The runner calls this only after local
 /// validation/reservation and immediately before external process spawn.
 pub(crate) fn admit_task_run(path: &Path, row: TaskAdmission) -> Result<(), String> {
-    let mut rows=load_task_admissions(path)?;
-    if rows.iter().any(|old|old.task_id==row.task_id||old.target_id==row.target_id||old.run_id==row.run_id) {
+    let mut rows=read_task_admission_records(path)?;
+    if row.review.is_some()||rows.iter().any(|old|old.run_id==row.run_id||
+        (old.review.is_none()&&(old.task_id==row.task_id||old.target_id==row.target_id))) {
         return Err("TASK_ADMISSION_UNRESOLVED".into());
     }
     rows.push(row);
@@ -523,10 +544,26 @@ pub(crate) fn admit_task_run(path: &Path, row: TaskAdmission) -> Result<(), Stri
 /// Retire only the exact durable identity after a real terminal receipt has
 /// reached task history. An unrelated run can never erase an older fence.
 pub(crate) fn retire_task_admission(path: &Path, task_id: &str, run_id: &str) -> Result<(), String> {
-    let mut rows=load_task_admissions(path)?;
+    let mut rows=read_task_admission_records(path)?;
     let before=rows.len();
-    rows.retain(|row|row.task_id!=task_id||row.run_id!=run_id);
+    rows.retain(|row|row.review.is_some()||row.task_id!=task_id||row.run_id!=run_id);
     if before==rows.len(){return Ok(());}
+    save_task_admissions(path,&rows)
+}
+
+/// A review is an operator attestation, never a fabricated process receipt.
+pub(crate) fn review_task_admission(path:&Path,task_id:&str,run_id:&str,
+    outcome:ReconciledOutcome,now:DateTime<Utc>)->Result<(),String>{
+    let mut rows=read_task_admission_records(path)?;
+    let index=rows.iter().position(|row|row.review.is_none()&&row.task_id==task_id&&row.run_id==run_id)
+        .ok_or("TASK_ADMISSION_NOT_PENDING")?;
+    let mut row=rows.remove(index);
+    row.review=Some(TaskAdmissionReview{outcome,reviewed_at:now});
+    let mut archived=rows.iter().filter(|row|row.review.is_some()).count();
+    rows.retain(|old|{
+        if old.review.is_some()&&archived>=SCHED_MAX_HISTORY{archived-=1;false}else{true}
+    });
+    rows.push(row);
     save_task_admissions(path,&rows)
 }
 
@@ -597,7 +634,7 @@ mod task_domain_tests {
         let now=Utc::now();
         let row=TaskAdmission{task_id:"task-a".into(),target_id:"script-a".into(),
             run_id:format!("run-{}",uuid::Uuid::new_v4()),trigger:TaskRunTrigger::Manual,
-            scheduled_at:now,attempt:1,admitted_at:now};
+            scheduled_at:now,attempt:1,admitted_at:now,review:None};
         admit_task_run(&path,row.clone()).unwrap();
         assert_eq!(load_task_admissions(&path).unwrap(),vec![row.clone()]);
         let mut other=row.clone();
@@ -607,6 +644,13 @@ mod task_domain_tests {
         assert_eq!(load_task_admissions(&path).unwrap(),vec![row.clone()]);
         retire_task_admission(&path,&row.task_id,&row.run_id).unwrap();
         assert!(load_task_admissions(&path).unwrap().is_empty());
+        admit_task_run(&path,row.clone()).unwrap();
+        review_task_admission(&path,&row.task_id,&row.run_id,ReconciledOutcome::NotApplied,now).unwrap();
+        assert!(load_task_admissions(&path).unwrap().is_empty());
+        let reviews=task_admission_reviews(&path).unwrap();
+        assert_eq!(reviews.len(),1);
+        assert_eq!(reviews[0].review.as_ref().unwrap().outcome,ReconciledOutcome::NotApplied);
+        assert!(review_task_admission(&path,&row.task_id,&row.run_id,ReconciledOutcome::Applied,now).is_err());
         fs::write(&path,b"broken json").unwrap();
         assert!(admit_task_run(&path,row).is_err());
         assert_eq!(fs::read(&path).unwrap(),b"broken json");

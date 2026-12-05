@@ -69,6 +69,7 @@ pub struct TaskListView {
     runs: Option<Vec<TaskRunRecord>>,
     history_error: Option<&'static str>,
     active_runs: Vec<crate::scheduler::ActiveTaskRun>,
+    reconciled_runs: Vec<crate::tasks::TaskAdmission>,
 }
 
 fn task_history_view(mut rows: Vec<TaskRunRecord>) -> Vec<TaskRunRecord> {
@@ -125,6 +126,7 @@ pub fn task_list(app: AppHandle, webview: Webview) -> Result<TaskListView, Strin
         runs,
         history_error,
         active_runs: crate::scheduler::active_task_runs(&app)?,
+        reconciled_runs: crate::tasks::task_admission_reviews(&crate::tasks::task_admissions_file(&app))?,
     })
 }
 
@@ -283,6 +285,22 @@ pub fn task_run_now(app: AppHandle, webview: Webview, id: String) -> Result<RunS
     let _store_guard = crate::tasks::task_store_lock();
     check_id(&id, "任务 id")?;
     crate::scheduler::fire_now(&app, &id)
+}
+
+/// Explicitly authorized recovery of one unknown admission. This command
+/// does not run a task, cancel a process, or manufacture a terminal receipt.
+#[tauri::command]
+pub fn task_reconcile_unknown(app:AppHandle,webview:Webview,task_id:String,run_id:String,
+    outcome:crate::tasks::ReconciledOutcome,confirmed_ended:bool)->Result<bool,String>{
+    check_invocation_source(&webview,"task_reconcile_unknown",None,&app)?;
+    let _store_guard=crate::tasks::task_store_lock();
+    check_id(&task_id,"任务 id")?;
+    if run_id.len()!=40||run_id.strip_prefix("run-").and_then(|id|uuid::Uuid::parse_str(id).ok()).is_none_or(|id|id.get_version_num()!=4){
+        return Err("TASK_ADMISSION_ID_INVALID".into());
+    }
+    crate::scheduler::reconcile_unknown(&app,&task_id,&run_id,outcome,confirmed_ended)?;
+    workspace::log_audit(&app,"task.run.reconcile",format!("task_id={task_id} run_id={run_id}"));
+    Ok(true)
 }
 
 #[cfg(test)]

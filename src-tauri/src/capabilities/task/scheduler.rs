@@ -793,7 +793,7 @@ fn fire(
     if blocked_by_admission(&admissions,task){return FireOutcome::Skipped("TASK_ADMISSION_UNRESOLVED");}
     let run_uuid=uuid::Uuid::new_v4();
     let admission=tasks::TaskAdmission{task_id:task.id.clone(),target_id:task.target_id.clone(),
-        run_id:format!("run-{run_uuid}"),trigger,scheduled_at:slot,attempt,admitted_at:SystemClock.now_utc()};
+        run_id:format!("run-{run_uuid}"),trigger,scheduled_at:slot,attempt,admitted_at:SystemClock.now_utc(),review:None};
     let before_spawn=||{
         if stop_requested(app){return Err(RunError::AdmissionRejected("TASK_STOPPING".into()));}
         tasks::admit_task_run(&admission_path,admission.clone()).map_err(RunError::AdmissionRejected)
@@ -953,6 +953,33 @@ pub fn fire_now(app: &AppHandle, id: &str) -> Result<RunSnapshot, String> {
     }
 }
 
+/// Explicit operator recovery under task_store_lock. It only pauses affected
+/// tasks, advances their scheduling cursor (not a receipt), and records the
+/// attestation. The next execution requires a separate user action.
+pub(crate) fn reconcile_unknown(app:&AppHandle,task_id:&str,run_id:&str,
+    outcome:tasks::ReconciledOutcome,confirmed_ended:bool)->Result<(),String>{
+    if !confirmed_ended||stop_requested(app){return Err("TASK_RECONCILIATION_CONFIRM_REQUIRED".into());}
+    let path=tasks::task_admissions_file(app);
+    let row=recover_admissions(app)?.into_iter().find(|row|row.task_id==task_id&&row.run_id==run_id)
+        .ok_or("TASK_ADMISSION_NOT_PENDING")?;
+    if is_occupied(&row.task_id)||app.state::<AppState>().script_runs.has_running_script(&row.target_id){
+        return Err("TASK_ADMISSION_OWNER_STILL_RUNNING".into());
+    }
+    // The current process cannot prove an orphaned external process stopped.
+    // This explicit review records the operator's verification, not a native
+    // Succeeded/Failed receipt. Pause all matching definitions BEFORE release.
+    let task_path=tasks::tasks_file(app);
+    let mut list=tasks::load_tasks_at(&task_path)?;
+    let now=SystemClock.now_utc();
+    for task in list.iter_mut().filter(|task|task.id==row.task_id||task.target_id==row.target_id){
+        task.enabled=false;
+        reserve_scheduled_slot(task,now,now);
+        invalidate_task_retries(&task.id);
+    }
+    tasks::save_tasks_at(&task_path,&list).map_err(|_|tasks::TASK_PERSIST_FAILED.to_string())?;
+    tasks::review_task_admission(&path,task_id,run_id,outcome,now)
+}
+
 /// Read-only projection of the scheduler's exact in-flight ownership.
 #[derive(serde::Serialize)]
 pub struct ActiveTaskRun {
@@ -965,6 +992,7 @@ pub struct ActiveTaskRun {
     started_at: Option<DateTime<Utc>>,
     state: &'static str,
     cancel_available: bool,
+    reconcile_available: bool,
 }
 
 /// Called under the existing task-store lock. No new process, command or timer.
@@ -993,12 +1021,14 @@ pub fn active_task_runs(app: &AppHandle) -> Result<Vec<ActiveTaskRun>,String> {
                 .or_else(|| flight.receipt.as_ref().map(|r| r.started_at)),
             state,
             cancel_available: state == "running",
+            reconcile_available: false,
         }
     }).collect();
     for row in admissions {
         if rows.iter().any(|active|active.run_id==row.run_id){continue;}
+        let available=!is_occupied(&row.task_id)&&!app.state::<AppState>().script_runs.has_running_script(&row.target_id);
         rows.push(ActiveTaskRun{task_id:row.task_id,target_id:row.target_id,run_id:row.run_id,trigger:row.trigger,
-            scheduled_at:row.scheduled_at,attempt:row.attempt,started_at:None,state:"unknown",cancel_available:false});
+            scheduled_at:row.scheduled_at,attempt:row.attempt,started_at:None,state:"unknown",cancel_available:false,reconcile_available:available});
     }
     rows.sort_by(|a,b| b.scheduled_at.cmp(&a.scheduled_at).then_with(|| a.task_id.cmp(&b.task_id)));
     Ok(rows)
@@ -1154,7 +1184,7 @@ mod scheduler_tests {
         let now=Utc::now();
         let row=tasks::TaskAdmission{task_id:"task-a".into(),target_id:"target-a".into(),
             run_id:format!("run-{}",uuid::Uuid::new_v4()),trigger:TaskRunTrigger::Scheduled,
-            scheduled_at:now,attempt:1,admitted_at:now};
+            scheduled_at:now,attempt:1,admitted_at:now,review:None};
         let mut record=TaskRunRecord{task_id:row.task_id.clone(),run_id:row.run_id.clone(),
             trigger:row.trigger,scheduled_at:now,attempt:1,started_at:now,finished_at:None,
             status:RunStatus::Running,exit_code:None,error_code:None};

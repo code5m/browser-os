@@ -44,7 +44,7 @@ onMounted(() => {
   if (!tasks.loading && tasks.backendReady) void tasks.loadAll();
   timer = window.setInterval(() => {
     now.value = Date.now();
-    if (!document.hidden && tasks.backendReady && !tasks.editorOpen && !pendingRun.value && !pendingRemove.value && !pendingCancel.value && (tasks.enabledCount > 0 || tasks.activeRuns.length > 0 || tasks.sortedRuns.some(r => !tasks.isPersistedRun(r.run_id) && r.status === "running"))) void tasks.refreshReceipts();
+    if (!document.hidden && tasks.backendReady && !tasks.editorOpen && !pendingRun.value && !pendingRemove.value && !pendingCancel.value && !pendingRecovery.value && (tasks.enabledCount > 0 || tasks.activeRuns.length > 0 || tasks.sortedRuns.some(r => !tasks.isPersistedRun(r.run_id) && r.status === "running"))) void tasks.refreshReceipts();
   }, 60_000);
 });
 onUnmounted(() => {
@@ -56,7 +56,17 @@ onUnmounted(() => {
 const pendingRemove = ref<string | null>(null);
 const pendingRun = ref<string | null>(null);
 const pendingCancel = ref<string | null>(null);
-watch([filter,query,() => tasks.editorOpen], () => { pendingRun.value=null; pendingRemove.value=null; pendingCancel.value=null; });
+const pendingRecovery=ref<{taskId:string;runId:string}|null>(null);
+const reviewedOutcome=ref<""|"applied"|"not_applied">("");
+const confirmedEnded=ref(false);
+function clearRecovery(){pendingRecovery.value=null;reviewedOutcome.value="";confirmedEnded.value=false;}
+function reviewUnknown(taskId:string,runId:string){clearRecovery();pendingRecovery.value={taskId,runId};}
+async function confirmRecovery(){
+  const reviewed=pendingRecovery.value;
+  if(!reviewed||!reviewedOutcome.value||!confirmedEnded.value||tasks.loading)return;
+  if(await tasks.reconcileUnknown(reviewed.taskId,reviewed.runId,reviewedOutcome.value,true))clearRecovery();
+}
+watch([filter,query,() => tasks.editorOpen], () => { pendingRun.value=null; pendingRemove.value=null; pendingCancel.value=null; clearRecovery(); });
 async function cancelActive(taskId: string, runId: string) {
   pendingCancel.value = null;
   await tasks.requestTaskCancel(taskId, runId);
@@ -171,7 +181,7 @@ const selectedTargetRuns = computed(() =>
           <div class="muted line">
             下次：{{ nextLabel(def) }}<template v-if="def.enabled && def.next_run_at && !tasks.recoveryBlocked(def)"> · {{absoluteTime(def.next_run_at)}}</template>
           </div>
-          <div class="muted line">上次：{{ lastLabel(def) }} · {{def.retry?.max_attempts ?? 1}} 次尝试 · {{def.timeout_secs || 60}}s 超时
+          <div class="muted line">计划处理至：{{ lastLabel(def) }} · {{def.retry?.max_attempts ?? 1}} 次尝试 · {{def.timeout_secs || 60}}s 超时
           </div>
         </div>
 
@@ -218,6 +228,15 @@ const selectedTargetRuns = computed(() =>
           <span class="tag">{{r.state === "awaiting_history" ? "等待持久回执" : r.state === "unknown" ? "旧运行结果待核对" : tasks.cancelRequested.includes(r.run_id) ? "取消请求已返回，等待终态" : "正在执行"}}</span>
           <span class="muted">{{triggerLabelOf(r.trigger)}} · 第 {{r.attempt}} 次 · {{absoluteTime(r.started_at || r.scheduled_at)}}</span>
           <p v-if="r.state==='unknown'" class="muted">Run ID：{{r.run_id}}<br/>未取得准确原生终态。重启、删除任务或修改计划均不证明旧执行已停止；相关目标的调度与立即执行仍受原生门禁保护。请核对外部系统，不要重复运行。</p>
+          <div v-if="r.state==='unknown'&&r.reconcile_available===true" class="ops">
+            <template v-if="pendingRecovery?.runId===r.run_id">
+              <label>外部核对结果 <select v-model="reviewedOutcome"><option value="">请选择</option><option value="applied">已核实生效</option><option value="not_applied">已核实未生效</option></select></label>
+              <label><input type="checkbox" v-model="confirmedEnded"/>已核实原执行者及外部任务全部结束，无迟到副作用</label>
+              <p class="muted">确认后只记录人工对账，暂停关联任务并跳过旧计划，不伪造原生终态或立即执行。之后须主动启用或运行。</p>
+              <button :disabled="tasks.loading||!reviewedOutcome||!confirmedEnded" @click="confirmRecovery">确认对账并暂停相关任务</button><button :disabled="tasks.loading" @click="clearRecovery">返回</button>
+            </template>
+            <button v-else :disabled="tasks.loading" @click="reviewUnknown(r.task_id,r.run_id)">核对旧运行结果…</button>
+          </div>
           <div class="ops" v-if="r.cancel_available && !tasks.cancelRequested.includes(r.run_id)">
             <template v-if="pendingCancel === r.run_id">
               <button class="danger" :disabled="tasks.loading" @click="cancelActive(r.task_id,r.run_id)">确认停止此次运行</button>
@@ -228,6 +247,10 @@ const selectedTargetRuns = computed(() =>
         </li>
       </ul>
       <p v-if="tasks.cancelNotice" class="muted" role="status">{{tasks.cancelNotice}}</p>
+      <details v-if="tasks.activeRunsAvailable&&tasks.reconciledRuns.length"><summary>人工核对记录（不代表原生运行回执）</summary>
+        <ul class="run-list"><li v-for="row in tasks.reconciledRuns" :key="row.run_id" class="run-row"><strong>{{tasks.tasks.find(t=>t.id===row.task_id)?.name||row.task_id}}</strong>
+          <span class="tag">人工核对：{{row.review.outcome==='applied'?'已核实生效':'已核实未生效'}}</span><span class="muted">{{absoluteTime(row.review.reviewed_at)}} · {{row.run_id}}</span></li></ul>
+      </details>
       <p class="muted">停止仅针对本次 Run，不修改未来计划；最终状态以原生记录为准。关闭应用后的调度与外部通知尚未接入。</p>
     </section>
 

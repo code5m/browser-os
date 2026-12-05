@@ -639,6 +639,17 @@ export interface ActiveTaskRun {
   started_at: string | null;
   state: "running" | "awaiting_history" | "unknown";
   cancel_available: boolean;
+  reconcile_available?: boolean;
+}
+export interface ReconciledTaskAdmission {
+  task_id:string;
+  target_id:string;
+  run_id:string;
+  trigger:TaskRunTrigger;
+  scheduled_at:string;
+  attempt:number;
+  admitted_at:string;
+  review:{outcome:"applied"|"not_applied";reviewed_at:string};
 }
 export interface TaskRunRecord {
   task_id: string;

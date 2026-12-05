@@ -2513,6 +2513,7 @@ fn main() {
             crate::capabilities::task::commands::task_update,
             crate::capabilities::task::commands::task_remove,
             crate::capabilities::task::commands::task_run_now,
+            crate::capabilities::task::commands::task_reconcile_unknown,
             bridge::agent_parse,
             bridge::agent_validate,
             crate::capabilities::agent::local_provider::agent_local_chat,

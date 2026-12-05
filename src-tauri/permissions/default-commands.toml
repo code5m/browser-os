@@ -155,6 +155,7 @@ commands.allow = [
     "task_update",
     "task_remove",
     "task_run_now",
+    "task_reconcile_unknown",
     "db_connect",
     "db_query",
     "db_disconnect",

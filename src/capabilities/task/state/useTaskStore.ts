@@ -17,6 +17,7 @@ import type {
   TaskDef,
   TaskRunRecord,
   ActiveTaskRun,
+  ReconciledTaskAdmission,
 } from "../../../types";
 import {
   emptyTaskDraft,
@@ -39,6 +40,7 @@ export const useTaskStore = defineStore("tasks", () => {
   const persistedRuns = ref<TaskRunRecord[]>([]);
   const manualRuns = ref<TaskRunRecord[]>([]);
   const activeRuns = ref<ActiveTaskRun[]>([]);
+  const reconciledRuns = ref<ReconciledTaskAdmission[]>([]);
   const activeRunsAvailable = ref(false);
   const cancelRequested = ref<string[]>([]);
   const cancelNotice = ref<string | null>(null);
@@ -117,13 +119,14 @@ export const useTaskStore = defineStore("tasks", () => {
     if (Array.isArray(payload)) {
       tasks.value = payload as TaskDef[];
       activeRuns.value = [];
+      reconciledRuns.value = [];
       activeRunsAvailable.value = false;
       persistedRuns.value = [];
       taskHistoryAvailable.value = false;
       taskHistoryError.value = "当前原生版本未返回精确任务历史。";
       return;
     }
-    const composite = payload as { tasks?: TaskDef[]; runs?: TaskRunRecord[] | null; history_error?: string | null; active_runs?: unknown } | null;
+    const composite = payload as { tasks?: TaskDef[]; runs?: TaskRunRecord[] | null; history_error?: string | null; active_runs?: unknown;reconciled_runs?:unknown } | null;
     if (!Array.isArray(composite?.tasks)) throw new Error("任务列表回执格式不正确");
     tasks.value = composite.tasks;
     const rows = composite.active_runs;
@@ -136,10 +139,16 @@ export const useTaskStore = defineStore("tasks", () => {
       typeof r.scheduled_at === "string" && Number.isInteger(r.attempt) && r.attempt > 0 &&
       (r.started_at === null || typeof r.started_at === "string") &&
       ["running","awaiting_history","unknown"].includes(r.state) &&
-      r.cancel_available === (r.state === "running")
+      r.cancel_available === (r.state === "running") &&
+      (r.reconcile_available===undefined||(typeof r.reconcile_available==="boolean"&&(!r.reconcile_available||r.state==="unknown")))
     ) && new Set(rows.map((r: any) => r.run_id)).size === rows.length;
     activeRunsAvailable.value = valid;
     activeRuns.value = valid ? rows as ActiveTaskRun[] : [];
+    const reviewed=composite.reconciled_runs;
+    reconciledRuns.value=Array.isArray(reviewed)&&reviewed.length<=50&&reviewed.every((r:any)=>
+      r&&typeof r.task_id==="string"&&typeof r.run_id==="string"&&typeof r.target_id==="string"&&
+      typeof r.review?.reviewed_at==="string"&&["applied","not_applied"].includes(r.review?.outcome))
+        ? reviewed as ReconciledTaskAdmission[] : [];
     if (valid) cancelRequested.value = cancelRequested.value.filter(id => activeRuns.value.some(r => r.run_id === id));
     if (Array.isArray(composite.runs) && !composite.history_error) {
       persistedRuns.value = composite.runs.slice(-500);
@@ -282,6 +291,22 @@ export const useTaskStore = defineStore("tasks", () => {
     }
   }
 
+  async function reconcileUnknown(taskId:string,runId:string,outcome:"applied"|"not_applied",confirmedEnded:boolean){
+    if(!guard()||loading.value||!confirmedEnded)return false;
+    loading.value=true;error.value=null;
+    try{
+      await refreshList(false);
+      if(!activeRunsAvailable.value||!activeRuns.value.some(row=>row.task_id===taskId&&row.run_id===runId&&row.state==="unknown"&&row.reconcile_available===true)){
+        error.value="旧运行状态已变化，未记录人工对账。";return false;
+      }
+      const accepted=await bridge.taskReconcileUnknown(taskId,runId,outcome,true);
+      if(accepted!==true){error.value="人工对账回执未确认，请刷新核对。";return false;}
+      try{await refreshList(false);}catch{error.value="对账回执已返回，最新列表读取失败；请刷新核对。";}
+      return true;
+    }catch{error.value="人工对账未确认；不会自动重跑。请刷新并检查旧运行。";return false;}
+    finally{loading.value=false;}
+  }
+
   async function removeTask(id: string): Promise<void> {
     if (!guard() || loading.value) return;
     loading.value = true;
@@ -368,6 +393,8 @@ export const useTaskStore = defineStore("tasks", () => {
     requestTaskCancel,
     isPersistedRun,
     recoveryBlocked,
+    reconciledRuns,
+    reconcileUnknown,
     targets,
     selectedTaskId,
     targetRuns,

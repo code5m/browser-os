@@ -892,6 +892,8 @@ export const bridge = {
   taskRemove: (id: string) => invoke<boolean>("task_remove", { id }),
 
   taskRunNow: (id: string) => invoke<RunSnapshot>("task_run_now", { id }),
+  taskReconcileUnknown: (taskId:string,runId:string,outcome:"applied"|"not_applied",confirmedEnded:boolean) =>
+    invoke<boolean>("task_reconcile_unknown",{taskId,runId,outcome,confirmedEnded}),
 
   // ====== M4-4 数据库面板（命令名沿用 A1 冻结的 3 条：db_connect / db_query / db_disconnect）======
   // 后端实现归 A4（M4-2.s / M4-3）；前端封装归 A5（M4-4）。A4 检查点 A4-M4-2s-database-safety
