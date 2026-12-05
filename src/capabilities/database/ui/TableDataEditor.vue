@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useDatabaseStore } from '../state/useDatabaseStore';
 import { tableChanges, dirtyTable, importTableRows, exportTableData, projectTableRows, tableTextPreview, restoreInsertDefault, insertValueLabel, selectedDeleteDraft } from '../model/studioTable.mjs';
 import { nextColumnOrder, revertDraftCell, describeGridValue, moveGridFocus, projectResultExport, rovingCells, boundedGridPageSize, draftPage, nextExpandedRows, pageSelectionState, updatePageSelection, fitGridColumnWidth } from '../model/resultGrid.mjs';
 import ColumnLayoutControls from './ColumnLayoutControls.vue';
 import GridPager from './GridPager.vue';
 import GridColumnResize from './GridColumnResize.vue';
+import GridCellMenu from './GridCellMenu.vue';
+import GridSelectionTools from './GridSelectionTools.vue';
+import {useGridSurface,type GridPoint,type GridMenuItem} from './useGridSurface';
+import {GRID_CONTINUOUS_COLUMNS,encodeGridClipboard,parseGridPaste,buildGridDraft} from '../model/gridInteraction.mjs';
 import {readColumnLayout,saveColumnLayout,gridColumns,gridColumnStyle} from '../model/columnLayout.mjs';
 const db = useDatabaseStore();
 const vRovingCells=rovingCells;
@@ -20,10 +24,19 @@ const dataViewMode=ref<'table'|'tree'|'text'>('table');
 const transposed=ref(false);
 const exportScope=ref<'batch'|'page'|'selected'>('batch');
 const includeHidden=ref(false),selectedRawRows=ref<Set<string>>(new Set());
-const gridHost=ref<HTMLElement|null>(null);
+const gridHost=ref<HTMLElement|null>(null),continuous=ref(false);
 const tableLayout=ref(readColumnLayout(null,0));
 const pageSize=ref(50);
 const filterOptions=ref(false),extractOptions=ref(false);
+type PasteReview={owner:string;document:object;page:object;baseline:string;rowKeys:string[];columns:number[]};
+const pasteReview=shallowRef<PasteReview|null>(null);
+const pasteFormat=ref<'tsv'|'json'>('tsv'),pasteText=ref(''),pasteError=ref('');
+const pasteMatrix=shallowRef<(string|null)[][]|null>(null);
+const pasteInput=ref<HTMLTextAreaElement|null>(null);
+const rangeCopyBusy=ref(false);
+let rangeCopyFlight=0,rangeDisposed=false;
+watch([pasteFormat,pasteText],()=>{pasteMatrix.value=null;pasteError.value='';},{flush:'sync'});
+onBeforeUnmount(()=>{rangeDisposed=true;++rangeCopyFlight;});
 const readOnlyCell=ref<{name:string;type:string;text:string;formatted:string|null}|null>(null);
 const recordKey=ref('');
 const expandedTableRows=ref<Set<string>>(new Set());
@@ -35,7 +48,7 @@ function toggleTableTree(key:string,event:Event){
 const prettyCell=ref(false);
 const editHost=ref<HTMLElement|null>(null),readOnlyText=ref<HTMLTextAreaElement|null>(null);
 let cellOrigin:HTMLElement|null=null;
-const exportRowsInScope=computed(()=>exportScope.value==='page'?shownRows.value:exportScope.value==='selected'?(table.value?.page?.rows||[]).filter((row:any)=>selectedRawRows.value.has(String(row.row_id))):table.value?.page?.rows||[]);
+const exportRowsInScope=computed(()=>exportScope.value==='page'?gridRawRows.value:exportScope.value==='selected'?(table.value?.page?.rows||[]).filter((row:any)=>selectedRawRows.value.has(String(row.row_id))):table.value?.page?.rows||[]);
 const dataColumns=computed(()=>table.value?.page?.table.columns||[]);
 const columnNames=computed(()=>dataColumns.value.map((column:any)=>column.name));
 const layoutScope=computed(()=>db.document.connId&&table.value?.page?JSON.stringify(['table',db.document.connId,table.value.name,columnNames.value]):null);
@@ -50,7 +63,7 @@ const effectivePageSize=computed(()=>boundedGridPageSize(pageSize.value,layoutCo
 const localPage=computed(()=>draftPage(table.value?.page?.rows||[],table.value?.inserts||[],table.value?.displayPage||0,effectivePageSize.value));
 const shownRows=computed(()=>localPage.value.raw);
 const shownInserts=computed(()=>localPage.value.inserts);
-const pageKeys=computed(()=>shownRows.value.map((row:any)=>String(row.row_id)));
+const pageKeys=computed(()=>gridRawRows.value.map((row:any)=>String(row.row_id)));
 const pageSelection=computed(()=>pageSelectionState(selectedRawRows.value,pageKeys.value));
 const selectedBatchRows=computed(()=>(table.value?.page?.rows||[]).filter((row:any)=>selectedRawRows.value.has(String(row.row_id))));
 const selectedForDelete=computed(()=>selectedBatchRows.value.filter((row:any)=>!table.value?.removed.includes(row.row_id)));
@@ -66,15 +79,182 @@ function resizeTableColumn(index:number,width:number){if(table.value?.cell||inde
 function fitTableColumn(index:number){if(table.value?.page&&!table.value.cell)resizeTableColumn(index,fitGridColumnWidth(columnNames.value[index],table.value.page.rows.slice(0,64).map((row:any)=>value(row,index))));}
 function focusGridCell(event:MouseEvent){if(!table.value?.cell&&event.target===event.currentTarget)(event.currentTarget as HTMLElement).focus();}
 
-const displayRows=computed(()=>table.value?projectTableRows({...table.value,inserts:shownInserts.value},shownRows.value,true):[]);
+const normalGrid=computed(()=>!!table.value?.page&&dataViewMode.value==='table'&&!transposed.value);
+const continuousAvailable=computed(()=>normalGrid.value&&layoutColumns.value.length<=GRID_CONTINUOUS_COLUMNS);
+const continuousActive=computed(()=>continuous.value&&continuousAvailable.value);
+const gridRawRows=computed(()=>continuousActive.value?(table.value?.page?.rows||[]):shownRows.value);
+const gridInserts=computed(()=>continuousActive.value?(table.value?.inserts||[]):shownInserts.value);
+const gridRows=computed(()=>[
+  ...gridRawRows.value.map((row:any)=>({key:'row:'+String(row.row_id),row,insert:false})),
+  ...gridInserts.value.map((row:any)=>({key:'insert:'+String(row.id),row,insert:true}))
+]);
+const gridRowKeys=computed(()=>gridRows.value.map(item=>item.key));
+const gridRowLookup=computed(()=>new Map(gridRows.value.map(item=>[item.key,item])));
+const gridRowIndex=computed(()=>new Map(gridRowKeys.value.map((key,index)=>[key,index])));
+const gridColumnIds=computed(()=>layoutColumns.value.map((item:any)=>item.index));
+const gridBlocked=computed(()=>!!table.value?.cell||!!pasteReview.value||blocked.value);
+const grid=useGridSurface({host:gridHost,rows:gridRowKeys,columns:gridColumnIds,enabled:normalGrid,blocked:gridBlocked,scope:()=>table.value?.page,owner:()=>db.activeDocument,copy:format=>void copyGridData(format),paste:startPaste});
+const {menu:cellMenu,size:rangeSize,windowRange:virtualWindow}=grid;
+const virtualOriginals=computed(()=>gridRawRows.value.slice(virtualWindow.value.start,Math.min(gridRawRows.value.length,virtualWindow.value.end)));
+const virtualInserts=computed(()=>gridInserts.value.slice(Math.max(0,virtualWindow.value.start-gridRawRows.value.length),Math.max(0,virtualWindow.value.end-gridRawRows.value.length)));
+const gridMenuTitle=computed(()=>cellMenu.value?(dataColumns.value[cellMenu.value.point.column]?.name||'字段')+' · '+(cellMenu.value.point.row.startsWith('insert:')?'新增草稿':'原始记录'):'单元格');
+function writablePoint(point:GridPoint){
+  const item=gridRowLookup.value.get(point.row),column=dataColumns.value[point.column],current=table.value;
+  return !!(current&&item&&column&&canEdit.value&&!current.cell&&!pasteReview.value&&!column.generated&&!column.binary&&(item.insert||!current.removed.includes(item.row.row_id)));
+}
+const canPasteRange=computed(()=>{
+  if(!normalGrid.value||!canEdit.value||gridBlocked.value||!rangeSize.value.rows)return false;
+  try{
+    const scope=grid.selection();
+    return scope.rowKeys.length<=100&&scope.rowKeys.every((row:string)=>scope.columns.every((column:number)=>writablePoint({row,column})));
+  }catch{return false;}
+});
+const gridMenuItems=computed<GridMenuItem[]>(()=>{
+  const point=cellMenu.value?.point,item=point?gridRowLookup.value.get(point.row):null,column=point?dataColumns.value[point.column]:null;
+  const writable=!!point&&writablePoint(point);
+  const hasDraft=!!(item&&column&&(item.insert?Object.prototype.hasOwnProperty.call(item.row.values,column.name):Object.prototype.hasOwnProperty.call(table.value?.edits[item.row.row_id]||{},column.name)));
+  return [
+    {id:'value',label:writable?'编辑单元格…':'查看完整值',shortcut:'F2'},
+    {id:'record',label:'查看记录 (Record View)'},
+    {id:'copy-cell',label:'复制单元格 TSV',separator:true,disabled:rangeCopyBusy.value},
+    {id:'copy-column',label:'复制字段名',disabled:rangeCopyBusy.value},
+    {id:'copy-range',label:'复制矩形选区 TSV',shortcut:'Ctrl+C',disabled:rangeCopyBusy.value},
+    {id:'copy-json',label:'复制选区 JSON（含 NULL）',disabled:rangeCopyBusy.value},
+    {id:'paste',label:'粘贴为本地草稿…',shortcut:'Ctrl+V',disabled:!canPasteRange.value},
+    {id:'null',label:'将此格设为 NULL（草稿）',separator:true,disabled:!writable},
+    {id:'null-range',label:'将矩形设为 NULL（草稿）',disabled:!canPasteRange.value},
+    {id:'revert-cell',label:item?.insert?'恢复 DEFAULT':'撤销当前单元格草稿',shortcut:item?.insert?undefined:'Ctrl+Alt+Z',disabled:!writable||!hasDraft},
+    {id:'remove',label:item&&!item.insert&&table.value?.removed.includes(item.row.row_id)?'恢复待删除行':'标记整行为待删除',disabled:!item||item.insert||!canEdit.value||gridBlocked.value},
+    {id:'row',label:'选择整行单元格',separator:true},
+    {id:'column',label:'选择整列单元格'},
+    {id:'all',label:'选择当前视图所有单元格',shortcut:'Ctrl+A'},
+    {id:'check-row',label:'切换当前原始行勾选',disabled:!item||item.insert},
+    {id:'clear',label:'清空矩形选区',shortcut:'Esc'}
+  ];
+});
+function chooseGridAction(id:string){
+  const point=cellMenu.value?.point;if(!point||gridBlocked.value||!normalGrid.value)return;
+  const item=gridRowLookup.value.get(point.row),column=dataColumns.value[point.column],origin=grid.elementFor(point);
+  grid.closeMenu(true);if(!item||!column||!table.value)return;
+  switch(id){
+    case 'value':if(origin)openGridCell(item.row,point.column,item.insert,origin);break;
+    case 'record':recordKey.value=point.row;break;
+    case 'copy-cell':void copyGridData('tsv',point);break;
+    case 'copy-column':void copyGridData('tsv',point,true);break;
+    case 'copy-range':void copyGridData('tsv');break;
+    case 'copy-json':void copyGridData('json');break;
+    case 'paste':startPaste();break;
+    case 'null':if(writablePoint(point))setGridNull(point);break;
+    case 'null-range':if(canPasteRange.value)setGridNull();break;
+    case 'revert-cell':
+      if(writablePoint(point)){
+        if(item.insert)restoreInsertDefault(table.value,item.row.id,column.name);
+        else revertDraftCell(table.value,item.row.row_id,column.name);
+        table.value.notice='已恢复此单元格草稿；未写入数据库。';
+      }break;
+    case 'remove':if(!item.insert)removeRow(item.row);break;
+    case 'row':grid.selectRow(point);break;
+    case 'column':grid.selectColumn(point);break;
+    case 'all':grid.selectAll();break;
+    case 'check-row':if(!item.insert)toggleRawRow(item.row);break;
+    case 'clear':grid.clear();break;
+  }
+}
+async function copyGridData(format:'tsv'|'json',point?:GridPoint,columnOnly=false){
+  const current=table.value,source=current?.page,owner=db.activeDocument;
+  if(rangeCopyBusy.value||!current||!source||!normalGrid.value||gridBlocked.value)return;
+  const flight=++rangeCopyFlight;rangeCopyBusy.value=true;
+  const owns=()=>!rangeDisposed&&flight===rangeCopyFlight&&owner===db.activeDocument&&table.value===current&&current.page===source;
+  try{
+    const scope=point?{rowKeys:[point.row],columns:[point.column]}:grid.selection();
+    const cols=scope.columns.map((index:number)=>dataColumns.value[index]);
+    if(cols.some((col:any)=>!col))throw Error('字段已变化');
+    const names=cols.map((col:any)=>col.name);
+    let text:string;
+    if(columnOnly)text=names[0];
+    else{
+      if(cols.some((col:any)=>col.binary))throw Error('含二进制字段占位，无法无损复制');
+      const matrix=scope.rowKeys.map((key:string)=>{
+        const item=gridRowLookup.value.get(key);if(!item)throw Error('记录已变化');
+        return scope.columns.map((index:number)=>{
+          const name=dataColumns.value[index].name;
+          if(item.insert)return Object.prototype.hasOwnProperty.call(item.row.values,name)?item.row.values[name]:undefined;
+          return value(item.row,index);
+        });
+      });
+      text=encodeGridClipboard(names,matrix,format);
+    }
+    await navigator.clipboard.writeText(text);
+    if(owns())current.notice=columnOnly?'已复制字段名。':'已复制本次 '+scope.rowKeys.length+' 行 × '+scope.columns.length+' 列 · '+format.toUpperCase()+'（当前草稿投影，不代表已提交数据）。';
+  }catch(e){if(owns())current.notice='复制矩形失败：'+(String(e).includes('DB_GRID_NULL_USE_JSON')?'含 NULL，请使用 JSON。':String(e).includes('DB_GRID_VALUE_UNAVAILABLE')?'含未赋值 DEFAULT 或无法无损表示的值。':String(e));}
+  finally{if(flight===rangeCopyFlight)rangeCopyBusy.value=false;}
+}
+function draftFingerprint(current:any){return JSON.stringify([current.edits,current.inserts,current.removed]);}
+function closePaste(restore=false){
+  const review=pasteReview.value;pasteReview.value=null;pasteText.value='';pasteFormat.value='tsv';pasteMatrix.value=null;pasteError.value='';
+  if(restore&&review&&db.activeDocument===review.owner&&table.value===review.document&&table.value?.page===review.page){
+    void grid.focusPoint({row:review.rowKeys[0],column:review.columns[0]});
+  }
+}
+function startPaste(){
+  const current=table.value;
+  if(!current||!canPasteRange.value){if(current)current.notice='此矩形不可编辑、超过预算或含只读字段，未开启粘贴。';return;}
+  try{
+    const scope=grid.selection();
+    pasteReview.value={owner:db.activeDocument,document:current,page:current.page,baseline:draftFingerprint(current),rowKeys:scope.rowKeys,columns:scope.columns};
+    pasteText.value='';pasteFormat.value='tsv';pasteMatrix.value=null;pasteError.value='';
+    void nextTick(()=>pasteInput.value?.focus());
+  }catch(e){current.notice='无法核对粘贴范围：'+String(e);}
+}
+function pasteOwner(){
+  const review=pasteReview.value,current=table.value;
+  if(!review||!current||review.owner!==db.activeDocument||review.document!==current||review.page!==current.page||!canEdit.value||current.cell||draftFingerprint(current)!==review.baseline)throw Error('目标数据或草稿已变化，请取消后重新选择。');
+  return {review,current};
+}
+function previewPaste(){
+  pasteMatrix.value=null;pasteError.value='';
+  try{
+    const {review,current}=pasteOwner();
+    const matrix=parseGridPaste(pasteText.value,pasteFormat.value,review.rowKeys.length,review.columns.length);
+    buildGridDraft(current,review.rowKeys,review.columns,matrix);
+    pasteMatrix.value=matrix;
+  }catch(e){pasteError.value=String(e);}
+}
+function confirmPaste(){
+  if(!pasteMatrix.value)return;
+  try{
+    const {review,current}=pasteOwner();
+    const draft=buildGridDraft(current,review.rowKeys,review.columns,pasteMatrix.value);
+    current.edits=draft.edits;current.inserts=draft.inserts;
+    const summary=review.rowKeys.length+' 行 × '+review.columns.length+' 列';
+    closePaste(true);current.notice='已将 '+summary+' 粘贴到本地草稿；未向数据库写入，仍需预览 DML 与确认事务。';
+  }catch(e){pasteMatrix.value=null;pasteError.value=String(e);}
+}
+function setGridNull(point?:GridPoint){
+  const current=table.value;if(!current||!canEdit.value||gridBlocked.value)return;
+  try{
+    const scope=point?{rowKeys:[point.row],columns:[point.column]}:grid.selection();
+    const draft=buildGridDraft(current,scope.rowKeys,scope.columns,scope.rowKeys.map(()=>scope.columns.map(()=>null)));
+    current.edits=draft.edits;current.inserts=draft.inserts;
+    current.notice='已将 '+scope.rowKeys.length+' 行 × '+scope.columns.length+' 列设为 NULL，仅本地草稿。';
+  }catch(e){current.notice='NULL 草稿未修改：'+String(e);}
+}
+watch([()=>db.activeDocument,()=>table.value,()=>table.value?.page,()=>JSON.stringify(gridRowKeys.value),()=>gridColumnIds.value.join(','),normalGrid,canEdit],()=>{if(pasteReview.value)closePaste(false);},{flush:'sync'});
+const displayRows=computed(()=>table.value?projectTableRows({...table.value,inserts:gridInserts.value},gridRawRows.value,true):[]);
 function changeLocalPage(next:number){
   if(!table.value||table.value.cell)return;
   table.value.displayPage=Math.max(0,Math.min(localPage.value.count-1,next));
 }
-function revealLastDraft(){
-  if(table.value?.cell)return;
-  changeLocalPage(localPage.value.count-1);
+function jumpToDraft(first=false){
+  if(table.value?.cell||pasteReview.value||!table.value?.inserts.length)return;
+  if(!continuousActive.value){changeLocalPage(first?Math.floor(table.value.page.rows.length/effectivePageSize.value):localPage.value.count-1);return;}
+  const current=table.value,owner=db.activeDocument,id=String((first?current.inserts[0]:current.inserts.at(-1)).id);
+  void nextTick(()=>{
+    if(table.value!==current||owner!==db.activeDocument||!continuousActive.value||!gridColumnIds.value.length)return;
+    const point={row:'insert:'+id,column:gridColumnIds.value[0]};grid.setRange(point);void grid.focusPoint(point);
+  });
 }
+function revealLastDraft(){jumpToDraft(false);}
 watch(()=>localPage.value.count,()=>{if(table.value&&!table.value.cell&&table.value.displayPage>=localPage.value.count)table.value.displayPage=localPage.value.count-1;});
 const recordRow=computed(()=>displayRows.value.find(row=>row.key===recordKey.value)||null);
 function projectedValue(row:any,index:number){
@@ -86,7 +266,7 @@ function projectedValue(row:any,index:number){
   return row.values[index];
 }
 function openProjectedCell(row:any,index:number,event:Event){
-  if(table.value?.cell)return;
+  if(table.value?.cell||pasteReview.value)return;
   const column=dataColumns.value[index];if(!column)return;
   cellOrigin=event.currentTarget as HTMLElement;
   readOnlyCell.value={name:column.name,...describeGridValue(projectedValue(row,index),column.datatype)};
@@ -138,10 +318,11 @@ function edit(row:any, index:number, insert = false) {
   current.cell = { id:insert ? row.id : row.row_id, column:column.name, insert };
   current.cellNull = original === null; current.cellText = original == null ? '' : original;
 }
-function openGridCell(row:any,index:number,insert:boolean,event:Event){
+function openGridCell(row:any,index:number,insert:boolean,event:Event|HTMLElement){
   const current=table.value,column=current?.page?.table.columns[index];
-  if(!current||!column||current.cell)return;
-  cellOrigin=(event.currentTarget as HTMLElement).closest<HTMLElement>('td[data-db-cell]')||event.currentTarget as HTMLElement;
+  if(!current||!column||current.cell||pasteReview.value)return;
+  const origin=event instanceof HTMLElement?event:event.currentTarget as HTMLElement;
+  cellOrigin=origin?.closest<HTMLElement>('td[data-db-cell]')||origin;
   if(canEdit.value&&!column.generated&&!column.binary&&(insert||!current.removed.includes(row.row_id))){
     readOnlyCell.value=null;edit(row,index,insert);
     void nextTick(()=>editHost.value?.querySelector<HTMLElement>('textarea:not(:disabled),input:not(:disabled)')?.focus());
@@ -283,10 +464,10 @@ function exportData() {
     const text=exportTableData(current.name,columns,rows,exportFormat.value,config.value?.kind);
     const url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));
     const link=document.createElement('a');link.href=url;link.download=`browseros-table-${new Date().toISOString().slice(0,10)}.${exportFormat.value}`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    current.notice='已导出所选已读取原始行，不包含未应用的草稿。';
+    current.notice='已发起所选已读取原始行的下载请求，不包含未应用草稿；实际文件是否保存尚未确认。';
   }catch(e){current.notice='导出失败：'+String(e);}
 }
-watch(()=>db.activeDocument,()=>{filterColumn.value='';acknowledged.value=false;exportScope.value='batch';pageSize.value=50;selectedRawRows.value=new Set();includeHidden.value=false;readOnlyCell.value=null;cellOrigin=null;if(table.value&&!table.value.page)void load();},{immediate:true});
+watch(()=>db.activeDocument,()=>{continuous.value=false;filterColumn.value='';acknowledged.value=false;exportScope.value='batch';pageSize.value=50;selectedRawRows.value=new Set();includeHidden.value=false;readOnlyCell.value=null;cellOrigin=null;if(table.value&&!table.value.page)void load();},{immediate:true});
 watch(()=>[db.document.transaction,db.document.busy],()=>{const current=table.value;if(current?.awaitingCommit&&db.document.transaction==='idle'&&!db.busy){current.awaitingCommit=false;if(current.lastTransaction==='pending')current.lastTransaction='unknown';current.notice=current.lastTransaction==='committed'?'已收到提交成功回执，正在重新读取数据库结果。':current.lastTransaction==='rolled_back'?'已收到回滚成功回执，正在重新读取数据库结果。':'事务已结束但未取得明确提交/回滚回执，重新读取以核对实际结果。';void load(current.offset,db.document.id,current);}});
 </script>
 <template>
@@ -295,7 +476,7 @@ watch(()=>[db.document.transaction,db.document.busy],()=>{const current=table.va
   <p v-if="!table.page">{{db.busy?'正在读取表结构与数据…':'尚未读取数据；请检查数据源及下方错误。'}}</p>
   <template v-else>
     <p class="hint">所有筛选与排序均重新请求数据库；主键自动追加为稳定排序条件。每批最多 100 行，未读取的数据不会冒充已导出。</p>
-    <p v-if="table.inserts.length" class="hint">本批有 {{table.inserts.length}} 条新增草稿，按原始行之后的页展示。<button type="button" :disabled="!!table.cell" @click="changeLocalPage(Math.floor(table.page.rows.length/effectivePageSize))">跳转首条新增草稿</button></p>
+    <p v-if="table.inserts.length" class="hint">本批有 {{table.inserts.length}} 条新增草稿，按原始行之后的页展示。<button type="button" :disabled="!!table.cell" @click="jumpToDraft(true)">跳转首条新增草稿</button></p>
     <p v-if="!table.page.stable_order" class="warning">此对象没有可验证的主键，翻页顺序可能随并发修改变化；只能查看，不能编辑。</p>
     <p v-if="!table.page.editable" class="warning">当前只读：写入要求明确的非生产权限、主键、事务表以及可安全比较的文本数据。视图、二进制列或非事务表不会被强行编辑。</p>
     <div class="tools grid-section-bar"><button type="button" :aria-expanded="filterOptions" @click="filterOptions=!filterOptions">数据库端筛选 ({{table.filters.length}})</button><small>WHERE / ORDER BY · 每批最多 100 行</small></div>
@@ -307,14 +488,20 @@ watch(()=>[db.document.transaction,db.document.busy],()=>{const current=table.va
       <span>View As</span>
       <button v-for="mode in (['table','tree','text'] as const)" :key="mode" type="button" :disabled="!!table.cell" :aria-pressed="dataViewMode===mode" @click="dataViewMode=mode">{{mode==='table'?'Table':mode==='tree'?'Tree':'Text'}}</button>
       <button type="button" :disabled="!!table.cell||dataViewMode!=='table'" :aria-pressed="transposed" @click="transposed=!transposed">⇄ 转置</button>
+      <button v-if="normalGrid" type="button" :disabled="!continuousAvailable||!!table.cell||!!pasteReview" :aria-pressed="continuousActive" :title="continuousAvailable?'仅滚动当前已读取批次和新增草稿':'宽表保护：超过 128 个可见列时保留分页'" @click="continuous=!continuous">连续滚动</button>
       <button type="button" :aria-expanded="extractOptions" @click="extractOptions=!extractOptions">导入 / 导出</button>
       <span class="view-hint">{{table.cell?'请先保存或取消当前单元格编辑再切换视图':'双击或 F2 查看 / 编辑；Ctrl+Alt+Z 撤销当前单元格草稿；树形、文本、转置只读'}}</span>
     </nav>
     <div v-if="selectedBatchRows.length" class="tools grid-selection-bar"><strong>已选 {{selectedBatchRows.length}} 个原始行</strong><button type="button" :disabled="!canEdit||!!table.cell||!selectedForDelete.length" @click="changeDeleteMarks(selectedForDelete.map((row:any)=>String(row.row_id)),true)">标记删除 {{selectedForDelete.length}} 行</button><button type="button" :disabled="!canEdit||!!table.cell||!selectedForRestore.length" @click="changeDeleteMarks(selectedForRestore.map((row:any)=>String(row.row_id)),false)">恢复待删除 {{selectedForRestore.length}} 行</button><button type="button" @click="selectedRawRows=new Set()">清除选区</button><small>仅修改本地草稿，仍需预览 DML 和确认事务。</small></div>
-    <div v-if="dataViewMode==='table' && !transposed" ref="gridHost" v-roving-cells class="grid"><table class="table-layout-grid"><thead><tr><th class="table-action-column"><input type="checkbox" :checked="pageSelection.all" :indeterminate.prop="pageSelection.partial" :disabled="!pageKeys.length" title="仅选择当前显示页原始行" aria-label="选择当前显示页全部原始行" @change="selectPage(($event.target as HTMLInputElement).checked)"/> #</th><th v-for="{column,index,headStyle,pinned,width} in layoutColumns" :key="column.name" tabindex="-1" :data-column-index="index" :style="headStyle" :class="{'table-pinned':pinned}"><div class="grid-column-heading"><button :disabled="blocked||dirtyTable(table)||column.binary" :title="column.name+' · '+column.datatype" @click="sort(column.name,$event.shiftKey)">{{column.primary?'🔑 ':''}}{{column.name}}{{sortLabel(column.name)}}</button><GridColumnResize :key="index" :name="column.name" :width="width" :disabled="!!table.cell" @resize="resizeTableColumn(index,$event)" @fit="fitTableColumn(index)"/></div></th></tr></thead><tbody>
-      <tr v-for="row in shownRows" :key="row.row_id" :class="{removed:table.removed.includes(row.row_id),'grid-row-selected':selectedRawRows.has(String(row.row_id))}"><td class="table-action-column"><input type="checkbox" :checked="selectedRawRows.has(String(row.row_id))" :aria-label="'勾选原始行 '+row.row_id" @change="toggleRawRow(row)"/><button type="button" @click="recordKey='row:'+String(row.row_id)" :disabled="!!table.cell">详情</button><button :disabled="!canEdit||!!table.cell" @click="removeRow(row)">{{table.removed.includes(row.row_id)?'恢复':'删除'}}</button></td><td v-for="{column,index,style,pinned} in layoutColumns" :key="column.name" :style="style" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify(['row',row.row_id,index])" @keydown="onTableCellKey($event,row,index)" @click="focusGridCell" @dblclick="openGridCell(row,index,false,$event)" :class="{'table-pinned':pinned,changed:table.edits[row.row_id]&&Object.prototype.hasOwnProperty.call(table.edits[row.row_id],column.name),'grid-null':value(row,index)===null}" :title="String(value(row,index)??'NULL').slice(0,1000)"><span class="cell">{{value(row,index)===null?'NULL':String(value(row,index)).slice(0,240)}}</span></td></tr>
-      <tr v-for="row in shownInserts" :key="row.id" class="inserted"><td class="table-action-column"><button type="button" @click="recordKey='insert:'+String(row.id)" :disabled="!!table.cell">详情</button><button :disabled="!canEdit||!!table.cell" @click="table.inserts=table.inserts.filter((item:any)=>item.id!==row.id)">移除新行</button></td><td v-for="{column,index,style,pinned} in layoutColumns" :key="column.name" :style="style" :class="{'table-pinned':pinned}" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify(['insert',row.id,index])" @keydown="onTableCellKey($event,row,index,true)" @click="focusGridCell" @dblclick="openGridCell(row,index,true,$event)"><span class="cell">{{insertValueLabel(row.values,column.name)}}</span></td></tr>
+    <div v-if="dataViewMode==='table' && !transposed" class="db-grid-shell">
+    <div ref="gridHost" v-roving-cells class="grid db-grid-viewport" tabindex="-1" aria-label="表数据网格" @scroll.passive="grid.onScroll" @pointerdown="grid.onPointerDown" @pointermove="grid.onPointerMove" @contextmenu="grid.onContext" @keydown.capture="grid.onKey"><table class="table-layout-grid db-grid-native" :aria-rowcount="gridRowKeys.length+1"><thead><tr><th class="table-action-column"><input type="checkbox" :checked="pageSelection.all" :indeterminate.prop="pageSelection.partial" :disabled="!pageKeys.length"  :title="continuousActive?'选择当前全部已读取原始行':'仅选择当前页原始行'" aria-label="选择当前视图全部原始行" @change="selectPage(($event.target as HTMLInputElement).checked)"/> #</th><th v-for="{column,index,headStyle,pinned,width} in layoutColumns" :key="column.name" tabindex="-1" :data-column-index="index" :style="headStyle" :class="{'table-pinned':pinned}"><div class="grid-column-heading"><button :disabled="blocked||dirtyTable(table)||column.binary" :title="column.name+' · '+column.datatype" @click="sort(column.name,$event.shiftKey)">{{column.primary?'🔑 ':''}}{{column.name}}{{sortLabel(column.name)}}</button><GridColumnResize :key="index" :name="column.name" :width="width" :disabled="!!table.cell" @resize="resizeTableColumn(index,$event)" @fit="fitTableColumn(index)"/></div></th></tr></thead><tbody>
+      <tr v-if="virtualWindow.before" class="db-grid-spacer" aria-hidden="true"><td :colspan="layoutColumns.length+1" :style="{height:virtualWindow.before+'px'}"></td></tr>
+      <tr v-for="row in virtualOriginals" :key="'row:'+String(row.row_id)" :data-grid-index="gridRowIndex.get('row:'+String(row.row_id))" :aria-rowindex="(gridRowIndex.get('row:'+String(row.row_id))??0)+2" :class="{removed:table.removed.includes(row.row_id),'grid-row-selected':selectedRawRows.has(String(row.row_id)),'db-grid-alternate':(gridRowIndex.get('row:'+String(row.row_id))??0)%2===1}"><td class="table-action-column"><input type="checkbox" :checked="selectedRawRows.has(String(row.row_id))" :aria-label="'勾选原始行 '+row.row_id" @change="toggleRawRow(row)"/><button type="button" @click="recordKey='row:'+String(row.row_id)" :disabled="!!table.cell">详情</button><button :disabled="!canEdit||!!table.cell" @click="removeRow(row)">{{table.removed.includes(row.row_id)?'恢复':'删除'}}</button></td><td v-for="{column,index,style,pinned} in layoutColumns" :key="column.name" :style="style" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify(['row',row.row_id,index])" :data-grid-row="'row:'+String(row.row_id)" :data-grid-col="index" @keydown="onTableCellKey($event,row,index)" @click="focusGridCell" @dblclick="openGridCell(row,index,false,$event)" :class="{'table-pinned':pinned,changed:table.edits[row.row_id]&&Object.prototype.hasOwnProperty.call(table.edits[row.row_id],column.name),'grid-null':value(row,index)===null,'db-grid-selected':grid.selected('row:'+String(row.row_id),index)}" :title="String(value(row,index)??'NULL').slice(0,1000)"><span class="cell">{{value(row,index)===null?'NULL':String(value(row,index)).slice(0,240)}}</span></td></tr>
+      <tr v-for="row in virtualInserts" :key="'insert:'+String(row.id)" :data-grid-index="gridRowIndex.get('insert:'+String(row.id))" :aria-rowindex="(gridRowIndex.get('insert:'+String(row.id))??0)+2" class="inserted"><td class="table-action-column"><button type="button" @click="recordKey='insert:'+String(row.id)" :disabled="!!table.cell">详情</button><button :disabled="!canEdit||!!table.cell" @click="table.inserts=table.inserts.filter((item:any)=>item.id!==row.id)">移除新行</button></td><td v-for="{column,index,style,pinned} in layoutColumns" :key="column.name" :style="style" :class="{'table-pinned':pinned,'db-grid-selected':grid.selected('insert:'+String(row.id),index)}" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify(['insert',row.id,index])" :data-grid-row="'insert:'+String(row.id)" :data-grid-col="index" @keydown="onTableCellKey($event,row,index,true)" @click="focusGridCell" @dblclick="openGridCell(row,index,true,$event)"><span class="cell">{{insertValueLabel(row.values,column.name)}}</span></td></tr>
+      <tr v-if="virtualWindow.after" class="db-grid-spacer" aria-hidden="true"><td :colspan="layoutColumns.length+1" :style="{height:virtualWindow.after+'px'}"></td></tr>
     </tbody></table></div>
+    <GridCellMenu v-if="cellMenu" :anchor="cellMenu" :title="gridMenuTitle" :items="gridMenuItems" @choose="chooseGridAction" @close="grid.closeMenu"/>
+    </div>
     <div v-else-if="dataViewMode==='table' && transposed" v-roving-cells class="grid table-transposed" aria-label="转置表数据，只读">
       <table><thead><tr><th>字段 / 行</th><th v-for="row in displayRows" :key="row.key"><button type="button" @click="recordKey=row.key">{{row.id}} · {{rowStatus(row.status)}}</button></th></tr></thead>
       <tbody><tr v-for="{column,index} in layoutColumns" :key="column.name"><th>{{column.name}}</th><td v-for="row in displayRows" :key="row.key" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify([row.key,index])" @keydown="moveGridFocus($event)" @keydown.enter.prevent="openProjectedCell(row,index,$event)" @dblclick="openProjectedCell(row,index,$event)">{{projectedValue(row,index)===null?'NULL':String(projectedValue(row,index)).slice(0,240)}}</td></tr></tbody></table>
@@ -325,6 +512,15 @@ watch(()=>[db.document.transaction,db.document.busy],()=>{const current=table.va
       </details>
     </div>
     <div v-else><p v-if="readText.truncated" class="warning" role="status">预览已截断，不是完整 JSON。导出仅包含当前批次原始数据，不含未提交草稿；含二进制字段时无法导出。</p><pre class="table-text" aria-label="表数据 JSON 文本预览，只读">{{readText.text}}</pre></div>
+    <section v-if="pasteReview" class="db-grid-paste" aria-label="矩形粘贴审阅" @keydown.esc.stop.prevent="closePaste(true)">
+      <strong>粘贴到本地草稿 · {{pasteReview.rowKeys.length}} 行 × {{pasteReview.columns.length}} 列</strong>
+      <small>{{config?.name}} / {{table.name}} · 目标列：{{pasteReview.columns.slice(0,12).map(index=>columnNames[index]).join('、')}}{{pasteReview.columns.length>12?'…':''}}。按当前选区位置对应；不能改变其他列、增加记录或直接写库。</small>
+      <div class="tools"><label>格式 <select v-model="pasteFormat"><option value="tsv">TSV（不含表头）</option><option value="json">JSON（矩阵或 rows 对象）</option></select></label><small>TSV 值都是文本；JSON 只接受字符串与 null，保留 NULL 和空串的区别。</small></div>
+      <textarea ref="pasteInput" v-model="pasteText" :maxlength="5242880" rows="4" aria-label="粘贴数据" placeholder="在这里粘贴，与所选矩形的行列数完全一致"/>
+      <p v-if="pasteError" class="warning" role="alert">{{pasteError}}</p>
+      <div v-if="pasteMatrix" class="db-grid-paste-preview"><strong>已核对 {{pasteMatrix.length}} × {{pasteReview.columns.length}} · 尚未修改</strong><pre>{{JSON.stringify(pasteMatrix.slice(0,3).map(row=>row.slice(0,6).map(value=>typeof value==='string'&&value.length>100?value.slice(0,100)+'…':value)),null,2)}}</pre><small>仅预览前 3 行、6 列的显示摘要。完整值由草稿校验保护，仍需 DML 审阅。</small></div>
+      <div class="tools"><button type="button" :disabled="!canEdit" @click="previewPaste">核对数据与范围</button><button type="button" :disabled="!pasteMatrix||!canEdit" @click="confirmPaste">应用到本地草稿</button><button type="button" @click="closePaste(true)">取消</button></div>
+    </section>
     <section v-if="recordRow" class="cell-editor" aria-label="表数据记录详情">
       <strong>记录 {{recordRow.id}} · {{rowStatus(recordRow.status)}} · 只读投影</strong><button type="button" @click="recordKey=''">关闭记录详情</button>
       <div class="record-field" v-for="{column,index} in layoutColumns" :key="column.name"><span>{{column.name}} · {{column.datatype}}</span><button type="button" :disabled="!!table.cell" @click="openProjectedCell(recordRow,index,$event)">{{projectedValue(recordRow,index)===null?'NULL':String(projectedValue(recordRow,index)).slice(0,240)}}</button></div>
@@ -334,8 +530,16 @@ watch(()=>[db.document.transaction,db.document.busy],()=>{const current=table.va
     <section v-if="table.cell" ref="editHost" class="cell-editor" @keydown.esc.stop.prevent="table.cell=null"><strong>编辑 {{table.cell.column}} · 只修改草稿</strong><label><input v-model="table.cellNull" type="checkbox"/>设为 NULL（不同于空字符串）</label><textarea v-model="table.cellText" :disabled="table.cellNull" rows="4" aria-label="单元格值"/><button :disabled="!canEdit" @click="saveCell">保存到草稿（文本或 NULL）</button><button v-if="table.cell.insert" :disabled="!canEdit" @click="restoreDefault">恢复数据库默认值 DEFAULT</button><button v-if="!table.cell.insert&&table.edits[table.cell.id]&&Object.prototype.hasOwnProperty.call(table.edits[table.cell.id],table.cell.column)" :disabled="!canEdit" @click="revertCell">仅撤销此格草稿</button><button @click="table.cell=null">不修改</button></section>
     <section v-if="table.ticket" class="confirmation" aria-label="DML 执行预览"><strong>请核对数据源、SQL 和绑定参数</strong><p>每行会重新锁定并比对原值。任一冲突导致整批回滚；应用成功后仍需单独提交事务。</p><div v-for="(statement,index) in table.ticket.statements" :key="index"><code>{{statement.sql}}</code><details><summary>{{statement.parameters.length}} 个绑定参数</summary><pre>{{JSON.stringify(statement.parameters,null,2)}}</pre></details></div><label><input v-model="acknowledged" type="checkbox"/>我已核对 {{config?.name}} / {{table.name}} 的 {{table.ticket.statements.length}} 项操作</label><button :disabled="!acknowledged||db.busy" @click="apply">应用到事务（不自动提交）</button><button :disabled="db.busy" @click="cancelPreview">取消预览</button></section>
     <div class="tools grid-section-bar"><strong>数据库批次</strong><button :disabled="blocked||dirtyTable(table)||table.offset===0" @click="load(0)">首批</button><button :disabled="blocked||dirtyTable(table)||table.offset===0" @click="load(table.offset-100)">上一批</button><span>服务端第 {{table.offset/100+1}} 批 · 已读取 {{table.page.rows.length}} 行</span><button :disabled="blocked||dirtyTable(table)||!table.page.has_more||table.offset>=50000" @click="load(table.offset+100)">下一批</button><small>不推断全表总量。</small></div>
-    <GridPager :page="localPage.page" :total="localPage.total" :size="pageSize" :effective-size="effectivePageSize" :disabled="!!table.cell" scope="本批显示" @page="changeLocalPage" @size="pageSize=$event"><span>原始 {{shownRows.length}} 行 + 草稿 {{shownInserts.length}} 行</span></GridPager>
-    <div v-show="extractOptions" class="tools grid-extract-options"><input ref="fileInput" type="file" accept=".csv,.tsv,.json" class="file-input" @change="imported"/><button :disabled="!canEdit||!!table.cell" @click="fileInput?.click()">导入为新增草稿…</button><select v-model="exportFormat" aria-label="表数据导出格式"><option value="csv">CSV</option><option value="tsv">TSV</option><option value="json">JSON</option><option value="sql">SQL INSERT</option><option value="markdown">Markdown</option></select><label>导出范围 <select v-model="exportScope" aria-label="表数据导出范围"><option value="batch">已读取批次</option><option value="page">当前显示页</option><option value="selected">勾选原始行</option></select></label><label><input v-model="includeHidden" type="checkbox"/>包含隐藏列（显式选择）</label><button :disabled="!selectedRawRows.size" @click="selectedRawRows=new Set()">清除选区</button><button :disabled="db.busy||(exportScope==='selected'&&!exportRowsInScope.length)||!tableExportIndices.length" @click="exportData">导出所选范围</button><small>导出范围：{{exportRowsInScope.length}} 行 × {{tableExportIndices.length}} 列（{{includeHidden?'含隐藏列':'仅可见列'}}，原字段顺序，原始数据，不包含草稿；不是全表）。JSON 保留 NULL；SQL INSERT 要求全部字段。</small><small>导入最多 100 行；CSV 空字段保持空字符串，JSON null 保持 NULL。</small></div>
+    <div v-if="continuousActive" class="db-grid-status">
+      <strong>连续滚动 · 当前批次</strong><span>已读原始 {{gridRawRows.length}} 行 + 新增草稿 {{gridInserts.length}} 行 · 渲染 {{virtualOriginals.length+virtualInserts.length}} 行</span>
+      <GridSelectionTools :size="rangeSize" :busy="rangeCopyBusy" :can-paste="canPasteRange" :disabled="gridBlocked" @copy="copyGridData($event)" @paste="startPaste" @clear="grid.clear"/>
+      <button type="button" :disabled="!!table.cell||!!pasteReview" @click="continuous=false">返回分页</button>
+    </div>
+    <GridPager v-else :page="localPage.page" :total="localPage.total" :size="pageSize" :effective-size="effectivePageSize" :disabled="!!table.cell||!!pasteReview" scope="本批显示" @page="changeLocalPage" @size="pageSize=$event">
+      <span>原始 {{shownRows.length}} 行 + 草稿 {{shownInserts.length}} 行</span>
+      <GridSelectionTools v-if="normalGrid" :size="rangeSize" :busy="rangeCopyBusy" :can-paste="canPasteRange" :disabled="gridBlocked" @copy="copyGridData($event)" @paste="startPaste" @clear="grid.clear"/>
+    </GridPager>
+    <div v-show="extractOptions" class="tools grid-extract-options"><input ref="fileInput" type="file" accept=".csv,.tsv,.json" class="file-input" @change="imported"/><button :disabled="!canEdit||!!table.cell" @click="fileInput?.click()">导入为新增草稿…</button><select v-model="exportFormat" aria-label="表数据导出格式"><option value="csv">CSV</option><option value="tsv">TSV</option><option value="json">JSON</option><option value="sql">SQL INSERT</option><option value="markdown">Markdown</option></select><label>导出范围 <select v-model="exportScope" aria-label="表数据导出范围"><option value="batch">已读取批次</option><option value="page">{{continuousActive?'当前连续视图（原始行）':'当前显示页'}}</option><option value="selected">勾选原始行</option></select></label><label><input v-model="includeHidden" type="checkbox"/>包含隐藏列（显式选择）</label><button :disabled="!selectedRawRows.size" @click="selectedRawRows=new Set()">清除选区</button><button :disabled="db.busy||(exportScope==='selected'&&!exportRowsInScope.length)||!tableExportIndices.length" @click="exportData">导出所选范围</button><small>导出范围：{{exportRowsInScope.length}} 行 × {{tableExportIndices.length}} 列（{{includeHidden?'含隐藏列':'仅可见列'}}，原字段顺序，原始数据，不包含草稿；不是全表）。JSON 保留 NULL；SQL INSERT 要求全部字段。</small><small>导入最多 100 行；CSV 空字段保持空字符串，JSON null 保持 NULL。</small></div>
   </template>
   <p v-if="table.notice" role="status">{{table.notice}}</p>
 </section>
@@ -373,4 +577,8 @@ watch(()=>[db.document.transaction,db.document.busy],()=>{const current=table.va
 .table-data-editor{--grid-line:#364256;--grid-toolbar:#232c3a;--grid-text:#d6dfeb;--grid-muted:#a5b5ca;--grid-accent:#72acff;gap:4px}
 .table-data-editor .tools{padding:4px 7px;gap:4px 6px;font-size:11px}.table-data-editor .tools button,.table-data-views button{padding:4px 7px;min-height:26px;border-radius:4px}.grid-section-bar,.grid-active-filters,.grid-extract-options{border:1px solid var(--grid-line);border-radius:3px}.grid-selection-bar{background:#e5eefb;color:#254365;border:1px solid #99b6d8}.grid-selection-bar small{color:inherit}.grid-column-heading{position:relative;min-height:22px;padding-right:10px;display:flex;align-items:center}.grid-column-heading>button:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;text-align:left}.table-data-editor .grid th,.table-data-editor .grid td{height:25px;padding:3px 7px;box-sizing:border-box;line-height:1.45;overflow:hidden;text-overflow:ellipsis}.table-data-editor .grid .cell{display:block;pointer-events:none;min-width:0;max-width:none;white-space:pre;overflow:hidden;text-overflow:ellipsis}.table-layout-grid .table-action-column{padding:2px 3px;text-align:center}.table-action-column input{vertical-align:middle;margin:0 2px 0 0}.table-action-column button{font-size:10px;padding:1px 3px}
 .table-layout-grid tbody tr:nth-child(even):not(.removed):not(.inserted) td:not(.changed):not(.table-pinned):not(.table-action-column){background:#f1f5fa}.table-layout-grid tbody .grid-row-selected:not(.removed) td:not(.changed){background:#dbe9fc;color:#203d63}.table-layout-grid td.grid-null{font-style:italic;opacity:.82}.table-data-editor .grid td[data-db-cell]:focus-visible{outline:2px solid #3488dd;outline-offset:-2px;background:#e1eeff;color:#15263c}
+</style>
+
+<style scoped>
+.table-data-editor .db-grid-shell>.grid.db-grid-viewport{flex:1 1 0;min-height:0;max-height:640px;resize:none;overflow:auto}.table-data-editor .db-grid-shell{min-height:190px;flex:1 1 300px}.db-grid-paste-preview pre{max-height:140px;overflow:auto;margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}.table-data-editor .db-grid-native .table-action-column button{padding:0 2px;line-height:16px;min-height:0;white-space:nowrap}.table-data-editor .db-grid-native .table-action-column input{width:13px;height:13px}
 </style>
