@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue';
 const AiAssistant=defineAsyncComponent(()=>import('../../../components/system/AiAssistant.vue'));
 import { useDatabaseStore } from '../state/useDatabaseStore';
 import { riskLabel, productionLabel } from '../../../utils/dbUi';
@@ -15,7 +15,23 @@ const connection=computed(()=>db.connections.find(c=>c.id===db.document.connId))
 const config=computed(()=>db.configs.find(c=>c.id===db.document.connId));
 const sourceLabel=computed(()=>connection.value?`${connection.value.name} · ${config.value?.database||''}`:'请从左侧选择数据源');
 const columns=computed(()=>db.objectDetailMode==='columns'?db.objectDetailRows.map(row=>row[0]):[]);
-watch(()=>db.activeDocument,()=>{pendingTransaction.value=null;acknowledged.value=false;});
+watch(()=>db.activeDocument,()=>{pendingTransaction.value=null;acknowledged.value=false;notice.value='';});
+function documentTabKey(event:KeyboardEvent){
+  if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+  const target=event.target as HTMLElement|null, tabs=Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const index=tabs.indexOf(target as HTMLButtonElement);if(index<0||!tabs.length)return;
+  event.preventDefault();
+  const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;
+  const id=tabs[next].dataset.documentTab;if(!id)return;
+  db.activateDocument(id);void nextTick(()=>tabs[next]?.focus());
+}
+function workspaceTabKey(event:KeyboardEvent){
+  if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+  const target=event.target as HTMLElement|null,tabs=Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const index=tabs.indexOf(target as HTMLButtonElement);if(index<0||!tabs.length)return;
+  event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;
+  const keys=['query','schema','assistant'] as const;workspaceTab.value=keys[next];void nextTick(()=>tabs[next]?.focus());
+}
 function run(request:{text:string;batch:boolean}){void db.requestRunText(request.text,request.batch);}
 function transaction(action:string,writable=false){pendingTransaction.value={document:db.activeDocument,action,writable};acknowledged.value=false;}
 async function confirmTransaction(){const pending=pendingTransaction.value;if(!pending||!acknowledged.value||pending.document!==db.activeDocument)return;pendingTransaction.value=null;await db.sessionAction(pending.action,{writable:pending.writable,confirmed:true});}
@@ -29,11 +45,11 @@ async function closeSession(){
 </script>
 <template>
 <section class="database-workspace" aria-label="SQL 查询工作区">
-  <div class="documents" role="tablist"><div v-for="document in db.documents" :key="document.id" class="document-tab" :class="{active:document.id===db.activeDocument}"><button role="tab" :aria-selected="document.id===db.activeDocument" :title="db.connections.find(c=>c.id===document.connId)?.name||'未绑定数据源'" @click="db.activateDocument(document.id)">{{document.name}}<span v-if="document.transaction&&document.transaction!=='idle'"> ●</span><span v-if="document.busy"> · 执行中</span></button><button :disabled="document.busy" :aria-label="'关闭 '+document.name" @click="db.closeDocument(document.id)">×</button></div><button @click="db.newDocument()">＋ 查询</button></div>
-  <nav class="workspace-tabs" role="tablist" aria-label="数据库工作区">
-    <button role="tab" :aria-selected="workspaceTab==='query'" :class="{active:workspaceTab==='query'}" @click="workspaceTab='query'">◉ Query</button>
-    <button role="tab" :aria-selected="workspaceTab==='schema'" :class="{active:workspaceTab==='schema'}" @click="workspaceTab='schema'">▦ Schema</button>
-    <button role="tab" :aria-selected="workspaceTab==='assistant'" :class="{active:workspaceTab==='assistant'}" @click="workspaceTab='assistant'">✦ AI Assistant</button>
+  <div class="documents" role="tablist" aria-label="SQL 查询页签" @keydown="documentTabKey"><div v-for="document in db.documents" :key="document.id" class="document-tab" :class="{active:document.id===db.activeDocument}"><button role="tab" :data-document-tab="document.id" :tabindex="document.id===db.activeDocument?0:-1" :aria-selected="document.id===db.activeDocument" :title="db.connections.find(c=>c.id===document.connId)?.name||'未绑定数据源'" @click="db.activateDocument(document.id)">{{document.name}}<span v-if="document.transaction&&document.transaction!=='idle'"> ●</span><span v-if="document.busy"> · 执行中</span></button><button :disabled="document.busy" :aria-label="'关闭 '+document.name" @click="db.closeDocument(document.id)">×</button></div><button @click="db.newDocument()">＋ 查询</button></div>
+  <nav class="workspace-tabs" role="tablist" aria-label="数据库工作区" @keydown="workspaceTabKey">
+    <button role="tab" :tabindex="workspaceTab==='query'?0:-1" :aria-selected="workspaceTab==='query'" :class="{active:workspaceTab==='query'}" @click="workspaceTab='query'">◉ Query</button>
+    <button role="tab" :tabindex="workspaceTab==='schema'?0:-1" :aria-selected="workspaceTab==='schema'" :class="{active:workspaceTab==='schema'}" @click="workspaceTab='schema'">▦ Schema</button>
+    <button role="tab" :tabindex="workspaceTab==='assistant'?0:-1" :aria-selected="workspaceTab==='assistant'" :class="{active:workspaceTab==='assistant'}" @click="workspaceTab='assistant'">✦ AI Assistant</button>
   </nav>
   <template v-if="workspaceTab==='query'">
   <div v-if="db.closePending" class="confirmation">关闭会丢弃本页 SQL 草稿，并回滚本页未提交事务。<button @click="db.closeDocument(db.closePending!,true)">回滚并关闭页签</button><button @click="db.closePending=null">保留页签</button></div>
@@ -41,8 +57,8 @@ async function closeSession(){
   <p v-show="!resultMaximized" class="source-note">每页 SQL 固定绑定自己的数据源；选择另一个数据源不会把已有 SQL 静默改到新库。最多 4 个原生会话，空闲 5 分钟自动回滚并释放。</p>
   <div v-if="pendingTransaction && !resultMaximized" class="confirmation"><strong>{{pendingTransaction.action==='commit'?'确认提交本会话的事务':pendingTransaction.action==='rollback'?'确认回滚本会话的未提交修改':'确认开启允许写入的事务'}}</strong><p>{{sourceLabel}}；生产环境及未知环境仍由原生安全策略拒绝写入。</p><label><input v-model="acknowledged" type="checkbox"/>我已核对当前页的数据源与事务</label><button :disabled="!acknowledged||db.busy" @click="confirmTransaction">确认</button><button @click="pendingTransaction=null">取消</button></div>
   <TableDataEditor v-if="db.document.tableData"/>
-  <SqlEditor v-else v-show="!resultMaximized" :model-value="db.sql" :disabled="db.document.busy||db.confirmOpen||db.document.closing||db.document.closeFailed||db.document.transaction==='unknown'" :objects="db.schema.map(item=>item.name)" :columns="columns" :catalog="db.completionCatalog" :source-label="sourceLabel" @update:model-value="db.sql=$event" @run="run"/>
-  <div v-show="!resultMaximized" class="actions"><button :disabled="!db.document.busy" @click="db.cancelQuery()">取消查询</button><button :disabled="db.busy||!db.sql.trim()||config?.kind!=='mysql'" @click="db.explainCurrentSql()">EXPLAIN SELECT</button><button :disabled="!db.document.raw&&!db.document.error" @click="db.clearResult()">清空结果</button><button :aria-pressed="historyOpen" @click="historyOpen=!historyOpen">查询历史</button><span>{{riskLabel(db.risk)}} · {{productionLabel(db.verdict)}}</span></div>
+  <SqlEditor v-else :key="db.activeDocument" v-show="!resultMaximized" :model-value="db.sql" :disabled="db.document.busy||db.confirmOpen||db.document.closing||db.document.closeFailed||db.document.transaction==='unknown'" :objects="db.schema.map(item=>item.name)" :columns="columns" :catalog="db.completionCatalog" :source-label="sourceLabel" @update:model-value="db.sql=$event" @run="run"/>
+  <div v-show="!resultMaximized" class="actions"><button :disabled="!db.document.queryId||db.document.cancelState==='requesting'||db.document.cancelState==='requested'" @click="db.cancelQuery()">{{db.document.cancelState==='requested'?'已请求取消':db.document.cancelState==='requesting'?'请求中…':'取消查询'}}</button><button :disabled="db.busy||!db.sql.trim()||config?.kind!=='mysql'" @click="db.explainCurrentSql()">EXPLAIN SELECT</button><button :disabled="!db.document.raw&&!db.document.error" @click="db.clearResult()">清空结果</button><button :aria-pressed="historyOpen" @click="historyOpen=!historyOpen">查询历史</button><span>{{riskLabel(db.risk)}} · {{productionLabel(db.verdict)}}</span></div>
   <div v-if="db.confirmOpen && !resultMaximized" class="confirmation"><strong>确认执行本数据源上的 SQL</strong><p>{{sourceLabel}}；允许写入不表示绕过生产保护。</p><pre>{{db.pendingSql}}</pre><button :disabled="db.busy" @click="db.confirmRun()">确认执行</button><button @click="db.cancelConfirm()">取消</button></div>
   <section v-if="historyOpen && !resultMaximized" class="history"><label><input type="checkbox" :checked="db.rememberQueries" @change="db.setRememberQueries(($event.target as HTMLInputElement).checked)"/>仅在本次会话记录 SQL（最多 30 条，不落盘）</label><button @click="db.clearQueryHistory()">清空历史</button><button v-for="item in db.queryHistory" :key="item.id" :disabled="db.busy" :title="item.sql" @click="db.reuseHistory(item)">{{item.at}} · {{item.connection}} · {{item.sql.slice(0,120)}}</button></section>
   <p v-if="db.error && !resultMaximized" class="error" role="alert">{{db.error}}</p><p v-if="notice" role="status">{{notice}}</p>
