@@ -2,6 +2,9 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { selectChatHistory, utf8Bytes, createChatRequestId } from '../model/chatHistory.mjs';
 import { aiService, type AiProfile, type TextRunRecord, type TextRunSummary } from '../../../settings/public';
+import ChatMessageContent from './ChatMessageContent.vue';
+import ChatTextAttachment from './ChatTextAttachment.vue';
+import {appendTextAttachment,chatCommands,commandDraft,responseStyles,responseInstruction} from '../model/chatComposer.mjs';
 
 const props = defineProps<{ active?: boolean }>();
 type ChatLine = { role: 'user' | 'assistant'; content: string };
@@ -10,6 +13,7 @@ const modelId = ref('');
 const modelSelectionRequired = ref(false);
 const modelNotice = ref('');
 const prompt = ref('');
+const chatInput=ref<HTMLTextAreaElement|null>(null),commandOpen=ref(false),attachmentRevision=ref(0),responseStyle=ref('default');
 const lines = ref<ChatLine[]>([]);
 const busy = ref(false);
 const loading = ref(false);
@@ -28,6 +32,23 @@ let historyRevision = 0;
 const pendingRetry = ref<PendingTurn | null>(null);
 let sessionVersion = 0;
 const error = ref('');
+const plainCommands=chatCommands.filter(command=>['/ask','/explain','/summary','/plan','/review'].includes(command.name));
+function addTextAttachment(item:{name:string;text:string}){
+  if(busy.value||props.active===false)return;
+  try{prompt.value=appendTextAttachment(prompt.value,item);error.value='';}
+  catch(reason){error.value=reason instanceof Error?reason.message:'无法加入附件。';}
+}
+function choosePlainCommand(command:(typeof chatCommands)[number]){
+  if(busy.value)return;
+  prompt.value=commandDraft(prompt.value,command);commandOpen.value=false;chatInput.value?.focus();
+}
+function applyResponsePreference(){
+  const instruction=responseInstruction(responseStyle.value);
+  if(!instruction||busy.value)return;
+  const next=prompt.value?instruction+'\n'+prompt.value:instruction;
+  if(next.length>12000||utf8Bytes(next)>24000){error.value='草稿超过消息限制，请精简后再添加。';return;}
+  prompt.value=next;chatInput.value?.focus();
+}
 const canSend = computed(() => !modelSelectionRequired.value && models.value.some(model => model.id === modelId.value) && !!prompt.value.trim() && prompt.value.trim().length <= 12000 && utf8Bytes(prompt.value.trim()) <= 24000 && !busy.value && !loading.value && !historyLoading.value
   && (!restored.value || restored.value.can_continue && restored.value.kind === 'chat'
       && restored.value.profile_id === modelId.value
@@ -135,7 +156,7 @@ async function stopReply() {
 }
 function newConversation() {
   if (busy.value) return;
-  sessionVersion++;
+  sessionVersion++;attachmentRevision.value++;commandOpen.value=false;
   pendingRetry.value = null;
   lastRun.value = null;
   restored.value = null;
@@ -181,7 +202,7 @@ async function restoreRun(id:string) {
     modelId.value = original?.id ?? '';
     modelSelectionRequired.value = !original;
     modelNotice.value = original ? '' : '历史记录的原模型不可用；可查看记录，但不会切换模型续跑。';
-    sessionVersion++;
+    sessionVersion++;attachmentRevision.value++;commandOpen.value=false;
     pendingRetry.value = null;
     lastRun.value = record.id;
     lines.value = record.messages;
@@ -242,7 +263,7 @@ async function forgetRestoredRun() {
   }
 }
 watch(() => props.active, active => {
-  if (active === false && currentRequestId) void stopReply();
+  if(active===false){attachmentRevision.value++;commandOpen.value=false;if(currentRequestId)void stopReply();}
 });
 onBeforeUnmount(() => {
   historyRevision++;
@@ -274,10 +295,17 @@ onMounted(refreshModels);
       <p v-if="restored.archived" class="hint">历史运行回执已归档，活跃记录容量已释放；运行 ID 仍保留。</p>
       <details v-if="canForget(restored)&&!restored.archived&&(restored.has_payload||restored.forgotten)"><summary>{{restored.forgotten?'重试归档':'清理本条历史运行的内容并归档'}}</summary><p>已被接替的运行只有在后续检查点确实持久化后才能归档，不会结束仍在进行的任务。清理后此条内容不可恢复，保留运行 ID；其他记录可能仍保存上下文副本。归档发布确认前不会移除活跃记录。</p><button :disabled="busy||historyLoading" @click="forgetRestoredRun">{{restored.forgotten?'确认重试归档':'确认清理并归档'}}</button></details>
     </section>
-    <main class="history" aria-live="polite"><p v-if="!lines.length" class="hint">选择一个已配置模型即可开始聊天，无需输入项目地址。编码和文件操作请切换到「编码工作区」。</p><article v-for="(line,index) in lines" :key="index" :class="line.role"><strong>{{line.role==='user'?'你':'智能体'}}</strong><p>{{line.content}}</p></article></main>
+    <main class="history" aria-live="polite"><p v-if="!lines.length" class="hint">选择一个已配置模型即可开始聊天，无需输入项目地址。编码和文件操作请切换到「编码工作区」。</p><article v-for="(line,index) in lines" :key="index" :class="line.role"><strong>{{line.role==='user'?'你':'智能体'}}</strong><ChatMessageContent v-if="line.role==='assistant'" :content="line.content"/><p v-else>{{line.content}}</p></article></main>
     <p v-if="error" class="error" role="alert">{{error}}</p><p v-if="utf8Bytes(prompt.trim()) > 24000" class="error">消息超过后端 24000 字节限制</p>
     <form class="composer" aria-label="普通 AI 对话输入框" @submit.prevent="send">
-      <textarea v-model="prompt" :disabled="busy" maxlength="12000" rows="3" placeholder="输入想讨论的问题…（无需项目路径）" aria-label="聊天消息" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send"></textarea>
+      <textarea ref="chatInput" v-model="prompt" :disabled="busy" maxlength="12000" rows="3" placeholder="输入想讨论的问题…（无需项目路径）" aria-label="聊天消息" @input="commandOpen=/^\/[a-z]*$/i.test(prompt)" @keydown.esc="commandOpen=false" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send"></textarea>
+      <div class="composer-options">
+        <ChatTextAttachment :scope="String(attachmentRevision)" :disabled="busy||props.active===false" @add="addTextAttachment"/>
+        <button type="button" :disabled="busy" :aria-expanded="commandOpen" @click="commandOpen=!commandOpen">/ 指令</button>
+        <select v-model="responseStyle" :disabled="busy" aria-label="回答详略"><option v-for="style in responseStyles" :key="style.id" :value="style.id">{{style.label}}</option></select>
+        <button type="button" :disabled="busy||responseStyle==='default'" @click="applyResponsePreference">加入回答要求</button>
+      </div>
+      <section v-if="commandOpen" class="plain-commands" aria-label="快捷指令"><button v-for="command in plainCommands" :key="command.name" type="button" :disabled="busy" @click="choosePlainCommand(command)">{{command.name}} · {{command.text}}</button></section>
       <div class="composer-options">
         <span class="mode-label">Chat · 普通聊天</span>
         <select :value="modelId" :disabled="busy || loading || historyLoading" aria-label="聊天模型" title="切换模型新建会话，保留未发送草稿" @change="chooseModel"><option value="" disabled>选择聊天模型</option><option v-for="model in models" :key="model.id" :value="model.id">{{ model.name }} · {{ model.model }}</option></select>
@@ -300,4 +328,6 @@ onMounted(refreshModels);
 .composer-options button{min-width:0;padding:8px}
 .mode-label{font-size:12px;color:#9dacc3}
 .composer-note{margin:0;overflow-wrap:anywhere}
+.plain-commands{display:flex;gap:5px;flex-wrap:wrap;max-height:140px;overflow:auto}.plain-commands button{text-align:left;font-size:12px}
+.plain-chat .composer{max-height:48%;overflow:auto}
 </style>

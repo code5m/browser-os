@@ -59,7 +59,13 @@ function onEditorKeydown(event:KeyboardEvent){
   runEditorShortcut(event,settings.keymapScheme,target,{readOnly:!!props.readOnly,save:()=>emit('save')});
 }
 function renameSymbol(){if(!ready.value||props.diff||props.readOnly||mountedPath!==props.path)return;editor?.focus();void editor?.getAction('editor.action.rename')?.run();}
-defineExpose({renameSymbol});
+function selectedCode(){
+  if(!ready.value||props.diff||props.readOnly||mountedPath!==props.path||editor?.getModel?.()!==model)return null;
+  const range=editor.getSelection?.();
+  if(!range||range.isEmpty())return null;
+  return {path:props.path,start:range.startLineNumber,end:range.endLineNumber,text:model.getValueInRange(range)};
+}
+defineExpose({renameSymbol,selectedCode});
 async function mountEditor(){
   if(!host.value || !monaco || !initialized || disposed)return;
   const version=++generation;++lspGeneration;definitionTargets.clear();clearTimeout(diagnosticTimer);ready.value=false;error.value='';emit('ready',false);
