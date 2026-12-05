@@ -85,6 +85,17 @@ const taskSession=ref("");
 const locatedTransfer=ref("");
 const historyOrigin=ref<DownloadHistoryRow|null>(null);
 const historyBusy=ref(false),historyNotice=ref(""),confirmClearHistory=ref(false);
+const historyConfirm=ref<{row:DownloadHistoryRow;operation:"open_file"|"open_folder"}|null>(null);
+async function executeHistoryOpen(){
+  const review=historyConfirm.value;
+  if(!review||!review.row.receipt_id||historyBusy.value||taskBusy.value||!downloadPanelOpen.value)return;
+  if(!savedHistory.value?.rows.some(row=>row.receipt_id===review.row.receipt_id)){historyConfirm.value=null;return;}
+  const epoch=downloadPanelEpoch;historyConfirm.value=null;historyBusy.value=true;
+  try{await bridge.openDownloadHistory(review.row.receipt_id,review.operation);
+    if(epoch===downloadPanelEpoch)historyNotice.value="已派发系统打开请求，不代表文件已成功打开。";
+  }catch{if(epoch===downloadPanelEpoch)historyNotice.value="未确认打开：凭据不可用、文件已移动或修改，或系统拒绝派发。";}
+  finally{historyBusy.value=false;}
+}
 const filteredHistory=computed(()=>(savedHistory.value?.rows || []).filter(row=>
   (row.name || "").toLocaleLowerCase().includes(downloadSearch.value.trim().toLocaleLowerCase())));
 const filteredTasks=computed(()=>(taskView.value?.observation.items || []).filter(row=>
@@ -92,7 +103,7 @@ const filteredTasks=computed(()=>(taskView.value?.observation.items || []).filte
 async function readSavedHistory(clear=false){
   if(!downloadAvailable.value||!downloadPanelOpen.value||historyBusy.value||taskBusy.value)return;
   const epoch=downloadPanelEpoch;
-  historyBusy.value=true;confirmClearHistory.value=false;historyNotice.value="";
+  historyBusy.value=true;confirmClearHistory.value=false;historyConfirm.value=null;historyNotice.value="";
   try{
     const result=clear?await bridge.clearDownloadHistory():await bridge.inspectDownloadHistory();
     if(epoch!==downloadPanelEpoch||!downloadPanelOpen.value)return;
@@ -122,7 +133,7 @@ async function readDownloadTasks(target:DownloadTaskTarget,control?:{transfer_id
     taskView.value=view;
     taskSession.value=result.epoch;
     if(control)taskNotice.value=control.operation==="open_file"||control.operation==="open_folder"?"已向系统派发打开请求；不代表文件已成功打开。":"原生控制已派发，以下为当前观察状态；操作结果尚需核对。";
-    if(remember){
+    if(remember||control?.operation==="retain_destination"){
       taskNotice.value=result.download_history_saved===true?"已将本次原生观察保存到本机历史。":"本次观察已返回，但历史保存未确认；请重新查询历史。";
       savedHistory.value=null;
     }
@@ -172,7 +183,7 @@ function executeTaskControl(){
   }
 }
 const transferLabels:Record<string,string>={in_progress:"下载中",paused:"已暂停",interrupted:"已中断",completed:"已完成",cancelled:"已取消",failed:"失败",unknown:"未知"};
-const controlLabels:Record<DownloadOperation,string>={pause:"暂停",resume:"继续",cancel:"取消",open_file:"打开文件",open_folder:"打开所在文件夹"};
+const controlLabels:Record<DownloadOperation,string>={pause:"暂停",resume:"继续",cancel:"取消",open_file:"打开文件",open_folder:"打开所在文件夹",retain_destination:"保存跨重启打开凭据"};
 async function refreshDownloadInventory(sample?: DownloadOwnerObservation) {
   if (downloadPanelBusy.value || taskBusy.value || historyBusy.value || !downloadPanelOpen.value
       || browser.downloadCapability.mode !== "isolated") return;
@@ -230,7 +241,7 @@ function toggleDownloadInventory() {
   } else {
     ++taskEpoch;taskTarget.value=null;taskView.value=null;taskConfirm.value=null;taskNotice.value="";
     ++downloadPanelEpoch;
-    savedHistory.value=null;historySession.value="";taskSession.value="";locatedTransfer.value="";historyOrigin.value=null;historyNotice.value="";confirmClearHistory.value=false;
+    savedHistory.value=null;historySession.value="";taskSession.value="";locatedTransfer.value="";historyOrigin.value=null;historyNotice.value="";confirmClearHistory.value=false;historyConfirm.value=null;
     downloadInventory.value = null;
     // Keep the unresolved native request's single-flight ownership until
     // it actually settles. A reopened panel can refresh after settlement.
@@ -271,7 +282,7 @@ function stopDownloadPolling() {
 watch(downloadPanelOpen, open => {
   stopDownloadPolling();
   if (open) downloadTimer = window.setInterval(() => {
-    if (document.hidden || !downloadPanelOpen.value || taskBusy.value || downloadPanelBusy.value || historyBusy.value || taskConfirm.value || confirmClearHistory.value || taskNotice.value) return;
+    if (document.hidden || !downloadPanelOpen.value || taskBusy.value || downloadPanelBusy.value || historyBusy.value || taskConfirm.value || historyConfirm.value || confirmClearHistory.value || taskNotice.value) return;
     const target = taskTarget.value;
     if (target && taskView.value?.observation.items.some(row => row.state === "in_progress")) void readDownloadTasks(target,undefined,false,true);
   }, 2000);
@@ -550,24 +561,30 @@ async function newTab() {
       <div v-if="taskConfirm" class="download-confirm" role="group" aria-label="确认下载操作">
         <span>确认{{controlLabels[taskConfirm.operation]}} {{taskConfirm.task.name||taskConfirm.task.transfer_id}}？</span>
         <p v-if="taskConfirm.operation==='open_file'||taskConfirm.operation==='open_folder'" class="download-meta">只使用仍存活的原生下载对象；文件可能已移动。打开文件将交给系统默认应用，请确认信任该下载来源。可执行文件和快捷方式不支持直接打开。</p>
+        <p v-if="taskConfirm.operation==='retain_destination'" class="download-meta">保存原生路径和文件身份摘要到系统密钥库，限 64 MiB；文件变化后拒绝打开。</p>
         <button type="button" :disabled="taskBusy||downloadPanelBusy||historyBusy" @click="executeTaskControl">确认执行</button><button type="button" @click="taskConfirm=null">返回</button>
       </div>
       <div v-if="taskTarget" class="download-controls download-save"><button type="button" :disabled="taskBusy||historyBusy||downloadPanelBusy" @click="readDownloadTasks(taskTarget,undefined,true)">保存当前观察到本机</button></div>
       <details class="download-section">
         <summary>本机下载记录</summary>
-        <p class="download-meta">仅显示曾手动保存的观察，不代表文件仍存在；同一原生会话中可定位仍存活的下载项。清空不会删除文件。</p>
+        <p class="download-meta">手动保存的观察可定位原会话下载项；明确保存打开凭据后，重启仍可核对原文件并打开。清空不会删除文件。</p>
         <div class="download-controls">
           <button :disabled="historyBusy||taskBusy||downloadPanelBusy" @click="readSavedHistory()">查看记录</button>
           <button :disabled="historyBusy||taskBusy||downloadPanelBusy" @click="confirmClearHistory=true">清空记录</button>
           <template v-if="confirmClearHistory"><span>确定清空本机观察？</span><button :disabled="historyBusy||taskBusy||downloadPanelBusy" @click="readSavedHistory(true)">确认清空</button><button @click="confirmClearHistory=false">返回</button></template>
         </div>
+        <div v-if="historyConfirm" class="download-confirm" role="group" aria-label="确认历史文件操作"><span>确认{{controlLabels[historyConfirm.operation]}} {{historyConfirm.row.name}}？请确认信任该文件。</span><button :disabled="historyBusy||taskBusy" @click="executeHistoryOpen">确认执行</button><button @click="historyConfirm=null">返回</button></div>
         <span v-if="historyBusy" role="status">正在读取本机记录…</span><span v-if="historyNotice" role="status">{{historyNotice}}</span>
         <template v-if="savedHistory">
           <p v-if="!filteredHistory.length" class="downloads-empty">{{downloadSearch ? '没有匹配的历史' : '暂无已保存记录'}}</p>
           <article v-for="row in filteredHistory" :key="row.session+':'+row.id+':'+row.pid+':'+row.spawn_epoch+':'+row.transfer_id" class="download-item">
             <span class="download-file-icon"><File :size="21" aria-hidden="true"/></span><div class="download-content"><strong class="download-name">{{row.name||'未命名下载'}}</strong><div class="download-meta">{{transferLabels[row.state]||'未知'}} · {{downloadBytes(row.received_bytes)}} · {{new Date(row.observed_at_ms).toLocaleString()}}</div>
               <div v-if="historyTarget(row)" class="download-controls"><button :disabled="taskBusy||downloadPanelBusy||historyBusy||!!taskConfirm" @click="locateHistory(row)">定位下载项</button></div>
-              <div v-else class="download-meta">原宿主未确认；仅保留观察记录。</div></div>
+              <div v-if="row.receipt_id" class="download-controls">
+                <button v-if="/\.(txt|md|pdf|png|jpe?g|gif|webp|bmp|mp3|wav|flac|ogg|mp4|mkv|webm)$/i.test(row.name||'')" :disabled="taskBusy||historyBusy||downloadPanelBusy" @click="historyConfirm={row,operation:'open_file'}">打开已保存文件</button>
+                <button :disabled="taskBusy||historyBusy||downloadPanelBusy" @click="historyConfirm={row,operation:'open_folder'}">打开所在文件夹</button>
+              </div>
+              <div v-else-if="!historyTarget(row)" class="download-meta">原宿主未确认；仅保留观察记录。</div></div>
           </article>
         </template>
       </details>

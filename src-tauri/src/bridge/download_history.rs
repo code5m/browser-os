@@ -1,5 +1,5 @@
-//! Explicitly saved, read-only observations of native transfers. This is
-//! not a live transfer registry or a grant to reopen a path or resume a job.
+//! Observations plus explicit native reopen receipts; raw paths and file
+//! fingerprints remain in the OS credential store.
 use crate::capabilities::workspace::safe_paths;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -8,6 +8,8 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 use uuid::Uuid;
+use sha2::{Digest,Sha256};
+use crate::core::keyring_store::KeyringStore;
 
 const FILE: &str = "native-download-observations.json";
 const LIMIT: usize = 256;
@@ -31,6 +33,8 @@ struct Row {
     received_bytes: Option<String>,
     total_bytes: Option<String>,
     observed_at_ms: u64,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    receipt_id:Option<Uuid>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +71,7 @@ impl Row {
                 || self.pid.is_some_and(|v| v > 0)
                     && self.spawn_epoch.as_deref().is_some_and(|v| number(v, true)))
             && transfer(&self.transfer_id)
+            && self.receipt_id.is_none_or(|id|id.get_version_num()==4&&self.state=="completed"&&self.name.is_some())
             && self.name.as_deref().is_none_or(safe_name)
             && matches!(
                 self.state.as_str(),
@@ -107,7 +112,7 @@ fn read(root: &Path) -> Result<(History, Option<safe_paths::FileSnapshot>), Stri
         return Err("DOWNLOAD_HISTORY_INVALID".into());
     }
     for (i, row) in history.rows.iter().enumerate() {
-        if history.rows[..i].iter().any(|other| row.same_owner(other)) {
+        if history.rows[..i].iter().any(|other| row.same_owner(other)||row.receipt_id.is_some()&&row.receipt_id==other.receipt_id) {
             return Err("DOWNLOAD_HISTORY_INVALID".into());
         }
     }
@@ -143,12 +148,13 @@ pub(super) fn inspect(root: &Path, _guard: &MutexGuard<'static, ()>) -> Result<V
 pub(super) fn clear(root: &Path, _guard: &MutexGuard<'static, ()>) -> Result<Value, String> {
     let identity =
         safe_paths::directory_identity(root).map_err(|_| "DOWNLOAD_HISTORY_DIRECTORY")?;
-    let (_, previous) = read(root)?;
+    let (old, previous) = read(root)?;
     let history = History {
         version: 1,
         rows: Vec::new(),
     };
     publish(root, &identity, previous.as_ref(), &history)?;
+    cleanup(&old.rows,&history.rows);
     Ok(json!({"coverage":"explicit_observations","limit":LIMIT,"rows":[]}))
 }
 pub(super) fn remember(
@@ -159,6 +165,12 @@ pub(super) fn remember(
     owner: Option<(u32, u64)>,
     tasks: &Value,
 ) -> Result<(), String> {
+    remember_inner(root,session,id,owner,tasks,None)
+}
+pub(super) fn retain(root:&Path,_guard:&MutexGuard<'static,()>,session:Uuid,id:&str,owner:Option<(u32,u64)>,tasks:&Value,transfer:&str,path:&str)->Result<(),String>{
+    remember_inner(root,session,id,owner,tasks,Some((transfer,path)))
+}
+fn remember_inner(root:&Path,session:Uuid,id:&str,owner:Option<(u32,u64)>,tasks:&Value,retained:Option<(&str,&str)>)->Result<(),String>{
     let instance = tasks["native_instance"]
         .as_str()
         .filter(|v| number(v, true))
@@ -204,6 +216,7 @@ pub(super) fn remember(
             received_bytes: optional_string(item, "received_bytes")?,
             total_bytes: optional_string(item, "total_bytes")?,
             observed_at_ms,
+            receipt_id:None,
         };
         if !row.valid() || rows.iter().any(|other| row.same_owner(other)) {
             return Err("DOWNLOAD_RESULT_INVALID".into());
@@ -213,10 +226,92 @@ pub(super) fn remember(
     let identity =
         safe_paths::directory_identity(root).map_err(|_| "DOWNLOAD_HISTORY_DIRECTORY")?;
     let (mut history, previous) = read(root)?;
-    for row in rows {
+    let old_rows=history.rows.clone();
+    for mut row in rows {
+        if let Some(old)=history.rows.iter().find(|old|row.same_owner(old)){
+            if row.state=="completed"&&row.state==old.state&&row.name==old.name{row.receipt_id=old.receipt_id;}
+        }
         history.rows.retain(|old| !row.same_owner(old));
-        history.rows.insert(0, row);
+        history.rows.insert(0,row);
     }
     history.rows.truncate(LIMIT);
-    publish(root, &identity, previous.as_ref(), &history)
+    if let Some((transfer,path))=retained {
+        let row=history.rows.iter_mut().find(|r|r.transfer_id==transfer&&r.session==session&&r.id==id&&r.pid==owner.map(|v|v.0)&&r.spawn_epoch==owner.map(|v|v.1.to_string())&&r.state=="completed").ok_or("DOWNLOAD_TRANSFER_STALE")?;
+        let fingerprint=fingerprint(Path::new(path),row.name.as_deref().ok_or("DOWNLOAD_DESTINATION_UNAVAILABLE")?)?;
+        let receipt=Receipt{owner:owner_key(row),path:path.to_owned(),fingerprint};
+        let encoded=serde_json::to_string(&receipt).map_err(|_|"DOWNLOAD_RECEIPT_INVALID")?;
+        if encoded.len()>4096{return Err("DOWNLOAD_RECEIPT_LIMIT".into());}
+        let receipt_id=Uuid::new_v4();
+        KeyringStore::save_token(&receipt_key(receipt_id),&encoded).map_err(|_|"DOWNLOAD_RECEIPT_KEYRING_UNAVAILABLE")?;
+        row.receipt_id=Some(receipt_id);
+    }
+    publish(root,&identity,previous.as_ref(),&history)?;
+    cleanup(&old_rows,&history.rows);
+    Ok(())
+}
+const RETAIN_LIMIT:usize=64*1024*1024;
+#[derive(Serialize,Deserialize,PartialEq,Eq)]
+struct Fingerprint{identity:String,sha256:String,bytes:usize}
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt{owner:String,path:String,fingerprint:Fingerprint}
+fn receipt_key(id:Uuid)->String{format!("download-reopen-v1:{id}")}
+fn owner_key(row:&Row)->String{format!("{}:{}:{:?}:{:?}:{}",row.session,row.id,row.pid,row.spawn_epoch,row.transfer_id)}
+fn cleanup(old:&[Row],current:&[Row]){
+    for id in old.iter().filter_map(|r|r.receipt_id){
+        if !current.iter().any(|r|r.receipt_id==Some(id)){let _=KeyringStore::delete_token(&receipt_key(id));}
+    }
+}
+fn checked_path(path:&Path,name:&str)->Result<(),String>{
+    use std::path::Component;
+    if !path.is_absolute()||path.to_str().is_none_or(|s|s.len()>2048||s.chars().any(char::is_control))
+       ||path.file_name().and_then(|s|s.to_str())!=Some(name)||!safe_name(name)
+       ||path.components().any(|c|matches!(c,Component::CurDir|Component::ParentDir)){return Err("DOWNLOAD_DESTINATION_UNAVAILABLE".into());}
+    #[cfg(target_os="windows")]
+    if !matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)))
+       ||path.components().any(|c|matches!(c,Component::Normal(n) if n.to_string_lossy().contains(':'))){return Err("DOWNLOAD_DESTINATION_UNAVAILABLE".into());}
+    for entry in path.ancestors().filter(|p|p.is_absolute()){
+        let meta=std::fs::symlink_metadata(entry).map_err(|_|"DOWNLOAD_DESTINATION_UNAVAILABLE")?;
+        if meta.file_type().is_symlink()||(entry==path&&!meta.is_file())||(entry!=path&&!meta.is_dir()){return Err("DOWNLOAD_DESTINATION_UNAVAILABLE".into());}
+        #[cfg(target_os="windows")]
+        {use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return Err("DOWNLOAD_DESTINATION_LINK".into());}}
+    }
+    Ok(())
+}
+fn fingerprint(path:&Path,name:&str)->Result<Fingerprint,String>{
+    checked_path(path,name)?;
+    let parent=path.parent().ok_or("DOWNLOAD_DESTINATION_UNAVAILABLE")?;
+    let snapshot=safe_paths::read_versioned(path,&[parent.to_path_buf()],RETAIN_LIMIT)?.ok_or("DOWNLOAD_DESTINATION_UNAVAILABLE")?;
+    checked_path(path,name)?;
+    Ok(Fingerprint{identity:snapshot.identity,sha256:format!("{:x}",Sha256::digest(&snapshot.bytes)),bytes:snapshot.bytes.len()})
+}
+fn allowed_file(path:&Path)->bool{
+    if !matches!(path.extension().and_then(|s|s.to_str()).map(|s|s.to_ascii_lowercase()).as_deref(),
+        Some("txt"|"md"|"pdf"|"png"|"jpg"|"jpeg"|"gif"|"webp"|"bmp"|"mp3"|"wav"|"flac"|"ogg"|"mp4"|"mkv"|"webm")){return false;}
+    #[cfg(target_os="linux")]
+    {use std::os::unix::fs::PermissionsExt;if std::fs::symlink_metadata(path).map_or(true,|m|m.permissions().mode()&0o111!=0){return false;}}
+    true
+}
+pub(super) fn open_saved(root:&Path,_guard:&MutexGuard<'static,()>,receipt_id:&str,operation:&str)->Result<(),String>{
+    let id=Uuid::parse_str(receipt_id).map_err(|_|"DOWNLOAD_RECEIPT_INVALID")?;
+    let (history,_)=read(root)?;
+    let row=history.rows.iter().find(|r|r.receipt_id==Some(id)).ok_or("DOWNLOAD_RECEIPT_STALE")?;
+    let encoded=KeyringStore::get_token(&receipt_key(id)).map_err(|_|"DOWNLOAD_RECEIPT_KEYRING_UNAVAILABLE")?;
+    if encoded.len()>4096{return Err("DOWNLOAD_RECEIPT_INVALID".into());}
+    let receipt:Receipt=serde_json::from_str(&encoded).map_err(|_|"DOWNLOAD_RECEIPT_INVALID")?;
+    if receipt.owner!=owner_key(row){return Err("DOWNLOAD_RECEIPT_STALE".into());}
+    let path=Path::new(&receipt.path);
+    if fingerprint(path,row.name.as_deref().ok_or("DOWNLOAD_RECEIPT_INVALID")?)?!=receipt.fingerprint{return Err("DOWNLOAD_RECEIPT_FILE_CHANGED".into());}
+    let target=match operation{"open_file" if allowed_file(path)=>path,"open_folder"=>path.parent().ok_or("DOWNLOAD_DESTINATION_UNAVAILABLE")?,_=>return Err("DOWNLOAD_FILE_TYPE_UNSUPPORTED".into())};
+    // System association dispatch is not a filesystem CAS or open-success acknowledgment.
+    open::that_detached(target).map_err(|_|"DOWNLOAD_DESKTOP_DISPATCH_FAILED".into())
+}
+#[cfg(test)]
+mod reopen_tests{
+    use super::*;
+    #[test]fn rejects_relative_and_mismatched_names(){
+        assert!(checked_path(Path::new("document.pdf"),"document.pdf").is_err());
+        assert!(checked_path(Path::new("/tmp/document.pdf"),"other.pdf").is_err());
+        assert!(!allowed_file(Path::new("document.pdf.exe")));
+    }
 }

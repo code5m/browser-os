@@ -61,3 +61,9 @@ assert.equal(matchLiveDownloadHistory(historyRow,view,'12345678-1234-4234-8234-1
 assert.equal(matchLiveDownloadHistory({...historyRow,transfer_id:'1:2'},view,session,linux),null);
 assert.equal(matchLiveDownloadHistory(historyRow,windowsView,session,win),null);
 assert.equal(matchLiveDownloadHistory({...historyRow,...owner},windowsView,session,win),windowsView.observation.items[0]);
+
+assert.equal(validDownloadTaskView(withRow({state:'completed',controls:['retain_destination']}),tab,linux),true);
+assert.equal(validDownloadTaskView(withRow({state:'in_progress',controls:['retain_destination']}),tab,linux),false);
+assert.equal(validDownloadHistory({...history,rows:[{...historyRow,receipt_id:session}]}),true);
+assert.equal(validDownloadHistory({...history,rows:[{...historyRow,state:'in_progress',receipt_id:session}]}),false);
+assert.equal(validDownloadHistory({...history,rows:[{...historyRow,receipt_id:'/tmp/file'}]}),false);

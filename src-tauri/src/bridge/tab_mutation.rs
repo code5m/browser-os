@@ -1365,6 +1365,7 @@ pub(crate) enum Request {
         remember: bool,
     },
     InspectDownloadHistory,
+    OpenDownloadHistory { receipt_id:String, operation:String, confirmed:bool },
     ClearDownloadHistory {
         confirmed: bool,
     },
@@ -1415,6 +1416,16 @@ pub(crate) async fn tab_mutation(
                 })
                 .await
         }
+        Request::OpenDownloadHistory { receipt_id,operation,confirmed } => {
+            crate::shared::native_legacy_policy::require_main(&webview,"tab_list")?;
+            if !confirmed || !matches!(operation.as_str(),"open_file"|"open_folder"){return Err("DOWNLOAD_HISTORY_CONFIRM_REQUIRED".into());}
+            DOWNLOAD_HISTORY_LANE.run(move||{
+                let guard=super::download_history::claim()?;
+                let view=snapshot(&app)?;
+                super::download_history::open_saved(&crate::workspace::data_dir(&app),&guard,&receipt_id,&operation)?;
+                Ok(view)
+            }).await
+        }
         Request::ClearDownloadHistory { confirmed } => {
             crate::shared::native_legacy_policy::require_main(&webview, "tab_list")?;
             if !confirmed {
@@ -1456,7 +1467,7 @@ pub(crate) async fn tab_mutation(
                                     .is_ok_and(|v| v > 0 && v.to_string() == part)
                             })
                         })
-                        && matches!(operation.as_str(), "pause" | "resume" | "cancel" | "open_file" | "open_folder") =>
+                        && matches!(operation.as_str(), "pause" | "resume" | "cancel" | "open_file" | "open_folder" | "retain_destination") =>
                 {
                     Some((transfer, operation))
                 }
@@ -1494,9 +1505,10 @@ pub(crate) async fn tab_mutation(
                 }
                 // Hold the history gate from explicit sample through publication.
                 // A concurrent clear cannot be followed by a stale sample write.
-                let history_guard=if remember {Some(super::download_history::claim()?)} else {None};
+                let retaining=control.as_ref().filter(|(_,op)|op=="retain_destination").map(|(id,_)|id.clone());
+                let history_guard=if remember||retaining.is_some(){Some(super::download_history::claim()?)}else{None};
                 let dispatched=control.is_some();
-                let tasks=if let Some(binding)=binding{
+                let mut tasks=if let Some(binding)=binding{
                     let data=state.grid_manager.download_tasks_bound(binding,
                         crate::grid_ipc::GridCmd::DownloadTasks{id:id.clone(),control},4000)?
                         .ok_or("DOWNLOAD_NATIVE_OUTCOME_UNKNOWN")?;
@@ -1509,11 +1521,21 @@ pub(crate) async fn tab_mutation(
                     || tasks["items"].as_array().is_none_or(|items|items.len()>64){
                     return Err("DOWNLOAD_RESULT_INVALID".into());
                 }
+                // Remove the destination before constructing any UI response.
+                let retained=tasks.as_object_mut().ok_or("DOWNLOAD_RESULT_INVALID")?.remove("retained_destination");
+                if retaining.is_some()!=retained.is_some(){return Err("DOWNLOAD_RESULT_INVALID".into());}
                 let mut view=snapshot(&app)?;
                 if let Some(guard)=history_guard.as_ref() {
-                    let session=uuid::Uuid::parse_str(&view.epoch).map_err(|_| "DOWNLOAD_HISTORY_INVALID")?;
-                    view.download_history_saved=Some(super::download_history::remember(
-                        &crate::workspace::data_dir(&app),guard,session,&id,binding.map(|v|v.owner),&tasks).is_ok());
+                    let session=uuid::Uuid::parse_str(&view.epoch).map_err(|_|"DOWNLOAD_HISTORY_INVALID")?;
+                    let root=crate::workspace::data_dir(&app);
+                    if let (Some(transfer),Some(destination))=(retaining.as_ref(),retained.as_ref()){
+                        if destination["transfer_id"].as_str()!=Some(transfer.as_str()){return Err("DOWNLOAD_RESULT_INVALID".into());}
+                        let path=destination["path"].as_str().ok_or("DOWNLOAD_RESULT_INVALID")?;
+                        super::download_history::retain(&root,guard,session,&id,binding.map(|v|v.owner),&tasks,transfer,path)?;
+                        view.download_history_saved=Some(true);
+                    }else{
+                        view.download_history_saved=Some(super::download_history::remember(&root,guard,session,&id,binding.map(|v|v.owner),&tasks).is_ok());
+                    }
                 }
                 view.download_tasks=Some(serde_json::json!({"id":id,
                     "pid":binding.map(|v|v.owner.0),"spawn_epoch":binding.map(|v|v.owner.1.to_string()),
@@ -1762,6 +1784,7 @@ fn tab_mutation_control(
         Request::SampleDownload { .. }
         | Request::DownloadTasks { .. }
         | Request::InspectDownloadHistory
+        | Request::OpenDownloadHistory { .. }
         | Request::ClearDownloadHistory { .. } => return Err("TAB_DOWNLOAD_SAMPLE_INVALID".into()),
         Request::InspectDownloads => {
             crate::shared::native_legacy_policy::require_main(&webview, "tab_list")?;

@@ -34,7 +34,7 @@ export function validDownloadTarget(target, capability) {
 }
 function allowedControls(adapter, state, filename) {
   if (state === 'completed' && filename && (adapter === 'webkitgtk' || adapter === 'webview2')) {
-    return /\.(txt|md|pdf|png|jpe?g|gif|webp|bmp|mp3|wav|flac|ogg|mp4|mkv|webm)$/i.test(filename) ? ['open_file','open_folder'] : ['open_folder'];
+    return /\.(txt|md|pdf|png|jpe?g|gif|webp|bmp|mp3|wav|flac|ogg|mp4|mkv|webm)$/i.test(filename) ? ['open_file','open_folder','retain_destination'] : ['open_folder','retain_destination'];
   }
   if (adapter === 'webkitgtk') return state === 'in_progress' ? ['cancel'] : [];
   if (adapter === 'webview2') {
@@ -76,6 +76,7 @@ export function validDownloadHistory(view) {
     if (!record(row) || !uuid(row.session) || !tabId(row.id) ||
         !((row.pid === null && row.spawn_epoch === null) || (pid(row.pid) && u64(row.spawn_epoch))) ||
         !transfer(row.transfer_id) || !name(row.name) || !states.includes(row.state) ||
+        (row.receipt_id!==undefined&&(!uuid(row.receipt_id)||row.state!=='completed'||!row.name)) ||
         !bytes(row.received_bytes) || !bytes(row.total_bytes) ||
         !Number.isSafeInteger(row.observed_at_ms) || row.observed_at_ms < 0 ||
         row.observed_at_ms > 8640000000000000) return false;

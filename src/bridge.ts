@@ -66,10 +66,10 @@ export type DownloadOwnerObservation = {
   observed_unfinished: number | null; outcome: "unknown";
 };
 export type DownloadTaskTarget = {id:string;pid?:number|null;spawn_epoch?:string|null};
-export type DownloadOperation = "pause"|"resume"|"cancel"|"open_file"|"open_folder";
+export type DownloadOperation = "pause"|"resume"|"cancel"|"open_file"|"open_folder"|"retain_destination";
 export type NativeDownloadTask = {transfer_id:string;name:string|null;state:string;received_bytes:string|null;total_bytes:string|null;progress:number|null;controls:DownloadOperation[]};
 export type DownloadTaskView = {id:string;pid:number|null;spawn_epoch:string|null;observation:{native_instance:string;coverage:"since_registration";platform:string;limited:boolean;limit:number;control_dispatched:boolean;items:NativeDownloadTask[]}};
-export type DownloadHistoryRow = {session:string;id:string;pid:number|null;spawn_epoch:string|null;transfer_id:string;name:string|null;state:string;received_bytes:string|null;total_bytes:string|null;observed_at_ms:number};
+export type DownloadHistoryRow = {session:string;id:string;pid:number|null;spawn_epoch:string|null;transfer_id:string;name:string|null;state:string;received_bytes:string|null;total_bytes:string|null;observed_at_ms:number;receipt_id?:string};
 export type DownloadHistoryView = {coverage:"explicit_observations";limit:number;rows:DownloadHistoryRow[]};
 export type DownloadInventory = { live: DownloadOwnerObservation[]; retiring: DownloadOwnerObservation[]; retired: DownloadOwnerObservation[]; retired_limit: number };
 
@@ -1227,6 +1227,7 @@ export const bridge = {
       remember,...(control?{...control,confirmed:true}:{})},true),
   inspectDownloadHistory: () => tabReceiptCall({phase:"inspect_download_history"},true),
   clearDownloadHistory: () => tabReceiptCall({phase:"clear_download_history",confirmed:true},true),
+  openDownloadHistory: (receipt_id:string,operation:"open_file"|"open_folder") => tabReceiptCall({phase:"open_download_history",receipt_id,operation,confirmed:true},true),
   retireRenderer: (target: RendererRecoveryTarget) =>
     ownedTabMutation<void>({kind:"retire_renderer",...target,confirmed:true}),
   parkRenderer: (target: RendererParkTarget, url: string) =>

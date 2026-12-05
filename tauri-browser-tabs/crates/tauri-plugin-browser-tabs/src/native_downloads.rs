@@ -1,5 +1,5 @@
-//! UI-thread-owned engine transfer objects. No URL or full destination path
-//! crosses this native-only adapter. Counts remain an independent fallback.
+//! UI-thread-owned engine transfer objects. Only explicit retention returns
+//! a native destination; the host strips it before renderer IPC.
 use serde_json::{json, Value};
 #[cfg(target_os = "linux")]
 use std::{cell::Cell, rc::Rc};
@@ -84,7 +84,7 @@ fn safe_file_association(path: &Path) -> bool {
 }
 fn completed_controls(path: Option<&Path>) -> Vec<&'static str> {
     let Some(path) = path.filter(|p| valid_destination(p)) else { return vec![]; };
-    if safe_file_association(path) { vec!["open_file", "open_folder"] } else { vec!["open_folder"] }
+    if safe_file_association(path) { vec!["open_file", "open_folder", "retain_destination"] } else { vec!["open_folder", "retain_destination"] }
 }
 fn checked_open_target(path: &Path, operation: &str) -> Result<PathBuf, String> {
     if !valid_destination(path) { return Err("DOWNLOAD_DESTINATION_UNAVAILABLE".into()); }
@@ -418,23 +418,30 @@ pub(super) fn request(instance: u64, control: Option<(&str, &str)>) -> Result<Va
         return Err("DOWNLOAD_NATIVE_TRACKING_UNAVAILABLE".into());
     }
     let mut dispatched = false;
+    let mut retained = None;
     if let Some((id, operation)) = control {
         let entry = entries
             .iter()
             .find(|entry| entry.id == id)
             .ok_or("DOWNLOAD_TRANSFER_STALE")?;
-        entry.native.control(id, operation)?;
+        if operation=="retain_destination" {
+            if entry.native.observe(id)["state"]!="completed" {return Err("DOWNLOAD_TRANSFER_STALE".into());}
+            let path=entry.native.destination_path().ok_or("DOWNLOAD_DESTINATION_UNAVAILABLE")?;
+            checked_open_target(&path,"open_folder")?;
+            let path=path.to_str().filter(|v|v.len()<=2048).ok_or("DOWNLOAD_DESTINATION_UNAVAILABLE")?;
+            retained=Some(json!({"transfer_id":id,"path":path}));
+        } else {entry.native.control(id, operation)?;}
         dispatched = true;
     }
     let rows = existing(instance)
         .iter()
         .map(|entry| entry.native.observe(&entry.id))
         .collect::<Vec<_>>();
-    Ok(
-        json!({"native_instance":instance.to_string(),"coverage":"since_registration",
+    let mut response=json!({"native_instance":instance.to_string(),"coverage":"since_registration",
         "platform":std::env::consts::OS,"limited":limited,"limit":LIMIT,
-        "control_dispatched":dispatched,"items":rows}),
-    )
+        "control_dispatched":dispatched,"items":rows});
+    if let Some(value)=retained {response["retained_destination"]=value;}
+    Ok(response)
 }
 
 #[cfg(test)]
