@@ -97,7 +97,7 @@ for(const name of ['DatabasePanel','DatabaseWorkspace','DatabaseOutput','TableDa
 }
 assert.match(output,/aria-orientation="horizontal"/);
 assert.match(readFileSync('src/capabilities/database/ui/TableDataEditor.vue','utf8'),/exportTableData/);
-assert.ok(readFileSync('src/capabilities/database/ui/TableDataEditor.vue','utf8').includes(':disabled="!canEdit||!!table.cell"'),'cannot remove a row while a cell editor is open');
+assert.ok(readFileSync('src/capabilities/database/ui/TableDataEditor.vue','utf8').includes(':disabled="!canEdit||!!table.cell||!!pasteReview"'),'cannot remove a row while a cell editor or paste review is open');
 assert.match(panel,/aria-orientation="vertical"/);
 assert.match(panel,/db-dialog-sources/);
 assert.match(panel,/source-children/);
@@ -260,3 +260,19 @@ assert.deepEqual(rangeDraft.edits,{a:{text:'new'}});assert.equal(rangeDraft.inse
 assert.deepEqual(rangeDraftFixture.edits,{});assert.equal(Object.hasOwn(rangeDraftFixture.inserts[0].values,'text'),false);
 assert.throws(()=>buildGridDraft({...rangeDraftFixture,removed:['a']},['row:a'],[1],[['new']]),/DB_GRID_ROW_READ_ONLY/);
 assert.throws(()=>buildGridDraft({...rangeDraftFixture,page:{...rangeDraftFixture.page,table:{columns:[{name:'id'},{name:'text',binary:true}]}}},['row:a'],[1],[['new']]),/DB_GRID_COLUMN_READ_ONLY/);
+
+assert.throws(()=>gridRangeSlice(['same','same'],[0],{top:0,bottom:1,left:0,right:0}),/DB_GRID_SELECTION_INVALID/);
+const queryGridSource=readFileSync('src/capabilities/database/ui/DatabaseOutput.vue','utf8');
+const tableGridSource=readFileSync('src/capabilities/database/ui/TableDataEditor.vue','utf8');
+for(const gridSource of [queryGridSource,tableGridSource]){
+  assert.match(gridSource,/useGridSurface\(/);
+  assert.match(gridSource,/virtualWindow\.before/);
+  assert.match(gridSource,/virtualWindow\.after/);
+  assert.match(gridSource,/@contextmenu="grid\.onContext"/);
+  assert.match(gridSource,/GridSelectionTools/);
+  assert.match(gridSource,/连续滚动/);
+}
+assert.match(tableGridSource,/draftFingerprint\(current\)!==review\.baseline/);
+assert.match(tableGridSource,/buildGridDraft\(current,review\.rowKeys,review\.columns,pasteMatrix\.value\)/);
+assert.match(tableGridSource,/实际文件是否保存尚未确认/);
+assert.match(readFileSync('src/capabilities/database/ui/useGridSurface.ts','utf8'),/scrollDragEdge/);
