@@ -145,3 +145,14 @@ Linux 的 package-process.json 仅为观察记录，不是签名或源码到产�
 ## OS12 / 历史模块 11 体验增量（2026-12-04）
 
 DLUX-01/02/03/04/05/07/08 已提交共享 UI 候选 [2af3aa4](https://github.com/code5m/browser-os/commit/2af3aa4510c1c609e67a1607753e2e1a40820ec4)，DLUX-06 受信任原生路径未接入。定时任务沿用既有 task_list、调度 owner 和权限，添加原生历史及水位保护 6577999/50eaba1，前端结果中心 8f5fac2/67bcf42。各平台的原生任务、下载终态、键盘与布局、真实系统时区/恢复等仍 NOT_RUN，不改 OS01～OS20 的任何验收结论。详见 [固定分支对账](../product/fixed-branch-todo-reconciliation-20261204.md)。
+
+## 2026-12-05 本轮固定分支增量交付
+
+状态口径：`[x]` 表示指定源码子项已提交，不代表编译或真实环境验收。此前历史记录保留，以下覆盖同名子项的旧状态。所有回归夹具与真实环境检查均为 `NOT_RUN`。
+
+- [x] DLUX-06 活跃原生宿主的完成下载操作源码：Linux/Windows 从准确的 native transfer 对象读取目标文件；由现有 tab_mutation 路径进行用户确认及 owner/epoch/PID/transfer ID 检查；拒绝路径猜测、无效名称、链接/reparse、设备/目录文件等；允许受限非可执行文件类型打开及打开所在目录。文件关联 dispatch 不代表桌面已成功打开，也不是跨进程文件系统 CAS。原生路径不进 WebView DTO 或历史。[976ccb7](https://github.com/code5m/browser-os/commit/976ccb7a8cdaa4ff97c6f9f3892a27690f398e8b)、[cfb6f3c](https://github.com/code5m/browser-os/commit/cfb6f3cb256ebe97ce72ec81c5e198ccd17347bf)。
+- [ ] DLUX-06 历史/宿主已退出的文件路径授权、macOS 原生适配器及真实桌面打开/文件夹定位验收仍未实现或 NOT_RUN；不显示虚假打开成功。
+- [x] TASKUX-07/09 当前运行与独立取消源码：既有 task_list 在既有锁内附带 scheduler 在飞运行的 task_id/run_id、触发、次数、开始时间和状态；旧 DTO 或失败禁用取消；二次确认前后精确匹配并复用 script capability cancel_script。取消回执只说明请求返回，不改未来计划，不冒充终态；持久回执仍为最终事实。[cfb6f3c](https://github.com/code5m/browser-os/commit/cfb6f3cb256ebe97ce72ec81c5e198ccd17347bf)。
+- [ ] TASKUX-08 真实无人值守 Agent 调度须接入原有 execution owner 及显式授权；TASKUX-09 操作系统、关闭应用后的调度/通知、跨设备通知和送达确认尚未实现。TASKUX-10 重试配置代次及重启未知运行恢复仍需独立处理；运行取消/历史真实回归 NOT_RUN。
+
+其余 PERF-01～10、OS01～20、安装版/实际 GUI、真实 Provider/Agent/工具/权限、独立审核及完整验证仍不得标为 PASS。未编译、未运行自动化测试、未触发 CI、未安装或部署。禁止重复实施上述已提交的源码子项，优先验收或补齐明确缺口。

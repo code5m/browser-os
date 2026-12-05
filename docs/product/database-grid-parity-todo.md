@@ -262,3 +262,11 @@
 - [x] DBUX-16 源码子项：按精确原生结果对象与文档恢复本地筛选、排序、分页、选区、滚动位置和网格 Tab 入口；新结果不继承旧选区；同批结果编号 aria-pressed，分隔条像素数值范围、查询页与工作区方向键、SQL 编辑器按文档 ID 隔离撤销。[af63e60](https://github.com/code5m/browser-os/commit/af63e602f2ea7b0f0cc65bdaac11586c14cefecf)、c0fdb3b、[8546034](https://github.com/code5m/browser-os/commit/85460344ae00c7e4335016c432a31a7cdcdadd6b)。
 - [x] DBUX-07 源码子项：只读记录详情明确原始返回行索引，不把排序显示序号冒充原始身份；bc82caa。
 - [ ] DBUX-05 真实文件写盘回执、DBUX-12 真正停止/数据库事务语义、DBUX-16 多页/多批次/焦点与表页卸载重挂等真实回归，以及 DBUX-15 参数绑定、DBUX-17 固定结果、DBUX-18 对象回源剩余范围未结案。回归候选 [1b0b521](https://github.com/code5m/browser-os/commit/1b0b52110ffae5fc7faf9d7774b4b90d8e3db004)；NOT_RUN。
+
+## 2026-12-05 本轮固定分支增量交付
+
+状态口径：`[x]` 表示指定源码子项已提交，不代表编译或真实环境验收。此前历史记录保留，以下覆盖同名子项的旧状态。所有回归夹具与真实环境检查均为 `NOT_RUN`。
+
+- [x] DBUX-17 固定结果源码：会话内独立只读快照，最多 3 份且总序列化容量 8 MiB；保留精确结果身份、列/行/批次来源、分页及单元格详情，来源失效时不冒充可返回旧结果，不重执行 SQL；禁用/删除连接及挂起清理相关快照。[6630d13](https://github.com/code5m/browser-os/commit/6630d1396f7b00f973b7087f21394c0a06fae150)、[6cea926](https://github.com/code5m/browser-os/commit/6cea926f4d5deea04314d438eee651e28bcfb150)。
+- [x] DBUX-18 对象回源源码：核对连接、表对象、文档 ID 与当前 schema，明确定位树节点，展开对应分组，恢复搜索和焦点；无可验证的唯一对象时提示而不猜测。[6630d13](https://github.com/code5m/browser-os/commit/6630d1396f7b00f973b7087f21394c0a06fae150)、[6cea926](https://github.com/code5m/browser-os/commit/6cea926f4d5deea04314d438eee651e28bcfb150)。
+- [ ] DBUX-15 类型化 SQL 参数绑定须经过原生数据库驱动与原始 SQL 契约，未实现；不使用字符串插值冒充绑定。DBUX-17/18 真实数据库、内存、重挂载、焦点及跨平台验收 NOT_RUN。

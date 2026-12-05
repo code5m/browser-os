@@ -328,3 +328,22 @@
 - [x] GITUX-15 源码子项：同仓刷新尽量恢复仍存在的原提交、父节点、文件和滚动；分支菜单不再改变 Changes/Log；工作区读取错误、暂存架/PR 详情按代次与目标核对。完整 Commit↔Log 各自视图位置恢复仍待实现；[c79150a](https://github.com/code5m/browser-os/commit/c79150af006c0e63ee572e7093ef69f33cb84f19)、[a62d3f6](https://github.com/code5m/browser-os/commit/a62d3f6e2db8b5c991c12d737c894ee02847795e)。
 - [x] GITUX-16 源码子项：点其他控件关闭菜单不抢焦；显式退出预览失效旧请求、清加载状态并回到原文件/提交入口；定位工作区文件不改变提交勾选。[d756d22](https://github.com/code5m/browser-os/commit/d756d22e5f8e99c31a779bae242372102eaf4c16)、a62d3f6、c79150a。
 - [ ] GITUX-12/13/15/16 真 Git、键盘与 GUI 独立验收仍 NOT_RUN；比较原生合成解析测试及前端真实 SFC 模拟 IO 夹具 [3a0308b](https://github.com/code5m/browser-os/commit/3a0308b0a62761d7e5e0adb7c561da75bd663a27)。
+
+## 2026-12-05 本轮固定分支增量交付
+
+状态口径：`[x]` 表示指定源码子项已提交，不代表编译或真实环境验收。此前历史记录保留，以下覆盖同名子项的旧状态。所有回归夹具与真实环境检查均为 `NOT_RUN`。
+
+- [x] DBUX-17 固定结果源码：会话内独立只读快照，最多 3 份且总序列化容量 8 MiB；保留精确结果身份、列/行/批次来源、分页及单元格详情，来源失效时不冒充可返回旧结果，不重执行 SQL；禁用/删除连接及挂起清理相关快照。[6630d13](https://github.com/code5m/browser-os/commit/6630d1396f7b00f973b7087f21394c0a06fae150)、[6cea926](https://github.com/code5m/browser-os/commit/6cea926f4d5deea04314d438eee651e28bcfb150)。
+- [x] DBUX-18 对象回源源码：核对连接、表对象、文档 ID 与当前 schema，明确定位树节点，展开对应分组，恢复搜索和焦点；无可验证的唯一对象时提示而不猜测。[6630d13](https://github.com/code5m/browser-os/commit/6630d1396f7b00f973b7087f21394c0a06fae150)、[6cea926](https://github.com/code5m/browser-os/commit/6cea926f4d5deea04314d438eee651e28bcfb150)。
+- [ ] DBUX-15 类型化 SQL 参数绑定须经过原生数据库驱动与原始 SQL 契约，未实现；不使用字符串插值冒充绑定。DBUX-17/18 真实数据库、内存、重挂载、焦点及跨平台验收 NOT_RUN。
+
+- [x] GITUX-15 Changes/Log 位置恢复源码：按仓库分别记忆视图位置、筛选、页码、父节点、提交、文件、Diff 模式与滚动；切回重新读取原生状态并核验原身份，不恢复陈旧审批，不以历史选区覆盖当前勾选；切仓/挂起失效。[6cea926](https://github.com/code5m/browser-os/commit/6cea926f4d5deea04314d438eee651e28bcfb150)。
+- [x] GITUX-16 补充源码：详情读取/写入/预览期间阻止误切换；相同路径的已暂存与未暂存行分开高亮及标识。[6cea926](https://github.com/code5m/browser-os/commit/6cea926f4d5deea04314d438eee651e28bcfb150)。
+- [ ] 实际 Git 大历史、索引/工作树、键盘/滚动、GUI 与安装版验证 NOT_RUN。Windows/macOS 真实交互式 Rebase 执行仍未完成。
+
+- [x] DLUX-06 活跃原生宿主的完成下载操作源码：Linux/Windows 从准确的 native transfer 对象读取目标文件；由现有 tab_mutation 路径进行用户确认及 owner/epoch/PID/transfer ID 检查；拒绝路径猜测、无效名称、链接/reparse、设备/目录文件等；允许受限非可执行文件类型打开及打开所在目录。文件关联 dispatch 不代表桌面已成功打开，也不是跨进程文件系统 CAS。原生路径不进 WebView DTO 或历史。[976ccb7](https://github.com/code5m/browser-os/commit/976ccb7a8cdaa4ff97c6f9f3892a27690f398e8b)、[cfb6f3c](https://github.com/code5m/browser-os/commit/cfb6f3cb256ebe97ce72ec81c5e198ccd17347bf)。
+- [ ] DLUX-06 历史/宿主已退出的文件路径授权、macOS 原生适配器及真实桌面打开/文件夹定位验收仍未实现或 NOT_RUN；不显示虚假打开成功。
+- [x] TASKUX-07/09 当前运行与独立取消源码：既有 task_list 在既有锁内附带 scheduler 在飞运行的 task_id/run_id、触发、次数、开始时间和状态；旧 DTO 或失败禁用取消；二次确认前后精确匹配并复用 script capability cancel_script。取消回执只说明请求返回，不改未来计划，不冒充终态；持久回执仍为最终事实。[cfb6f3c](https://github.com/code5m/browser-os/commit/cfb6f3cb256ebe97ce72ec81c5e198ccd17347bf)。
+- [ ] TASKUX-08 真实无人值守 Agent 调度须接入原有 execution owner 及显式授权；TASKUX-09 操作系统、关闭应用后的调度/通知、跨设备通知和送达确认尚未实现。TASKUX-10 重试配置代次及重启未知运行恢复仍需独立处理；运行取消/历史真实回归 NOT_RUN。
+
+其余 PERF-01～10、OS01～20、安装版/实际 GUI、真实 Provider/Agent/工具/权限、独立审核及完整验证仍不得标为 PASS。未编译、未运行自动化测试、未触发 CI、未安装或部署。禁止重复实施上述已提交的源码子项，优先验收或补齐明确缺口。
