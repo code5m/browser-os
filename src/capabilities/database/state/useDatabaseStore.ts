@@ -39,8 +39,8 @@ function describeError(e: unknown): string {
 export const useDatabaseStore = defineStore("database", () => {
   const form = ref<DbConnectionForm>(emptyConnectionForm());
   const connections = ref<DbConnectionSummary[]>([]);
-  type QueryDocument = { id:string; name:string; connId:string|null; sql:string; result:DbResultView|null; raw:DbQueryResult|null; busy:boolean; error:string; queryId:string|null; pending:string|null; tablePreview:{name:string;offset:number}|null; sessionId:string|null; transaction:string; batchResults:DbQueryResult[]; pendingBatch:boolean; closing:boolean; closeFailed:boolean; risk:DbRiskLevel; verdict:ProductionVerdict; tableData:ReturnType<typeof makeTableDocument>|null };
-  const makeDoc = (n:number, connId:string|null):QueryDocument => ({ id:crypto.randomUUID(), name:`SQL ${n}`, connId, sql:'', result:null, raw:null, busy:false, error:'', queryId:null, pending:null, tablePreview:null, sessionId:null, transaction:'idle', batchResults:[], pendingBatch:false, closing:false, closeFailed:false, risk:'unknown', verdict:'Unknown', tableData:null });
+  type QueryDocument = { id:string; name:string; connId:string|null; sql:string; result:DbResultView|null; raw:DbQueryResult|null; busy:boolean; error:string; queryId:string|null; queryDispatched:boolean; cancelState:'idle'|'requesting'|'requested'|'unknown'; cancelNotice:string; pending:string|null; tablePreview:{name:string;offset:number}|null; sessionId:string|null; transaction:string; batchResults:DbQueryResult[]; pendingBatch:boolean; closing:boolean; closeFailed:boolean; risk:DbRiskLevel; verdict:ProductionVerdict; tableData:ReturnType<typeof makeTableDocument>|null };
+  const makeDoc = (n:number, connId:string|null):QueryDocument => ({ id:crypto.randomUUID(), name:`SQL ${n}`, connId, sql:'', result:null, raw:null, busy:false, error:'', queryId:null, queryDispatched:false, cancelState:'idle', cancelNotice:'', pending:null, tablePreview:null, sessionId:null, transaction:'idle', batchResults:[], pendingBatch:false, closing:false, closeFailed:false, risk:'unknown', verdict:'Unknown', tableData:null });
   let sequence = 1;
   const documents = ref<QueryDocument[]>([makeDoc(sequence,null)]);
   const activeDocument = ref(documents.value[0].id);
@@ -231,15 +231,30 @@ export const useDatabaseStore = defineStore("database", () => {
   }
 
   async function cancelQuery() {
-    const doc = document.value;
-    try {
-      if (doc.sessionId) {
-        const response = await bridge.dbStudioCancel(doc.sessionId);
-        if (response.cancel_requested) doc.error = '已请求取消；等待数据库停止后才会释放事务。';
-        else if (!response.completed) doc.error = '查询正在启动，正在关闭该会话以确保停止。';
-        if (!response.cancel_requested && !response.completed) void releaseSession(doc);
-      } else if (doc.queryId && !await bridge.dbCancel(doc.queryId)) doc.error = '查询已完成或尚未开始';
-    } catch(e) { doc.error = describeError(e); }
+    const doc=document.value,id=doc.queryId;
+    if(!id||!doc.busy||doc.cancelState==='requesting'||doc.cancelState==='requested')return;
+    if(!doc.queryDispatched){
+      doc.cancelState='requested';doc.cancelNotice='已请求停止尚未派发的查询；等待当前连接准备结束。';
+      return;
+    }
+    const session=doc.sessionId;
+    const stillOwned=()=>doc.queryId===id&&doc.busy&&doc.sessionId===session&&documents.value.some(d=>d.id===doc.id);
+    doc.cancelState='requesting';doc.cancelNotice='正在请求取消当前查询…';
+    try{
+      if(session){
+        const response=await bridge.dbStudioCancel(session);
+        if(!stillOwned())return;
+        doc.cancelState=response.cancel_requested?'requested':'unknown';
+        doc.cancelNotice=response.cancel_requested?'取消请求已受理；等待本轮实际结果，不代表事务已回滚。':response.completed?'原生报告查询已完成；等待本轮返回结果。':'原生尚未确认取消；可重新请求，不会自动关闭会话。';
+      }else{
+        const requested=await bridge.dbCancel(id);
+        if(!stillOwned())return;
+        doc.cancelState=requested?'requested':'unknown';
+        doc.cancelNotice=requested?'取消请求已受理，等待本轮终态。':'取消未确认；可能尚未开始或已经结束，可核对后重试。';
+      }
+    }catch{
+      if(stillOwned()){doc.cancelState='unknown';doc.cancelNotice='未取得取消回执；请等待本轮结果，或重新请求取消同一查询。';}
+    }
   }
 
   async function refreshSchema() {
@@ -490,13 +505,15 @@ export const useDatabaseStore = defineStore("database", () => {
     if (!lifecycleActive()) return;
     const lifecycle=databaseLifecycleSnapshot(), doc=document.value, connId=doc.connId;
     if (!backendReady.value || !connId || doc.busy || doc.closing) return;
-    doc.busy=true; doc.error=''; doc.queryId=crypto.randomUUID();
+    doc.busy=true; doc.error=''; doc.queryId=crypto.randomUUID();doc.queryDispatched=false;doc.cancelState='idle';doc.cancelNotice='';
     try {
       let result:DbQueryResult;
       let returned:DbQueryResult[]=[];
       const statements=batch?sqlStatements(text).map((s:{text:string})=>s.text):[text];
       if (typeof bridge.dbStudioOpen === 'function') {
         const sessionId=await ensureSession(doc);
+        if(doc.cancelState==='requested'&&!doc.queryDispatched){doc.cancelNotice='本轮查询未派发；连接资源保留，未提交或回滚事务。';return;}
+        doc.queryDispatched=true;
         const reply=await bridge.dbStudioCall(sessionId, batch
           ? {action:'batch',statements,confirmed,timeout_secs:30}
           : {action:'execute',sql:text,confirmed,timeout_secs:30});
@@ -508,6 +525,7 @@ export const useDatabaseStore = defineStore("database", () => {
         // Compatibility for the existing simple-query bridge and its tests;
         // a batch or transaction never degrades to unrelated connections.
         if(batch) throw new Error('当前运行版本未提供数据库会话，请重新安装');
+        doc.queryDispatched=true;
         result=await bridge.dbQuery({conn_id:connId,sql:text,timeout_secs:null,confirm_write:confirmed,query_id:doc.queryId});
       }
       const current=databaseLifecycleSnapshot();
@@ -529,7 +547,10 @@ export const useDatabaseStore = defineStore("database", () => {
         try { const state=await bridge.dbStudioCall(doc.sessionId,{action:'status'}); doc.transaction=state.transaction; }
         catch { doc.transaction='unknown'; doc.error+='；会话状态未知，请关闭会话，不要重复执行写入。'; }
       }
-    } finally { doc.busy=false; doc.queryId=null; }
+    } finally {
+      if(doc.cancelState!=='idle'&&doc.queryDispatched)doc.cancelNotice='本轮请求已结束；请核对新结果、错误及事务状态，不能据此认定已回滚。';
+      doc.busy=false;doc.queryId=null;doc.queryDispatched=false;doc.cancelState='idle';
+    }
   }
 
   function clearResult() {
