@@ -274,3 +274,8 @@ Git Log：筛选与提交表 → 改动文件 → Diff / 提交详情
 
 - [x] FCTX-07 / GITUX-12（P1 / 中 / 高）后续补项：已接受路径/模式/类型与最新待打开意图分离；读取、写入或操作预览中保留当前范围，显示最新请求及显式打开/取消入口；新意图不静默取消审批，不自动执行 Git 写入，不将忙碌的旧路径当作新范围。接受同路径历史请求后按明确范围读取，不先读取旧记忆范围。[8d1aa06](https://github.com/code5m/browser-os/commit/8d1aa065e2021f71ce44d3c09c7f018b602cd236)。
 - [ ] GITUX-12 / FCTX-07 双请求、迟到回执、换仓、预览及真实键盘交互验收 NOT_RUN。
+
+## 2026-12-05 21:10 北京 · GITUX-02 三平台源码与实机状态对账（dot）
+
+- [x] **GITUX-02 源码子项：Windows/macOS 不再只有演练入口。** [原生计划响应](https://github.com/code5m/browser-os/blob/045fc9d36b97d1db8da73df752dbd30a9bd34cb4/src-tauri/src/capabilities/git/studio.rs#L755-L763)将 Linux、Windows、macOS 标为已接入执行源码；[Windows 进程准备](https://github.com/code5m/browser-os/blob/045fc9d36b97d1db8da73df752dbd30a9bd34cb4/src-tauri/src/capabilities/git/studio.rs#L262-L284)为交互式开始及继续／中止绑定同一 Git 元数据目录所在卷的临时路径，仍复用原有 merge backend 与明确确认；[界面](https://github.com/code5m/browser-os/blob/045fc9d36b97d1db8da73df752dbd30a9bd34cb4/src/capabilities/git/ui/GitStudio.vue#L1000-L1006)明确说明已接入源码但未实测。覆盖之前的「Windows/macOS 仅演练」历史状态，不移除历史证据。参考 [IDEA 变基流程](https://www.jetbrains.com/help/idea/apply-changes-from-one-branch-to-another.html)与 [Rebased 1.1.24](https://github.com/DetachHead/rebased/releases/tag/1.1.24)的工作台方向，不推断竞品在不同卷上的具体行为。
+- [ ] **原项验收仍未结案（NOT_RUN）。** 沿用[总清单](https://github.com/code5m/browser-os/blob/045fc9d36b97d1db8da73df752dbd30a9bd34cb4/docs/product/fixed-branch-todo-reconciliation-20261204.md)；尤其 Windows 项目与系统临时目录分别在不同卷的样例，必须区分「进程退出为 0」「交互计划已被实际读取」「所选历史实际改变且已退出冲突状态」；一旦无可靠回执或冲突未解，界面不得报完成。只在获准的隔离仓库验收，核对继续／中止及撤销后的可见状态，不改真实仓库或推送。执行／独立复核待定。
