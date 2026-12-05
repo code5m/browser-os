@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 import { bridge } from "../../bridge";
+import { editorKeymap, IDE_ACTION_LABELS, isKeymapScheme } from "../../application/ideKeymap.mjs";
 
 export type KeymapScheme = "vscode" | "idea" | "eclipse";
 export type Theme = "light" | "dark";
@@ -70,7 +71,8 @@ export const useSettingsStore = defineStore("settings", () => {
   const tabHibernationError = ref("");
   const actionLabels = ACTION_LABELS;
 
-  const currentKeymap = computed(() => KEYMAP_SCHEMES[keymapScheme.value]);
+  const currentKeymap = computed(() => KEYMAP_SCHEMES[keymapScheme.value] ?? KEYMAP_SCHEMES.vscode);
+  const currentEditorKeymap = computed(() => editorKeymap(keymapScheme.value));
 
   function load() {
     try {
@@ -78,7 +80,7 @@ export const useSettingsStore = defineStore("settings", () => {
       if (raw) {
         const j = JSON.parse(raw);
         if (j.theme) theme.value = j.theme;
-        if (j.keymapScheme) keymapScheme.value = j.keymapScheme;
+        if (isKeymapScheme(j.keymapScheme)) keymapScheme.value = j.keymapScheme;
         if (typeof j.tabHibernation === "boolean") tabHibernation.value = j.tabHibernation;
       }
     } catch {}
@@ -125,6 +127,7 @@ export const useSettingsStore = defineStore("settings", () => {
   }
 
   function setKeymapScheme(s: KeymapScheme) {
+    if (!isKeymapScheme(s)) return;
     keymapScheme.value = s;
     save();
   }
@@ -143,6 +146,8 @@ export const useSettingsStore = defineStore("settings", () => {
     tabHibernationError,
     actionLabels,
     currentKeymap,
+    currentEditorKeymap,
+    editorActionLabels: IDE_ACTION_LABELS,
     setTheme,
     setKeymapScheme,
     setTabHibernation,

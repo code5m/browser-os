@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
+import { matchShortcut } from "../../../application/ideKeymap.mjs";
 import { documentPathName } from "../../../application/documentPaths.mjs";
 import { useFileStore } from "../state/useFileStore";
 import { useLayoutStore } from "../../../stores/useLayoutStore";
@@ -11,6 +12,11 @@ const recoveryTarget = ref("");
 const conflictTarget = ref("");
 watch(() => ws.activeEditorConflict?.path, () => { conflictTarget.value = ""; });
 watch(() => ws.editorRecoveryId, () => { recoveryTarget.value = ""; });
+
+function saveOnKey(event: KeyboardEvent) {
+  if (ws.editorRecoveryId || !(matchShortcut(event, "Ctrl+S") || matchShortcut(event, "Meta+S"))) return;
+  event.preventDefault(); event.stopPropagation(); void ws.saveFile();
+}
 
 function closeEditor() {
   if (layout.setView("browser")) relocateBrowser();
@@ -52,7 +58,7 @@ function closeEditor() {
     <textarea
       v-else
       :value="ws.fileContent" @input="ws.setFileContent(($event.target as HTMLTextAreaElement).value)"
-      class="file-editor"
+      class="file-editor" @keydown="saveOnKey"
       spellcheck="false"
       placeholder="文件内容..."
     ></textarea>

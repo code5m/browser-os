@@ -7,7 +7,7 @@ const AgentRuntimeExperimentPanel = defineAsyncComponent(() => import("./AgentRu
 const AiConfiguration = defineAsyncComponent(() => import("./AiConfiguration.vue"));
 const WechatDraftPanel = defineAsyncComponent(() => import("./WechatDraftPanel.vue"));
 import { bridge } from "../../bridge";
-import { useSettingsStore } from "../../settings/public";
+import { useSettingsStore, type KeymapScheme } from "../../settings/public";
 import { useLayoutStore } from "../../stores/useLayoutStore";
 
 const settings = useSettingsStore();
@@ -98,12 +98,20 @@ onMounted(async () => {
       <div class="section-title">快捷键方案</div>
       <div class="setting-item">
         <label>键盘映射</label>
-        <select v-model="settings.keymapScheme">
-          <option value="vscode">VSCode</option>
+        <select :value="settings.keymapScheme" @change="settings.setKeymapScheme(($event.target as HTMLSelectElement).value as KeymapScheme)" aria-label="键盘映射">
+          <option value="vscode">VS Code</option>
           <option value="idea">IntelliJ IDEA</option>
           <option value="eclipse">Eclipse</option>
         </select>
       </div>
+      <p class="setting-desc">切换立即生效并保存。以下 IDE 键位以 Windows/Linux 为准；macOS 保留 Command+S，其他平台原生默认键位及系统拦截需另行验收。原生网页、终端与普通输入框不接管为代码编辑器。</p>
+      <div class="section-title">代码工作区</div>
+      <div class="keymap-preview">
+        <template v-for="(keys, action) in settings.currentEditorKeymap" :key="action">
+          <div v-if="settings.keymapScheme !== 'eclipse' || action !== 'find'" class="keymap-row"><span class="keymap-action">{{ settings.editorActionLabels[action] || action }}</span><kbd class="keymap-keys">{{ keys }}</kbd></div>
+        </template>
+      </div>
+      <div class="section-title" style="margin-top:12px">浏览器 / 外壳</div>
       <div class="keymap-preview">
         <div v-for="(keys, action) in settings.currentKeymap" :key="action" class="keymap-row">
           <span class="keymap-action">{{ settings.actionLabels[action] || action }}</span>

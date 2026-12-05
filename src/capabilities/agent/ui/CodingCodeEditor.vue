@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useSettingsStore } from '../../../settings/public';
+import { runEditorShortcut } from '../../../application/ideKeymap.mjs';
+const settings=useSettingsStore();
 import { languageForPath } from '../model/codingWorkbench.mjs';
 import {completionItems,definitionRanges,diagnosticMarkers,editorRange,plainHover,mappedDefinitionTargets} from '../model/codingLsp.mjs';
 import {ensureEditorWorkers,ensureTypeScriptServices,syncOpenScriptModels,retainEditorServices,ensureEditorLanguageDefinitions} from '../model/codingEditorServices.mjs';
@@ -50,6 +53,11 @@ function pruneClosedModels(){
   }
 }
 function applyLocation(){const value=props.location;if(value?.path!==props.path||mountedPath!==props.path||value.id===locationApplied||!editor)return;const target=editor.getModifiedEditor?.()||editor;target.setPosition({lineNumber:value.line,column:value.column});target.revealPositionInCenter(target.getPosition());target.focus();locationApplied=value.id;}
+function onEditorKeydown(event:KeyboardEvent){
+  if(!ready.value||mountedPath!==props.path)return;
+  const target=editor?.getModifiedEditor?.()||editor;
+  runEditorShortcut(event,settings.keymapScheme,target,{readOnly:!!props.readOnly,save:()=>emit('save')});
+}
 function renameSymbol(){if(!ready.value||props.diff||props.readOnly||mountedPath!==props.path)return;editor?.focus();void editor?.getAction('editor.action.rename')?.run();}
 defineExpose({renameSymbol});
 async function mountEditor(){
@@ -84,10 +92,7 @@ async function mountEditor(){
   const target=props.diff?editor.getModifiedEditor():editor;
   if(viewStates.has(props.path))target.restoreViewState(viewStates.get(props.path));
   applyLocation();
-  if(!reuseNormalEditor){
-    target.addCommand(monaco.KeyMod.CtrlCmd|monaco.KeyCode.KeyS,()=>emit('save'));
-    target.addCommand(monaco.KeyMod.Alt|monaco.KeyMod.Shift|monaco.KeyCode.KeyF,()=>{void target.getAction('editor.action.formatDocument')?.run();});
-  }
+  // Shortcut dispatch is scoped to the focused editor and reads the live scheme.
   if(props.diff){const result=editor.waitForDiff();pendingDiffs.add(result);try{await result;}finally{pendingDiffs.delete(result);}}
   if(!current())return;
   try{await syncOpenScriptModels([...models.values()],()=>!current());}catch{if(current())emit('diagnostics',['内置语言服务初始化失败，请重新打开文件。']);}
@@ -108,6 +113,7 @@ onMounted(async()=>{
     await Promise.all([import('monaco-editor/features/gotoLine/register.js'),import('monaco-editor/features/quickCommand/register.js')]);
     await Promise.all([import('monaco-editor/editor/contrib/find/browser/findController.js'),import('monaco-editor/editor/contrib/folding/browser/folding.js'),import('monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching.js'),import('monaco-editor/editor/contrib/cursorUndo/browser/cursorUndo.js'),import('monaco-editor/editor/contrib/multicursor/browser/multicursor.js')]);
     await Promise.all([import('monaco-editor/editor/contrib/suggest/browser/suggestController.js'),import('monaco-editor/editor/contrib/hover/browser/hoverContribution.js'),import('monaco-editor/editor/contrib/gotoSymbol/browser/goToCommands.js'),import('monaco-editor/editor/contrib/rename/browser/rename.js'),import('monaco-editor/editor/contrib/format/browser/formatActions.js')]);
+    await Promise.all([import('monaco-editor/editor/contrib/comment/browser/comment.js'),import('monaco-editor/editor/contrib/linesOperations/browser/linesOperations.js'),import('monaco-editor/editor/contrib/smartSelect/browser/smartSelect.js')]);
     // The Rust completion/definition/hover providers below register immediately.
     // Other definitions are fetched by mountEditor for the current model.
     await ensureEditorLanguageDefinitions('rust');
@@ -147,5 +153,5 @@ watch(()=>props.openPaths,()=>pruneClosedModels());
 watch(()=>props.lspRequest,()=>{++lspGeneration;definitionTargets.clear();(editor?.getModifiedEditor?.()||editor)?.getContribution('editor.contrib.contentHover')?.hideContentHover();for(const cached of models.values())monaco?.editor.setModelMarkers(cached,'coding-lsp',[]);scheduleDiagnostics();});
 onBeforeUnmount(()=>{disposed=true;++generation;++lspGeneration;clearTimeout(diagnosticTimer);for(const provider of languageProviders)provider.dispose();for(const subscription of modelSubscriptions.values())subscription.dispose();modelSubscriptions.clear();markerSubscription?.dispose();detachEditor();const cachedModels=[...models.values(),...retiringModels.values()],original=originalModel;models.clear();retiringModels.clear();Promise.allSettled([...pendingDiffs]).then(()=>{for(const cached of cachedModels)if(!cached.isDisposed())cached.dispose();if(original&&!original.isDisposed())original.dispose();}).finally(releaseServices);});
 </script>
-<template><div class="coding-code" :data-editor-ready="ready"><div v-if="error" role="alert">{{error}}</div><div ref="host" class="coding-monaco" aria-label="代码编辑器"/></div></template>
+<template><div class="coding-code" :data-editor-ready="ready"><div v-if="error" role="alert">{{error}}</div><div ref="host" class="coding-monaco" aria-label="代码编辑器" @keydown.capture="onEditorKeydown"/></div></template>
 <style scoped>.coding-code,.coding-monaco{height:100%;width:100%;min-height:0;overflow:hidden}.coding-code{position:relative}.coding-code>[role=alert]{padding:16px;color:#ffb4a9}</style>

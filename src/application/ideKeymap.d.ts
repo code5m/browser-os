@@ -1,0 +1,12 @@
+export type IdeScheme = 'vscode' | 'idea' | 'eclipse';
+export const IDE_KEYMAPS: Readonly<Record<IdeScheme, Readonly<Record<string,string>>>>;
+export const IDE_ACTION_LABELS: Readonly<Record<string,string>>;
+export const EDITOR_ACTIONS: Readonly<Record<string,string>>;
+export function isKeymapScheme(value: unknown): value is IdeScheme;
+export function editorKeymap(scheme: unknown): Readonly<Record<string,string>>;
+export function isKeyboardEditingTarget(target: EventTarget | null): boolean;
+export function isMonacoTextTarget(target: EventTarget | null): boolean;
+export function matchShortcut(event: KeyboardEvent, combo?: string): boolean;
+export function resolveIdeShortcut(event: KeyboardEvent,scheme: unknown,scope?: 'editor'|'workbench'): string|null;
+export function consumeShortcut(event: KeyboardEvent): void;
+export function runEditorShortcut(event: KeyboardEvent,scheme: unknown,editor: any,options?: {readOnly?:boolean;save?:()=>void}): boolean;

@@ -482,3 +482,11 @@
 - [ ] GITUX-02：三个平台真实 Git 版本、跨卷、冲突继续/中止、路径字符及 GUI/安装版验收。其余 PERF/OS/BUILD 验收未改变。
 
 全部上述构建、自动化测试、CI、安装、实际原生/GUI、真实模型调用和真实通知均 NOT_RUN；未运行测试不宣称通过。禁止其他 Agent 重复实施已提交子项；允许有复现证据的缺陷修复及表列剩余范围。
+
+
+## IDE-KM · 三套快捷键方案（2026-12-05）
+
+- [x] IDE-KM-01（P0，重要性高，难度中）三套编辑器键位表、作用域和即时持久化设置；非法历史方案回退 VS Code。
+- [x] IDE-KM-02（P0，重要性高，难度中）复用 Monaco 动作与工作区项目搜索、关闭文件、普通文本保存入口；焦点、只读、IME、重复键与浏览器外壳隔离。保留未覆盖的 Monaco 默认键位。
+- [x] IDE-KM-03（P0，重要性高，难度中）新增 `npm run check:ide-keymap` 并接入 coding-workbench 门禁；本次同源纯 JavaScript 回归在独立 JS 运行时执行：IDE_KEYMAP_CHECKS=483 PASS。
+- [ ] IDE-KM-04（P0）实际 Vite build、完整门禁、Monaco 真实键盘与安装客户端 Linux/Windows/macOS 验收：NOT_RUN / GUI_PENDING（本地设备离线；未启动全量 CI）。macOS 除保留 Cmd+S 外，三种原生 macOS 键位表未交付；未覆盖调试、重构全量动作及原生子 WebView 快捷键改造。语言动作依赖当前 Monaco/语言服务能力。

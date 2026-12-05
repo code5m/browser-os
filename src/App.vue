@@ -18,6 +18,7 @@ import { openModuleInCurrentTab } from "./composables/browserNav";
 import { onChildShellShortcut } from "./composables/shellShortcuts";
 import { useUnifiedTabs } from "./composables/useUnifiedTabs";
 import { quickCreateAction } from "./composables/quickCreate.mjs";
+import { isKeyboardEditingTarget, matchShortcut } from "./application/ideKeymap.mjs";
 import { useSettingsStore } from "./settings/public";
 
 import ActivityBar from "./components/layout/ActivityBar.vue";
@@ -116,7 +117,8 @@ function shellKeydown(e: KeyboardEvent) {
   if (e.key === "F11") {
     if (!e.ctrlKey && !e.shiftKey) mode = layout.shellMode === "immersive" ? "standard" : "immersive";
     else if (e.ctrlKey && e.shiftKey) mode = layout.shellMode === "compact" ? "standard" : "compact";
-  } else if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === "l") {
+  } else if (matchShortcut(e, settings.currentKeymap.focusAddr) &&
+             (layout.mainView === "browser" ? !isKeyboardEditingTarget(e.target) || !!(e.target as HTMLElement | null)?.closest?.(".omni-wrap") : !isKeyboardEditingTarget(e.target))) {
     e.preventDefault();
     void focusAddress();
   } else if (!e.ctrlKey && !e.shiftKey && e.key === "Escape" && layout.shellMode === "immersive" && !layout.navSection) {
@@ -127,7 +129,53 @@ function shellKeydown(e: KeyboardEvent) {
     void setShellMode(mode);
   }
 }
+// Global shortcuts belong to the shell only when no editor or input owns focus.
+function onGlobalKeydown(e: KeyboardEvent) {
+  if (term.m0Cfg?.driver || e.isComposing || e.defaultPrevented || e.repeat || e.metaKey || e.getModifierState?.("AltGraph")) return;
+  const createAction = quickCreateAction(e, layout.mainView);
+  if (createAction) {
+    e.preventDefault();
+    if (createAction === 'tab') browser.tabNew();
+    else void fs.quickNew(createAction === 'file' ? 'file' : 'dir');
+    return;
+  }
+  // 输入框/文本域内不触发全局快捷键
+  if (isKeyboardEditingTarget(e.target)) return;
+  const km = settings.currentKeymap;
+  if (matchShortcut(e, km.newTab)) {
+    e.preventDefault();
+    browser.tabNew();
+  } else if (matchShortcut(e, km.closeTab)) {
+    e.preventDefault();
+    void tabActions.closeActive();
+  } else if (matchShortcut(e, km.nextTab)) {
+    e.preventDefault();
+    void tabActions.cycle(1);
+  } else if (matchShortcut(e, km.prevTab)) {
+    e.preventDefault();
+    void tabActions.cycle(-1);
+  } else if (matchShortcut(e, km.terminal)) {
+    e.preventDefault();
+    if (layout.mainView === "browser") layout.toggleBrowserDock("term");
+    else layout.activateTerm();
+  } else if (matchShortcut(e, km.grid)) {
+    e.preventDefault();
+    void openModuleInCurrentTab("grid").catch(() => layout.showToast("打开宫格失败，请重试"));
+  } else if (matchShortcut(e, km.home)) {
+    e.preventDefault();
+    layout.openModule("home");
+  } else if (matchShortcut(e, km.reload)) {
+    e.preventDefault();
+    browser.reloadActive();
+  } else if (matchShortcut(e, km.recentlyClosed)) {
+    e.preventDefault();
+    browser.restoreRecent();
+  }
+}
+
+
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onGlobalKeydown);
   window.removeEventListener("keydown", shellKeydown, true);
   window.removeEventListener("browseros:set-shell-mode", onShellModeRequest);
   unlistenResize?.();
@@ -158,6 +206,7 @@ onMounted(async () => {
   layout.activateHome();
   ready.value = true;
   window.addEventListener("keydown", shellKeydown, true);
+  window.addEventListener("keydown", onGlobalKeydown);
   window.addEventListener("browseros:set-shell-mode", onShellModeRequest);
   try {
   if (!(window as any).__TAURI_INTERNALS__) {
@@ -297,72 +346,6 @@ onMounted(async () => {
   });
   // 子 webview 右键"选区存 Markdown 笔记"保存成功
   bridge.onNoteSaved((p) => layout.showToast("📝 笔记已保存: " + p));
-
-  // ===== 全局快捷键（按当前方案匹配） =====
-  function matchKey(e: KeyboardEvent, combo: string): boolean {
-    const parts = combo.toLowerCase().split("+");
-    const key = parts[parts.length - 1];
-    const needCtrl = parts.includes("ctrl");
-    const needShift = parts.includes("shift");
-    const needAlt = parts.includes("alt");
-    if (e.ctrlKey !== needCtrl || e.shiftKey !== needShift || e.altKey !== needAlt)
-      return false;
-    const ek = e.key.toLowerCase();
-    if (key === "tab") return ek === "tab";
-    if (key === "`") return ek === "`" || ek === "~";
-    if (key.startsWith("f") && key.length <= 3) return ek === key;
-    if (key === "pagedown") return ek === "pagedown";
-    if (key === "pageup") return ek === "pageup";
-    if (key === "right") return ek === "arrowright";
-    if (key === "left") return ek === "arrowleft";
-    return ek === key;
-  }
-
-  function onGlobalKeydown(e: KeyboardEvent) {
-    if (term.m0Cfg?.driver || e.isComposing || e.defaultPrevented) return;
-    const createAction = quickCreateAction(e, layout.mainView);
-    if (createAction) {
-      e.preventDefault();
-      if (createAction === 'tab') browser.tabNew();
-      else void fs.quickNew(createAction === 'file' ? 'file' : 'dir');
-      return;
-    }
-    // 输入框/文本域内不触发全局快捷键
-    const t = e.target as HTMLElement;
-    if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)
-      return;
-    const km = settings.currentKeymap;
-    if (matchKey(e, km.newTab)) {
-      e.preventDefault();
-      browser.tabNew();
-    } else if (matchKey(e, km.closeTab)) {
-      e.preventDefault();
-      void tabActions.closeActive();
-    } else if (matchKey(e, km.nextTab)) {
-      e.preventDefault();
-      void tabActions.cycle(1);
-    } else if (matchKey(e, km.prevTab)) {
-      e.preventDefault();
-      void tabActions.cycle(-1);
-    } else if (matchKey(e, km.terminal)) {
-      e.preventDefault();
-      if (layout.mainView === "browser") layout.toggleBrowserDock("term");
-      else layout.activateTerm();
-    } else if (matchKey(e, km.grid)) {
-      e.preventDefault();
-      void openModuleInCurrentTab("grid").catch(() => layout.showToast("打开宫格失败，请重试"));
-    } else if (matchKey(e, km.home)) {
-      e.preventDefault();
-      layout.openModule("home");
-    } else if (matchKey(e, km.reload)) {
-      e.preventDefault();
-      browser.reloadActive();
-    } else if (matchKey(e, km.recentlyClosed)) {
-      e.preventDefault();
-      browser.restoreRecent();
-    }
-  }
-  window.addEventListener("keydown", onGlobalKeydown);
 
   // STAGE H-C：改走 browser 能力 public 动作，Shell 不再直连 native 销毁重资源（NATIVE-03）。
   // A frontend unload is not a native shutdown or a user close intent.

@@ -5,6 +5,7 @@ const AiAssistant=defineAsyncComponent(()=>import("../../../components/system/Ai
 import { contributionRegistry } from "../../../capability/contribution/registry";
 import { CONTRIBUTION_SLOTS } from "../../../capability/contribution/types";
 import { useFileStore } from "../state/useFileStore";
+import { matchShortcut } from "../../../application/ideKeymap.mjs";
 import { containsDocumentPath, documentPathName, documentPathParent, sameDocumentPath } from "../../../application/documentPaths.mjs";
 import { useWorkbenchStore } from "../../../stores/useWorkbenchStore";
 import { useLayoutStore } from "../../../stores/useLayoutStore";
@@ -20,6 +21,10 @@ import { Crosshair, ChevronsDownUp, ChevronsUpDown, FilePlus, FolderPlus, Refres
 // ide=true：左树右编辑（文件主视图）；ide=false：纯树（浏览视图右侧 Dock 窄栏）
 const props = withDefaults(defineProps<{ ide?: boolean }>(), { ide: false });
 const ws = useFileStore();
+function saveInlineOnKey(event: KeyboardEvent) {
+  if (!ws.inlineFile || !(matchShortcut(event, "Ctrl+S") || matchShortcut(event, "Meta+S"))) return;
+  event.preventDefault(); event.stopPropagation(); void ws.saveInline();
+}
 const workbench = useWorkbenchStore();
 const layout = useLayoutStore();
 // File menu is a projection of active capability contributions, not another stored source.
@@ -308,7 +313,7 @@ onMounted(async () => {
         <textarea
           v-else
           :value="ws.inlineText" @input="ws.setInlineText(($event.target as HTMLTextAreaElement).value)"
-          class="file-editor fedit-body"
+          class="file-editor fedit-body" @keydown="saveInlineOnKey"
           spellcheck="false"
           placeholder="文件内容..."
         ></textarea>
