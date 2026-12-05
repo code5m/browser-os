@@ -94,3 +94,12 @@ const local=selectGraphSlice(['Home.md','notes/Plan.md','Orphan.md'],fixture,{ce
 assert.equal(local.nodes.length,2);assert.equal(local.edges.length,2);
 assert.equal(selectGraphSlice(['Home.md','notes/Plan.md','Orphan.md'],fixture,{scope:'all',cap:2}).truncated,true);
 assert.equal(selectGraphSlice(['Home.md','notes/Plan.md','Orphan.md'],fixture,{scope:'all',includeIsolated:false}).nodes.length,2);
+
+const {noteMetadata,planNoteRename}=await import('../src/internal/vault.mjs');
+const meta=noteMetadata('---\ntags: [ai, study]\naliases:\n  - Agent\n---\n# Heading\n#topic ![[picture.png]]\n<!-- [[hidden]] -->');
+assert.deepEqual(meta.tags,['ai','study','topic']);assert.deepEqual(meta.aliases,['Agent']);assert.equal(meta.attachments[0].target,'picture.png');
+assert.deepEqual(noteLinks('<!-- [[hidden]] -->\n[[visible]]'),['visible']);
+assert.equal(buildVaultProjection([{path:'A.md',text:'[[missing]] ![[picture.png]]'}]).hasLinks,false);
+const rename=planNoteRename([{path:'A.md',text:'[[B#Title|alias]]\n[read](B.md)\n<!-- [[B]] -->'},{path:'B.md',text:'# Title'}],'B.md','C.md');
+assert.equal(rename.changes.length,1);assert.equal(rename.changes[0].count,2);assert.ok(rename.changes[0].after.includes('[[./C.md#Title|alias]]'));assert.ok(rename.changes[0].after.includes('<!-- [[B]] -->'));
+assert.throws(()=>planNoteRename([{path:'A.md',text:''}],'A.md','../B.md'));

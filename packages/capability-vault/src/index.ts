@@ -70,3 +70,7 @@ export function createVaultCapability(ports: VaultPorts): {
   };
   return { vaultCapability, vaultContribution, vaultManifest };
 }
+
+// Only a Boolean evidence projection crosses the package boundary.
+import { buildVaultProjection } from './internal/vault.mjs';
+export function inspectLinkedNoteSample(notes:{path:string;text:string}[]):boolean {return buildVaultProjection(notes,32).edges.length>0;}
