@@ -141,6 +141,21 @@ mod linux {
         }
         Ok(file)
     }
+    pub(super) fn entry_metadata(path: &Path, roots: &[PathBuf]) -> io::Result<std::fs::Metadata> {
+        if let Ok(directory) = open_allowed_dir(path, roots) {
+            return directory.metadata();
+        }
+        let parent = open_allowed_dir(path.parent().ok_or_else(bad_path)?, roots)?;
+        let basename = name(path.file_name().ok_or_else(bad_path)?)?;
+        let fd = unsafe { libc::openat(parent.as_raw_fd(), basename.as_ptr(),
+            libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+        if fd < 0 { return Err(io::Error::last_os_error()); }
+        let object = unsafe { File::from_raw_fd(fd) };
+        let metadata = object.metadata()?;
+        if !metadata.is_file() && !metadata.is_dir() { return Err(bad_path()); }
+        Ok(metadata)
+    }
+
     pub(super) fn read_regular(
         canonical: &Path,
         roots: &[PathBuf],
@@ -1255,6 +1270,19 @@ pub fn list_directory_strict(
     {
         let _ = (path, roots);
         Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "secure directory copy unsupported"))
+    }
+}
+
+/// Read actual object metadata through an authorized native handle.
+pub fn entry_metadata(path: &Path, roots: &[PathBuf]) -> std::io::Result<std::fs::Metadata> {
+    #[cfg(target_os = "linux")]
+    { linux::entry_metadata(path, roots) }
+    #[cfg(target_os = "windows")]
+    { windows::entry_metadata(path, roots) }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = (path, roots);
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "secure adapter unavailable"))
     }
 }
 

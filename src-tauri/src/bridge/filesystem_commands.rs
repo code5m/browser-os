@@ -537,6 +537,131 @@ pub async fn copy_path(app: AppHandle, webview: tauri::Webview, src: String, dst
         .await
 }
 
+#[derive(serde::Serialize)]
+pub struct DirectoryStats {
+    files: u64,
+    directories: u64,
+    bytes: u64,
+}
+#[derive(serde::Serialize)]
+pub struct FileProperties {
+    is_dir: bool,
+    size: Option<u64>,
+    modified_ms: Option<i64>,
+    created_ms: Option<i64>,
+    readonly: bool,
+    unix_mode: Option<u32>,
+    windows_attributes: Option<u32>,
+    directory_stats: Option<DirectoryStats>,
+    directory_stats_error: Option<String>,
+}
+
+fn property_time(value: std::io::Result<std::time::SystemTime>) -> Option<i64> {
+    let value = value.ok()?;
+    match value.duration_since(std::time::UNIX_EPOCH) {
+        Ok(duration) => i64::try_from(duration.as_millis()).ok(),
+        Err(error) => i64::try_from(error.duration().as_millis()).ok()?.checked_neg(),
+    }
+}
+
+fn count_directory(path: &std::path::Path, roots: &[std::path::PathBuf], depth: usize,
+    budget: &mut usize, stats: &mut DirectoryStats) -> Result<(), String> {
+    if depth > 64 { return Err("FILE_STATS_DEPTH_LIMIT".into()); }
+    let before = safe_fs::directory_identity(path).map_err(|_| "FILE_STATS_UNAVAILABLE")?;
+    let rows = safe_fs::list_directory_strict(path, roots).map_err(|_| "FILE_STATS_UNAVAILABLE")?;
+    if rows.len() > *budget { return Err("FILE_STATS_ENTRY_LIMIT".into()); }
+    *budget -= rows.len();
+    for (name, is_dir, size) in rows {
+        if is_dir {
+            stats.directories += 1;
+            count_directory(&path.join(name), roots, depth + 1, budget, stats)?;
+        } else {
+            stats.files += 1;
+            stats.bytes = stats.bytes.checked_add(size).ok_or("FILE_STATS_SIZE_LIMIT")?;
+        }
+    }
+    let after = safe_fs::directory_identity(path).map_err(|_| "FILE_STATS_UNAVAILABLE")?;
+    if before != after { return Err("FILE_STATS_DIRECTORY_CHANGED".into()); }
+    Ok(())
+}
+
+fn file_properties_blocking(raw: &str, roots: &[std::path::PathBuf], include_directory_stats: bool)
+    -> Result<FileProperties, String> {
+    use std::path::{Path, Component};
+    let path = Path::new(raw);
+    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err("FILE_PROPERTIES_DENIED".into());
+    }
+    crate::security_policy::check_path_within_roots(raw, roots).map_err(safe_fs::policy_error)?;
+    let metadata = safe_fs::entry_metadata(path, roots)
+        .map_err(|e| safe_fs::operation_error(e, "FILE_PROPERTIES_DENIED"))?;
+    let is_dir = metadata.is_dir();
+    #[cfg(target_os = "linux")]
+    let unix_mode = {
+        use std::os::unix::fs::PermissionsExt;
+        Some(metadata.permissions().mode() & 0o7777)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let unix_mode = None;
+    #[cfg(target_os = "windows")]
+    let windows_attributes = {
+        use std::os::windows::fs::MetadataExt;
+        Some(metadata.file_attributes())
+    };
+    #[cfg(not(target_os = "windows"))]
+    let windows_attributes = None;
+    let (directory_stats, directory_stats_error) = if is_dir && include_directory_stats {
+        let mut stats = DirectoryStats { files: 0, directories: 0, bytes: 0 };
+        let mut budget = 10_000;
+        match count_directory(path, roots, 0, &mut budget, &mut stats) {
+            Ok(()) => (Some(stats), None),
+            Err(error) => (None, Some(error)),
+        }
+    } else { (None, None) };
+    Ok(FileProperties {
+        is_dir,
+        size: if is_dir { None } else { Some(metadata.len()) },
+        modified_ms: property_time(metadata.modified()),
+        created_ms: property_time(metadata.created()),
+        readonly: metadata.permissions().readonly(),
+        unix_mode, windows_attributes, directory_stats, directory_stats_error,
+    })
+}
+
+/// Main-only read operation; directory statistics are explicit, bounded and
+/// best-effort, not a snapshot or effective ACL evaluation.
+#[tauri::command]
+pub async fn file_properties(app: AppHandle, webview: tauri::Webview, path: String,
+    include_directory_stats: bool) -> Result<FileProperties, String> {
+    crate::shared::native_legacy_policy::require_main(&webview, "file_properties")?;
+    safe_fs::require_secure_adapter()?;
+    crate::capabilities::workspace::FILESYSTEM_IO
+        .run(move || file_properties_blocking(&path, &workspace::allowed_roots(&app), include_directory_stats))
+        .await
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
+mod file_properties_tests {
+    use super::*;
+    #[test]
+    fn reads_file_size_and_explicit_directory_counts() {
+        let base = std::env::temp_dir().join(format!("browseros-properties-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(base.join("dir/sub")).unwrap();
+        std::fs::write(base.join("dir/sub/a.bin"), [1u8, 2, 3]).unwrap();
+        let base = base.canonicalize().unwrap();
+        let roots = [base.clone()];
+        let file = file_properties_blocking(base.join("dir/sub/a.bin").to_str().unwrap(), &roots, false).unwrap();
+        assert_eq!(file.size, Some(3));
+        assert!(!file.is_dir);
+        let dir = base.join("dir");
+        assert!(file_properties_blocking(dir.to_str().unwrap(), &roots, false).unwrap().directory_stats.is_none());
+        let stats = file_properties_blocking(dir.to_str().unwrap(), &roots, true).unwrap().directory_stats.unwrap();
+        assert_eq!((stats.files, stats.directories, stats.bytes), (1, 1, 3));
+        assert!(file_properties_blocking(base.parent().unwrap().to_str().unwrap(), &roots, false).is_err());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+}
+
 const COPY_FILE_LIMIT: usize = 64 * 1024 * 1024;
 const COPY_TOTAL_LIMIT: usize = 256 * 1024 * 1024;
 const COPY_ENTRY_LIMIT: usize = 10_000;

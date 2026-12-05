@@ -378,6 +378,29 @@ pub(super) fn create_directory_all(path: &Path, roots: &[PathBuf]) -> io::Result
     Ok(())
 }
 
+pub(super) fn entry_metadata(path: &Path, roots: &[PathBuf]) -> io::Result<std::fs::Metadata> {
+    use windows_sys::Wdk::Storage::FileSystem::FILE_OPEN;
+    const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
+    if !path.is_absolute() { return Err(denied()); }
+    if let Ok(directory) = open(path, true) {
+        let root = open_authorized_root(path, roots)?;
+        authorize_with_root(&directory, &root)?;
+        return directory.metadata();
+    }
+    let parent_path = path.parent().ok_or_else(denied)?;
+    let root = open_authorized_root(parent_path, roots)?;
+    let parent = open(parent_path, true)?;
+    authorize_with_root(&parent, &root)?;
+    let object = open_object_at(&parent, path.file_name().ok_or_else(denied)?,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_READ_WRITE_DELETE, FILE_OPEN, false)?;
+    authorize_with_root(&object, &root)?;
+    let metadata = object.metadata()?;
+    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(denied());
+    }
+    Ok(metadata)
+}
+
 pub(super) fn read_regular(path: &Path, roots: &[PathBuf], limit: usize) -> io::Result<Vec<u8>> {
     if !path.is_absolute() || limit == 0 || limit > 64 * 1024 * 1024 {
         return Err(denied());

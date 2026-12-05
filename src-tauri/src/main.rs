@@ -2426,6 +2426,7 @@ fn main() {
             bridge::open_source,
             bridge::create_file,
             bridge::copy_path,
+            bridge::file_properties,
             bridge::create_dir,
             bridge::delete_path,
             bridge::rename_path,
