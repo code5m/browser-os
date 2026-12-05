@@ -93,3 +93,12 @@
 ## 2026-12-05 Retry ownership correction
 
 Retries retain the exact in-process task revision; edits/delete, disable, newer reserved slot or elapsed total budget invalidate old retries. Terminal history comes from the exact existing script supervisor, not the evictable process table. Pending retries are still in-memory; restart reconciliation remains unfinished. No new IPC command or executor. Source and regression fixtures only; NOT_RUN.
+
+## 2026-12-05 Durable admission and operator reconciliation
+
+- [x] TASKUX-10（P0 / 高 / 高）跨重启准入身份与终态恢复：在同一 task-store lock、现有 script_runner 的 before_spawn 回调内持久化唯一 run ID、task/target ID、slot/attempt/trigger；仅记录无参数/路径/输出/凭据的元数据，单文件 512 KiB、最多 200 未解项，复用原生私有数据目录原子写及读回核对。调度/手工触发/重试拒绝未解同任务或同目标，损坏记录暂停调度；原生终态写入任务历史后才撤销准入记录。跨重启只在匹配准确 task receipt 或独立 script terminal receipt 后恢复；不从旧进程重建重试链，无记录不是失败。[b9ce58d](https://github.com/code5m/browser-os/commit/b9ce58dab2eddd4adcb116e26302904b9f9ad1b5)、[6228c60](https://github.com/code5m/browser-os/commit/6228c60b7c5331f67cf29286687b72ac4e23ee78)。
+- [x] TASKUX-10（P0 / 高 / 高）显式人工对账：用户核实旧执行者和外部任务均已结束且无迟到效果，并选择外部结果已生效/未生效；主窗口新增独立 `task_reconcile_unknown`，原生核对 exact task/run ID、当前 owner、运行表和来源；先暂停关联任务并推进调度处理水位（不代表执行），再原子记录人工核对并解除旧准入门禁；不派发、不自动恢复任务、不伪造成功或失败回执。人工核对记录最多 500 条，任务列表最多展示 50 条；命令、main 注册、主窗口 ACL、native command registry 和 scheduler 白名单及夹具同步；不向远程 WebView 授权。[a95302a](https://github.com/code5m/browser-os/commit/a95302ade83473b6804ec3f4684910b8c93b22c1)。
+- [x] TASKUX-10 UI/回归候选：展示未知旧运行、准确 ID 和相关目标阻断，人工核对与原生终态分开展示；明确确认后才提交，不将应用进程消失等同外部任务结束。新增 durable fence、同目标防重、精确撤销、损坏保留、人工对账重复拒绝、回执匹配测试候选。[6228c60](https://github.com/code5m/browser-os/commit/6228c60b7c5331f67cf29286687b72ac4e23ee78)、[a95302a](https://github.com/code5m/browser-os/commit/a95302ade83473b6804ec3f4684910b8c93b22c1)。
+- [ ] TASKUX-10 实际验收：编译、退出/强杀/磁盘故障/历史淘汰/迟到外部结果/并发手工及计划/重启/人工核对/平台验证 NOT_RUN。应用不能证明旧外部执行已结束，人工结果属于操作者核对声明；不宣称对任意脚本外部副作用或非调度入口提供全局 exactly-once。
+
+The existing five task commands keep their previous argument contracts. The user-approved recovery command `task_reconcile_unknown` is main-only and uses the existing task-store lock; no automatic execution or external result is inferred. The task's last_fired_at is a scheduling watermark, not proof of completed execution; the operator's review advances it to skip old slots before releasing the fence. Native task history remains independent. All actual verification NOT_RUN.

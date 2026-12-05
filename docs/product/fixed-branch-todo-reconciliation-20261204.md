@@ -305,3 +305,15 @@ PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白
 - [ ] BUILD-04/08 实际构建图及三组压缩产物、构建耗时、总字节预算、xterm 与其他 vendor 分组、Monaco 语言服务及真实 WebView 验收 NOT_RUN。480000 是分组启发值而非输出上限；单模块/循环分量可能仍大于 500 kB。基准仅测前端 Vite，排除 npm prebuild、Rust、安装、冷启动及 RSS；本轮没有耗时或提速数据。
 - [ ] BUILD-07 Windows/Linux 全量 cargo check、现有测试及剩余 native dead_code 调用图复核 NOT_RUN；未删除未证实无调用的原生公共/IPC/跨平台接口。
 - [ ] 本地 Desktop Commander 设备离线，无法执行用户机器构建。本轮没有启动 CI、测试、编译或安装；不得把源码提交记为 CODE_PASS、性能达标或零警告。真实结果若超原预算或出现运行回归须回调分组或压缩策略，不能抬高阈值。
+
+## 2026-12-05 · TASKUX-10 重启恢复与 DLUX-06 历史定位续交付
+
+固定分支 `ci/browseros-v2-final-20261127`；执行 ChatGPT，独立复核待安排。勾选仅表示指定源码子项提交，覆盖历史同名旧状态。编译、自动化、CI、实际运行、GUI、安装及跨平台验证均 NOT_RUN。
+
+- [x] TASKUX-10（P0 / 高 / 高）跨重启准入身份与终态恢复：在同一 task-store lock、现有 script_runner 的 before_spawn 回调内持久化唯一 run ID、task/target ID、slot/attempt/trigger；仅记录无参数/路径/输出/凭据的元数据，单文件 512 KiB、最多 200 未解项，复用原生私有数据目录原子写及读回核对。调度/手工触发/重试拒绝未解同任务或同目标，损坏记录暂停调度；原生终态写入任务历史后才撤销准入记录。跨重启只在匹配准确 task receipt 或独立 script terminal receipt 后恢复；不从旧进程重建重试链，无记录不是失败。[b9ce58d](https://github.com/code5m/browser-os/commit/b9ce58dab2eddd4adcb116e26302904b9f9ad1b5)、[6228c60](https://github.com/code5m/browser-os/commit/6228c60b7c5331f67cf29286687b72ac4e23ee78)。
+- [x] TASKUX-10（P0 / 高 / 高）显式人工对账：用户核实旧执行者和外部任务均已结束且无迟到效果，并选择外部结果已生效/未生效；主窗口新增独立 `task_reconcile_unknown`，原生核对 exact task/run ID、当前 owner、运行表和来源；先暂停关联任务并推进调度处理水位（不代表执行），再原子记录人工核对并解除旧准入门禁；不派发、不自动恢复任务、不伪造成功或失败回执。人工核对记录最多 500 条，任务列表最多展示 50 条；命令、main 注册、主窗口 ACL、native command registry 和 scheduler 白名单及夹具同步；不向远程 WebView 授权。[a95302a](https://github.com/code5m/browser-os/commit/a95302ade83473b6804ec3f4684910b8c93b22c1)。
+- [x] TASKUX-10 UI/回归候选：展示未知旧运行、准确 ID 和相关目标阻断，人工核对与原生终态分开展示；明确确认后才提交，不将应用进程消失等同外部任务结束。新增 durable fence、同目标防重、精确撤销、损坏保留、人工对账重复拒绝、回执匹配测试候选。[6228c60](https://github.com/code5m/browser-os/commit/6228c60b7c5331f67cf29286687b72ac4e23ee78)、[a95302a](https://github.com/code5m/browser-os/commit/a95302ade83473b6804ec3f4684910b8c93b22c1)。
+- [ ] TASKUX-10 实际验收：编译、退出/强杀/磁盘故障/历史淘汰/迟到外部结果/并发手工及计划/重启/人工核对/平台验证 NOT_RUN。应用不能证明旧外部执行已结束，人工结果属于操作者核对声明；不宣称对任意脚本外部副作用或非调度入口提供全局 exactly-once。
+- [x] DLUX-06（P1 / 中 / 高）已保存历史同会话定位：从现有原生 owner 返回 epoch 获取会话，核对历史 session、tab ID、PID、spawn epoch、native instance 及 transfer ID；先重新读取原生下载对象，定位及高亮同一项，仅允许使用该项当前返回的原生打开操作，并继续原显式确认流程；不直接以历史数据派发控制、不猜测路径、不自动打开。[6228c60](https://github.com/code5m/browser-os/commit/6228c60b7c5331f67cf29286687b72ac4e23ee78)。
+- [ ] DLUX-06 历史跨重启、宿主销毁后的文件打开仍未接入；历史仍不含可授权复用的文件路径/身份，不能从文件名推测。须先实现独立受信任文件回执与权限契约，真实 Linux/Windows/macOS 下载、文件关联、路径及 GUI 验收 NOT_RUN。
+- [ ] 仍未完成的旧范围：TASKUX-08 Agent 无人值守定时执行、TASKUX-09 系统/跨设备通知、GITUX-02 Windows/macOS 交互式 Rebase、FCTX-13 独立构建执行与结果管理、FCTX-09 系统文件剪贴板/超预算复制、DLUX-06 跨重启历史打开、PERF/OS/BUILD 实际验收。不可把上述源码子项结案等同项目全部完成。
