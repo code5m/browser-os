@@ -168,7 +168,7 @@ watch(() => props.formMode, async (form) => {
   await closeGroup();
   await position();
   if (!alive) return;
-  if (form) main()?.querySelector<HTMLElement>("input")?.focus({ preventScroll: true });
+  if (form) main()?.querySelector<HTMLElement>("input, button:not([disabled])")?.focus({ preventScroll: true });
   else focusItem(main());
 });
 watch(() => [props.x, props.y, props.boundary], schedulePosition);

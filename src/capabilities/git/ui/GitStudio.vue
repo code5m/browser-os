@@ -8,13 +8,14 @@ import { useRepoStore } from '../../workspace/public';
 import { useGitStore } from '../public';
 import { gitLifecycleSnapshot, registerGitLifecycleBinding } from '../lifecycle';
 import { layoutCommitGraph } from '../model/logGraph';
+import { relativeDocumentPath, sameDocumentPath } from '../../../application/documentPaths.mjs';
 import { parseUnifiedPatch } from '../model/patchView';
 import { readGitPreferences, writeGitPreferences, readGitDisclosure, writeGitDisclosure } from '../model/gitPreferences';
 import GitCommitFileTree from './GitCommitFileTree.vue';
 import GitHistoryDiff from './GitHistoryDiff.vue';
 import { patchHunks, applyPatchSelection, blameLines, sourceIdentity, safeGithubLink, pushPlanReady } from '../model/studioPatch.mjs';
 
-const props = defineProps<{path?:string;mode?:string;initialAction?:string;closeLabel?:string;searchId?:string}>();
+const props = defineProps<{path?:string;mode?:string;pathKind?:'file'|'directory';intentSerial?:number;initialAction?:string;closeLabel?:string;searchId?:string}>();
 const emit = defineEmits<{close:[];configure:[]}>();
 const studioHost=ref<HTMLElement|null>(null);
 const repos = useRepoStore();
@@ -43,7 +44,9 @@ async function inspectHooks(){
 const rebasePlan=ref<any>(null);
 const planRows=ref<{oid:string;summary:string;action:string;description:string}[]>([]);
 const selected = ref<string[]>([]), activeFile = ref(''), staged = ref(false);
-function defaultPane() { return props.mode === 'history' ? 'log' : 'changes'; }
+function defaultPane() { return props.mode === 'history' || props.mode === 'branches' ? 'log' : 'changes'; }
+let initialIntentPending=true;
+const scopeSuppressed=ref(false);
 const pane = ref(defaultPane());
 const panes = [['changes','改动'],['log','分支与历史'],['stash','暂存架'],['worktrees','工作树'],['github','PR / CI']];
 const patch = ref(''), file = ref<any>(null), conflict = ref<any>(null), resolution = ref('');
@@ -311,7 +314,21 @@ const refGroups = computed(() => [
 const graph = computed(() => layoutCommitGraph(commits.value));
 const parsed = computed(() => parseUnifiedPatch(patch.value));
 const hunks = computed(() => { try { return patchHunks(patch.value); } catch { return []; } });
-const scope = computed(() => props.path && info.value?.root && props.path.startsWith(info.value.root + '/') ? props.path.slice(info.value.root.length+1) : '');
+const scopedLocalPath=computed(()=>props.path&&localPath.value&&sameDocumentPath(props.path,localPath.value)?props.path:'');
+const scopeResolution=computed(()=>{
+  if(!scopedLocalPath.value)return {path:'',valid:true};
+  if(!info.value?.root)return {path:'',valid:false};
+  try{const relative=relativeDocumentPath(info.value.root,scopedLocalPath.value);return {path:relative||'',valid:relative!==null};}
+  catch{return {path:'',valid:false};}
+});
+const scope=computed(()=>scopeResolution.value.path);
+function applyInitialHistoryScope(){
+  if(scopeSuppressed.value)return;
+  if(props.mode==='history'&&scopeResolution.value.valid&&scope.value){
+    pathFilter.value=scope.value;
+    if(props.pathKind==='file')fileHistoryContext.value=scope.value;
+  }
+}
 const labels:Record<string,string> = {init:'创建 Git 仓库',stage:'暂存',unstage:'取消暂存',discard:'丢弃未暂存改动',rollback:'Rollback',commit:'提交',amend:'修改未发布提交',index_edit:'应用选中的变更',branch_create:'新建分支',branch_delete:'删除已合并分支',checkout:'切换分支',tag_create:'创建标签',revert:'撤销此提交',reset:'Reset 到此提交',fetch:'获取远端更新',update:'Update',push:'推送当前分支',merge:'合并分支',rebase:'变基未发布提交',rebase_interactive:'交互式变基（Linux 候选）',cherry_pick:'挑选提交',stash_save:'保存全部改动到暂存架',stash_apply:'应用暂存',stash_pop:'应用并移除暂存',stash_drop:'删除暂存',resolve:'保存冲突解决结果',worktree_add:'新建工作树',worktree_remove:'移除干净工作树',pr_create:'创建 PR',pr_comment:'评论 PR',pr_approve:'批准 PR',pr_request_changes:'请求修改',pr_merge:'合并 PR',merge_continue:'继续合并',merge_abort:'中止合并',rebase_continue:'继续变基',rebase_abort:'中止变基',cherry_pick_continue:'继续挑选',cherry_pick_abort:'中止挑选'};
 const friendly = (value:unknown) => {
   const text=redactSecrets(value).slice(0,300);
@@ -340,6 +357,7 @@ async function refresh():Promise<boolean> {
     const next=await read({action:'status'});if(!next)return false;info.value=next;
     selected.value=selected.value.filter(path=>next.files.some((f:any)=>f.path===path));
     if(scope.value && !selected.value.length && props.initialAction && props.initialAction!=='history') selected.value=next.files.filter((f:any)=>f.path===scope.value||f.path.startsWith(scope.value+'/')).map((f:any)=>f.path);
+    if(initialIntentPending){initialIntentPending=false;applyInitialHistoryScope();if(props.mode==='branches'&&scopedLocalPath.value){scopeSuppressed.value=true;branchWidgetOpen.value=true;}}
     if(pane.value==='log') await loadLog(offset.value,true);
     return !disposed&&gen===generation;
   } catch(e){if(!disposed&&gen===generation)error.value=friendly(e);return false;}
@@ -426,7 +444,8 @@ async function loadLog(next=offset.value,preserve=false,restore?:LogPosition){
   selectedCommitOids.value=[];logSelection.value='';commitFiles.value=[];commitFileFilter.value='';commitFilePath.value='';rawDetail.value='';historicalContent.value='';historicalContentLoading.value=false;selectedParent.value='';clearCompareView();detailGeneration++;
   commits.value=[];hasMore.value=false;exactHashResult.value=false;error.value='';
   try{
-    const paths=pathFilter.value.trim()?[pathFilter.value.trim()]:scope.value?[scope.value]:[];
+    if(scopedLocalPath.value&&!scopeSuppressed.value&&!scopeResolution.value.valid){error.value='无法核对所选路径与原生仓库根目录的关系；未扩大到整个仓库历史。';return;}
+    const paths=pathFilter.value.trim()?[pathFilter.value.trim()]:!scopeSuppressed.value&&scope.value?[scope.value]:[];
     const data=await read({action:fileHistoryContext.value?'follow':'log',offset:next,search:search.value.trim()||null,author:author.value.trim()||null,revision:revision.value||null,other:dateFilter.value?'date:'+dateFilter.value:null,paths});
     if(request!==logGeneration||!data)return;
     offset.value=next;commits.value=data.commits;hasMore.value=data.has_more;exactHashResult.value=data.exact_hash===true;
@@ -707,7 +726,7 @@ async function inspectFile(kind:string){
     else{fileHistoryContext.value='';pathFilter.value=path;pane.value='log';await loadLog(0);}
   }catch(e){if(gen===detailGeneration&&sourceGeneration===generation)error.value=friendly(e);}
 }
-function returnToRepositoryHistory(){fileHistoryContext.value='';pathFilter.value='';void loadLog(0);}
+function returnToRepositoryHistory(){scopeSuppressed.value=true;fileHistoryContext.value='';pathFilter.value='';void loadLog(0);}
 function line(id:number){selectedLines.value=selectedLines.value.includes(id)?selectedLines.value.filter(x=>x!==id):[...selectedLines.value,id];}
 function hunkSelect(hunk:any){const ids=hunk.lines.filter((l:any)=>l.sign!==' ').map((l:any)=>l.id);selectedLines.value=ids.every((id:number)=>selectedLines.value.includes(id))?selectedLines.value.filter(id=>!ids.includes(id)):[...new Set([...selectedLines.value,...ids])];}
 async function partial(){
@@ -856,7 +875,7 @@ function resetSourceContext() {
   commitReceipt.value=null;hookStatus.value=null;hookRunReceipt.value=null;hookConfigAtCommit.value=null;rebasePlan.value=null;planRows.value=[];
   clearComparisonPins();search.value='';author.value='';dateFilter.value='';exactHashResult.value=false;
   void cancelPreview(); previewSource='';
-  pane.value=defaultPane();
+  pane.value=defaultPane();initialIntentPending=true;scopeSuppressed.value=false;
   info.value=null; selected.value=[]; activeFile.value=''; patch.value=''; selectedParent.value=''; remoteOperation.value={action:'',phase:'idle',message:''};
   file.value=null; rawDetail.value=''; commitFiles.value=[]; commitFilePath.value=''; conflict.value=null; conflictLine.value=0; resolution.value='';
   remote.value=null; prDetail.value=null; pr.value=null; prText.value='';
@@ -871,7 +890,22 @@ const unregister=registerGitLifecycleBinding({canSuspend:()=>!writeBusy.value,cl
 watch(()=>props.path,path=>{if(!writeBusy.value){localPath.value=path||'';enteredPath.value=path||'';}});
 loadGitPreferences();
 watch([compareLeft,compareRight],()=>{if(compareReceipt.value||compareBusy.value){detailGeneration++;clearCompareView();}},{flush:'sync'});
-watch(()=>props.mode,()=>{if(!writeBusy.value)void selectPane(defaultPane());});
+watch([()=>props.mode,()=>props.pathKind,()=>props.intentSerial],async()=>{
+  if(writeBusy.value||preview.value||loading.value)return;
+  if(props.path&&!sameDocumentPath(localPath.value,props.path))return;
+  if(!info.value)return;
+  if(props.mode==='branches'&&scopedLocalPath.value){
+    scopeSuppressed.value=true;fileHistoryContext.value='';pathFilter.value='';
+    if(pane.value!=='log')await selectPane('log');
+    // A remembered file-history pane must not keep constraining branch navigation.
+    scopeSuppressed.value=true;fileHistoryContext.value='';pathFilter.value='';
+    branchWidgetOpen.value=true;await loadLog(0);
+  }else if(props.mode==='history'&&scopedLocalPath.value){
+    if(pane.value!=='log')await selectPane('log');
+    scopeSuppressed.value=false;fileHistoryContext.value='';pathFilter.value='';
+    applyInitialHistoryScope();await loadLog(0);
+  }else if(pane.value!==defaultPane())await selectPane(defaultPane());
+});
 watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext();void refresh();},{immediate:true,flush:'sync'});
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('keydown', handleGitKeydown);
   if (typeof document !== 'undefined') document.addEventListener('pointerdown', handleCommitMenuPointer);
@@ -911,6 +945,8 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
     <span class="hint">偏好仅保存在本机；不会改变或删除现有 Git 数据。</span>
   </section>
   <p v-if="(info||repositoryState==='LOADING')&&!(pane==='log'&&rebasedLayout)" class="context"><span v-if="info?.branch" class="branch-widget-wrap"><button class="branch-widget" :disabled="blocked" aria-label="打开 Git 分支菜单" :aria-expanded="branchWidgetOpen" @click="toggleBranchWidget"><b>⑂ {{info.branch}}⌄</b><span v-if="branchTrackingLabel(info.branch)" class="tracking-badge">{{branchTrackingLabel(info.branch)}}</span></button><section v-if="branchWidgetOpen" class="branch-widget-menu" aria-label="当前仓库分支菜单"><strong>当前分支</strong><button class="branch-item active" @click="selectBranchFromTree(info.branch);branchWidgetOpen=false">{{info.branch}} · HEAD</button><button @click="selectPane('log');branchWidgetOpen=false">查看分支与提交历史</button><button @click="prepare('fetch');branchWidgetOpen=false" :disabled="blocked||preview">获取远端更新</button><button @click="prepare('push');branchWidgetOpen=false" :disabled="blocked||preview">推送当前分支</button><button @click="prepare('update');branchWidgetOpen=false" :disabled="blocked||preview">更新当前分支</button></section></span><b v-else>正在加载仓库…</b> · {{info?.root||'正在读取仓库状态'}} <span class="state-badge" role="status" aria-live="polite" :data-state="repositoryState">{{repositoryStateLabel[repositoryState]}}</span><span class="state-badge repository-mode" role="status" aria-live="polite" :data-state="repositoryMode" :data-repository-mode="repositoryMode">{{repositoryModeLabel[repositoryMode]}}</span><span v-if="scope"> · 初始范围：{{scope}}</span><span v-if="info?.state&&info.state!=='Clean'" class="warning"> · {{info.state}} 待处理</span></p>
+  <p v-if="pane==='log'&&scopedLocalPath&&!scopeSuppressed&&info&&!scopeResolution.valid" role="status">无法核对所选路径与仓库根目录关系。<button :disabled="blocked" @click="returnToRepositoryHistory">明确查看整个仓库历史</button></p>
+  <p v-else-if="pane==='log'&&scopedLocalPath&&!scopeSuppressed&&scope&&!fileHistoryContext" role="status">目录历史范围：{{scope}} <button :disabled="blocked" @click="returnToRepositoryHistory">查看整个仓库历史</button></p>
   <section v-if="repositoryState!=='READY'&&repositoryState!=='LOADING'&&repositoryState!=='NO_PROJECT'" class="repository-state-panel" role="status" aria-live="polite"><strong>{{repositoryStateLabel[repositoryState]}}</strong><p v-if="repositoryState==='NO_VCS'">当前项目没有 Git 仓库。创建前会先生成预览，确认后才会在该目录创建 `.git`。</p><button v-if="repositoryState==='NO_VCS'" :disabled="blocked||preview" @click="prepare('init')">创建 Git 仓库</button><p v-else-if="repositoryState==='UNTRUSTED'">当前项目未受信任，Git 读取和写入操作已暂停。请先在项目安全设置中完成信任后重新打开。</p><p v-else-if="repositoryState==='INVALID_PATH'">仓库路径不存在或不是可访问目录，请重新选择本地仓库。</p><p v-else>Git 状态暂时不可用，请刷新或重新选择仓库。</p></section>
   <section v-if="repositoryState==='NO_PROJECT'&&pane==='log'&&rebasedLayout" class="rebased-empty-project" aria-label="选择 Git 仓库">
     <span class="rebased-empty-project-icon" aria-hidden="true">R</span>

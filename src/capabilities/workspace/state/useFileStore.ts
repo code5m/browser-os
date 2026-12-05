@@ -10,6 +10,7 @@ import { documentPathKey, documentPathName, documentPathParent, joinDocumentPath
 import { persistDraftAfterSave } from "../model/draftRecovery.mjs";
 import { createProjectMarkerIndex } from "../model/projectMarkers.mjs";
 import { FILE_SELECTION_LIMIT, TEXT_COPY_LIMIT, planFilePaste, sameListedEntry } from "../model/fileOperations.mjs";
+import { projectBuildCommands } from "../model/projectBuild.mjs";
 
 // ============================================================
 // Phase 8C-0A — Files Domain Owner
@@ -142,6 +143,8 @@ export const useFileStore = defineStore("files", () => {
   const fileProperties=ref<{entry:DirEntry;state:"loading"|"ready"|"unknown";message:string}|null>(null);
   const fileAi=ref<{path:string;state:"loading"|"ready"|"unknown";context:string;message:string}|null>(null);
   let propertyGeneration=0,aiGeneration=0;
+  const fileBuild=ref<{path:string;state:"loading"|"ready"|"unknown";commands:ReturnType<typeof projectBuildCommands>;message:string}|null>(null);
+  let buildGeneration=0;
   // ===== 目录图片预览：加载内部状态（实现细节，非公开治理态） =====
   let previewRequest = 0;
   let inlineReadRequest = 0;
@@ -739,6 +742,39 @@ export const useFileStore = defineStore("files", () => {
     }catch{if(generation===aiGeneration)fileAi.value={path,state:"unknown",context:"",message:"无法读取该文件为文本；未发送内容。"};}
   }
   function closeFileAi(){++aiGeneration;fileAi.value=null;}
+  async function inspectProjectBuild(entry:DirEntry){
+    const gen=++buildGeneration;
+    let path=entry.is_dir?entry.path:documentPathParent(entry.path);
+    // Prefer the nearest discovered project ancestor, then re-list it via the
+    // existing native owner. Cached marker hints never authorize execution.
+    const candidates=[...projectCatalog.keys()].filter(root=>{try{return containsDocumentPath(root,path);}catch{return false;}});
+    candidates.sort((a,b)=>b.length-a.length);
+    if(candidates[0])path=candidates[0];
+    fileBuild.value={path,state:"loading",commands:[],message:"正在核对项目配置…"};closeFileCtx();
+    try{
+      const entries=await bridge.listDir(path);
+      if(gen!==buildGeneration)return;
+      let manifest:unknown=null,manifestWarning="";
+      const pkg=entries.find(row=>!row.is_dir&&row.name==="package.json");
+      if(pkg&&pkg.size<=TEXT_COPY_LIMIT){
+        try{manifest=JSON.parse(await bridge.readFile(pkg.path));}catch{manifestWarning="package.json 无法解析；未推断 npm 脚本。";}
+      }else if(pkg)manifestWarning="package.json 超过读取预算；未推断 npm 脚本。";
+      if(gen!==buildGeneration)return;
+      const commands=projectBuildCommands(entries,manifest,/^[a-z]:\//i.test(documentPathKey("",path)));
+      fileBuild.value={path,state:"ready",commands,message:manifestWarning||(commands.length?"已按实际目录标记生成构建命令建议；未执行。":"当前目录未识别到支持的构建入口。")};
+    }catch{if(gen===buildGeneration)fileBuild.value={path,state:"unknown",commands:[],message:"无法读取项目配置，未生成构建命令。"};}
+  }
+  function closeProjectBuild(){++buildGeneration;fileBuild.value=null;}
+  async function copyProjectBuildCommand(command:string){
+    if(fileBuild.value?.state!=="ready"||!fileBuild.value.commands.some(item=>item.command===command))return;
+    try{await bridge.clipboardWrite(command);layout.showToast("命令已复制；未执行");}catch(error){layout.showToast(nativeErrorMessage(error,"复制命令失败"));}
+  }
+  async function openProjectBuildTerminal(){
+    const current=fileBuild.value;
+    if(current?.state!=="ready")return;
+    try{await bridge.listDir(current.path);if(fileBuild.value!==current)return;await openTerminalAt(current.path);}
+    catch(error){layout.showToast(nativeErrorMessage(error,"项目终端未确认打开"));}
+  }
   async function ctxFavorite(entry: DirEntry) {
     if (!entry.is_dir) return;
     // STAGE I-B：经 shared 窄缝 src/composables/homeNav.ts 触发 Home 公开意图，
@@ -1546,7 +1582,8 @@ export const useFileStore = defineStore("files", () => {
     dropTarget,
     moveConfirm,
     fileCtx,
-    selectingFiles, selectedFiles, fileClipboard, pastePlan, pasteBusy, fileOperationStatus, fileProperties, fileAi,
+    selectingFiles, selectedFiles, fileClipboard, pastePlan, pasteBusy, fileOperationStatus, fileProperties, fileAi, fileBuild,
+    inspectProjectBuild, closeProjectBuild, copyProjectBuildCommand, openProjectBuildTerminal,
     setFileSelection, isFileSelected, toggleFileSelection, stageFileClipboard, clearFileClipboard, prepareFilePaste, cancelFilePaste, confirmFilePaste, inspectFileProperties, closeFileProperties, openFileAi, closeFileAi,
     currentLocalPath,
     onFileContext,

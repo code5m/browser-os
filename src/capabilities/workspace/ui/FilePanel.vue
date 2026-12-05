@@ -63,7 +63,7 @@ const fileActionsOpen = ref(false);
 const projectFinderOpen = ref(false);
 function startRename(){if(ws.fileCtx.entry){ws.fileCtx.newName=ws.fileCtx.entry.name;ws.fileCtx.making="rename";}}
 function confirmContextForm(){const entry=ws.fileCtx.entry;if(ws.fileCtx.making==="rename"&&entry)void ws.ctxRename(entry,ws.fileCtx.newName);else if(ws.fileCtx.making==="delete"&&entry)void ws.ctxDelete(entry,true);else if(ws.fileCtx.making==="file")void ws.ctxNewFile();else if(ws.fileCtx.making==="dir")void ws.ctxNewDir();}
-onBeforeUnmount(()=>{if(props.ide){ws.closeFileAi();ws.closeFileProperties();ws.cancelFilePaste();ws.setFileSelection(false);ws.closeFileCtx();}});
+onBeforeUnmount(()=>{if(props.ide){ws.closeFileAi();ws.closeFileProperties();ws.closeProjectBuild();ws.cancelFilePaste();ws.setFileSelection(false);ws.closeFileCtx();}});
 const projectQuery = ref("");
 const projectKind = ref("all");
 const matchedProjects = computed(() => {
@@ -85,7 +85,7 @@ function openIdeaProjectScan() {
 function openLocalGit(mode:LocalGitMode) {
   const entry=ws.fileCtx.entry;
   if(!entry)return;
-  requestLocalGitIntent(entry.path,mode);
+  requestLocalGitIntent(entry.path,mode,entry.is_dir?'directory':'file');
   ws.closeFileCtx();
   layout.activateView("repo");
 }
@@ -207,6 +207,7 @@ onMounted(async () => {
     <div v-if="props.ide" class="fedit">
       <section v-if="ws.fileProperties" class="file-operation-panel" aria-label="文件属性"><header><strong>文件属性</strong><button @click="ws.closeFileProperties()">关闭</button></header><p role="status">{{ws.fileProperties.message}}</p><dl><dt>名称</dt><dd>{{ws.fileProperties.entry.name}}</dd><dt>路径</dt><dd>{{ws.fileProperties.entry.path}}</dd><dt>类型</dt><dd>{{ws.fileProperties.entry.is_dir?'目录':'文件'}}</dd><dt>大小</dt><dd>{{ws.fileProperties.state==='ready'&&!ws.fileProperties.entry.is_dir?ws.fileProperties.entry.size+' 字节':'未返回或不适用'}}</dd><dt>修改时间 / 权限</dt><dd>当前原生接口未返回</dd></dl></section>
       <section v-if="ws.fileAi" class="file-operation-panel" aria-label="文件 AI 助手"><header><strong>文件 AI 助手 · {{ws.fileAi.path}}</strong><button @click="ws.closeFileAi()">关闭</button></header><p role="status">{{ws.fileAi.message}}</p><AiAssistant v-if="ws.fileAi.state==='ready'" :key="ws.fileAi.path" scope="workbench" :context="ws.fileAi.context"/></section>
+      <section v-if="ws.fileBuild" class="file-operation-panel" aria-label="项目构建工具"><header><strong>项目构建工具</strong><button @click="ws.closeProjectBuild()">关闭</button></header><small>{{ws.fileBuild.path}}</small><p role="status">{{ws.fileBuild.message}}</p><template v-if="ws.fileBuild.state==='ready'"><div v-for="command in ws.fileBuild.commands" :key="command.command"><strong>{{command.tool}}</strong> <code>{{command.command}}</code> <button @click="ws.copyProjectBuildCommand(command.command)">复制命令</button><small>{{command.detail}}</small></div><button @click="ws.openProjectBuildTerminal()">打开项目终端</button><small>只打开现有终端；不会执行上述命令、下载依赖或自动修改项目。</small></template></section>
       <template v-if="ws.inlineFile">
         <div class="fedit-head">
           <span class="fedit-name" :title="ws.inlineFile">{{ documentPathName(ws.inlineFile) }}</span>
@@ -407,6 +408,7 @@ onMounted(async () => {
           </template>
           <template v-else-if="active === 'project'">
             <ContextMenuItem @click="openIdeaProjectScan()"><Database :size="15" /> 查找 IDEA 数据库连接</ContextMenuItem>
+            <ContextMenuItem @click="ws.inspectProjectBuild(ws.fileCtx.entry)"><Terminal :size="15"/> 项目构建工具…</ContextMenuItem>
           </template>
           <template v-else-if="active === 'directory' && ws.fileCtx.entry.is_dir">
             <ContextMenuItem @click="ws.ctxFavorite(ws.fileCtx.entry)"><Star :size="15" /> 收藏到主页</ContextMenuItem>
