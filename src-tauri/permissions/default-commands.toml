@@ -159,6 +159,7 @@ commands.allow = [
     "task_remove",
     "task_run_now",
     "task_reconcile_unknown",
+    "task_notification_config",
     "db_connect",
     "db_query",
     "db_disconnect",

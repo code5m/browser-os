@@ -741,6 +741,9 @@ fn reap_finished(
             guard.remove(&task_id);
         }
         drop(guard);
+        // Delivery is ancillary: only exact durable live terminal receipts
+        // enter a bounded worker. No notification can change run state/retry.
+        super::notifications::enqueue(crate::workspace::data_dir(app),&record);
 
         // The old revision's terminal receipt remains in history, but it
         // must never disable or retry the replacement task definition.

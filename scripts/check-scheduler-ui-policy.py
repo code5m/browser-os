@@ -57,6 +57,7 @@ FROZEN_COMMANDS = {
     "task_remove",
     "task_run_now",
     "task_reconcile_unknown",
+    "task_notification_config",
 }
 
 # 本卡无 pending 码位（M4-8.a/b/c 一次交付），保留集合以便后续卡转默认。

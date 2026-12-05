@@ -178,7 +178,7 @@ TASK_REQUIRED_FIELDS = frozenset(
 )
 
 # A1 五个原命令 + 用户批准 TASKUX-10 的独立人工对账命令。
-TASK_COMMANDS = ("task_list", "task_add", "task_update", "task_remove", "task_run_now", "task_reconcile_unknown")
+TASK_COMMANDS = ("task_list", "task_add", "task_update", "task_remove", "task_run_now", "task_reconcile_unknown", "task_notification_config")
 
 # 允许进 `audit.json` 的定时任务事件（契约 §7，经 A10 R-1 修订）：
 # 只保留**生命周期与失败**类低频事件；每次执行的 start/finish 一律不进审计。

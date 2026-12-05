@@ -892,6 +892,8 @@ export const bridge = {
   taskRemove: (id: string) => invoke<boolean>("task_remove", { id }),
 
   taskRunNow: (id: string) => invoke<RunSnapshot>("task_run_now", { id }),
+  taskNotificationConfig: (local?:boolean,crossDevice?:boolean,confirmed=false) =>
+    invoke<{local:boolean;cross_device:boolean;topic:string|null;receipts:Array<{run_id:string;status:string;at:string;local:string;cross_device:string}>}>("task_notification_config",{local:local??null,crossDevice:crossDevice??null,confirmed}),
   taskReconcileUnknown: (taskId:string,runId:string,outcome:"applied"|"not_applied",confirmedEnded:boolean) =>
     invoke<boolean>("task_reconcile_unknown",{taskId,runId,outcome,confirmedEnded}),
 

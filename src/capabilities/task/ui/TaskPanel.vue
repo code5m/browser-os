@@ -10,6 +10,7 @@ import { EmptyState } from "../../../shared/ui";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { Plus, Clock, RefreshCw, Search } from "@lucide/vue";
 import { useTaskStore } from "../state/useTaskStore";
+import { bridge } from "../../../bridge";
 import type { TaskDef } from "../../../types";
 import {
   formatRelative,
@@ -25,6 +26,21 @@ import { runStatusClass } from "../../../utils/scriptUi";
 import TaskEditDialog from "./TaskEditDialog.vue";
 
 const tasks = useTaskStore();
+const noticeOpen=ref(false),noticeBusy=ref(false),noticeError=ref("");
+const noticeLocal=ref(false),noticeRemote=ref(false);
+const noticeData=ref<Awaited<ReturnType<typeof bridge.taskNotificationConfig>>|null>(null);
+async function loadNotifications(save=false){
+  if(noticeBusy.value||!tasks.backendReady)return;
+  noticeBusy.value=true;noticeError.value="";
+  try{
+    const data=save?await bridge.taskNotificationConfig(noticeLocal.value,noticeRemote.value,true):await bridge.taskNotificationConfig();
+    if(!data||typeof data.local!=="boolean"||typeof data.cross_device!=="boolean"||!Array.isArray(data.receipts))throw Error("invalid notification view");
+    noticeData.value=data;noticeLocal.value=data.local;noticeRemote.value=data.cross_device;
+  }catch{noticeError.value="通知配置或回执不可读取，未确认变更。";}
+  finally{noticeBusy.value=false;}
+}
+function toggleNotifications(){noticeOpen.value=!noticeOpen.value;if(noticeOpen.value)void loadNotifications();}
+const deliveryLabel=(value:string)=>({disabled:"未启用",pending:"结果未确认",dispatched:"系统已接收派发请求",accepted:"服务已接受",failed:"发送失败",dropped:"队列已满，未发送",revoked:"配置变更，未发送"}[value]??"未知");
 const query = ref("");
 const filter = ref<"all"|"enabled"|"paused">("all");
 const visibleTasks = computed(() => tasks.tasks.filter(def => {
@@ -142,9 +158,22 @@ const selectedTargetRuns = computed(() =>
       <div><h1>任务</h1><p class="subtitle">让重复工作按计划自动运行</p></div>
       <div class="ops">
         <button class="icon-btn" aria-label="刷新任务" title="刷新任务" :disabled="tasks.loading" @click="tasks.loadAll()"><RefreshCw :size="17" aria-hidden="true"/></button>
+        <button :disabled="!tasks.backendReady" @click="toggleNotifications">任务通知</button>
         <button class="primary create" :disabled="tasks.loading || !tasks.backendReady || tasks.editorOpen" @click="tasks.openCreate()"><Plus :size="17" aria-hidden="true"/> 创建任务</button>
       </div>
     </header>
+    <section v-if="noticeOpen" class="history" aria-label="任务通知配置">
+      <div class="hist-head"><strong>任务通知</strong><button :disabled="noticeBusy" @click="loadNotifications()">刷新回执</button><button @click="noticeOpen=false">关闭</button></div>
+      <p class="muted">默认关闭。仅在客户端进程运行、任务终态已持久保存后发送简短状态，不传任务名称、指令、输出、路径或账号信息；不重发历史。系统接收或服务接受不等于设备已显示。</p>
+      <p v-if="noticeError" class="banner err-banner" role="status">{{noticeError}}</p>
+      <template v-if="noticeData">
+        <div class="ops"><label><input v-model="noticeLocal" type="checkbox" :disabled="noticeBusy"/> 系统通知</label><label><input v-model="noticeRemote" type="checkbox" :disabled="noticeBusy"/> 跨设备通知</label></div>
+        <p class="muted">跨设备使用 ntfy.sh 公共服务；主题是订阅凭据，请勿分享。启用后由服务接收状态和网络连接信息；可随时关闭并废弃主题。</p>
+        <div class="ops"><button :disabled="noticeBusy" @click="loadNotifications(true)">确认保存并应用</button></div>
+        <div v-if="noticeData.topic" class="muted">在其他设备的 ntfy 客户端订阅此主题：<code style="overflow-wrap:anywhere;user-select:text">{{noticeData.topic}}</code>（服务器 https://ntfy.sh）</div>
+        <ul v-if="noticeData.receipts.length" class="run-list"><li v-for="r in [...noticeData.receipts].reverse()" :key="r.run_id" class="run-row"><span>{{absoluteTime(r.at)}} · {{statusLabel(r.status as any)}}</span><span>本机：{{deliveryLabel(r.local)}}</span><span>跨设备：{{deliveryLabel(r.cross_device)}}</span></li></ul>
+      </template>
+    </section>
     <TaskEditDialog v-if="tasks.editorOpen"/>
     <template v-else>
     <div class="task-toolbar">
@@ -155,7 +184,7 @@ const selectedTargetRuns = computed(() =>
       </div>
       <label class="search"><Search :size="16" aria-hidden="true"/><input v-model="query" type="search" aria-label="搜索任务" placeholder="搜索任务"/></label>
     </div>
-    <p class="muted timezone">本机时区：{{localZone}} · 当前支持脚本和命令片段；Agent 自然语言任务尚未接入。</p>
+    <p class="muted timezone">本机时区：{{localZone}} · 支持脚本、命令片段及已安装的只读文本 Agent；客户端关闭后不执行。</p>
     <div v-if="!tasks.backendReady" class="banner">
       当前客户端未确认定时任务能力。任务只读，不能创建或执行。
     </div>

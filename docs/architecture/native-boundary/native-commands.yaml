@@ -216,6 +216,16 @@ commands:
     permission: "tauri.default-commands(main)"
     current_boundary: "capability-owned native adapter with task-store lock"
     target_boundary: "capability-owned native adapter (declare + gate)"
+  task_notification_config:
+    file: "src-tauri/src/capabilities/task/commands.rs"
+    owner: "task"
+    category: "CAPABILITY_NATIVE_ADAPTER"
+    callers: "src/capabilities/task/**"
+    side_effect: "read or explicitly configure opt-in desktop and fixed-service cross-device terminal notifications"
+    resource: "NONE"
+    permission: "tauri.default-commands(main)"
+    current_boundary: "capability-owned native adapter with separate notification store"
+    target_boundary: "capability-owned native adapter (declare + gate)"
   report_resources:
     file: "src-tauri/src/capabilities/browser/commands.rs"
     owner: "browser"

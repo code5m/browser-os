@@ -137,6 +137,16 @@ pub fn task_list(app: AppHandle, webview: Webview) -> Result<TaskListView, Strin
     })
 }
 
+/// Opt-in delivery settings. Reading is side-effect-free; changing either
+/// channel requires a main-window confirmation. No task can set these.
+#[tauri::command]
+pub fn task_notification_config(app:AppHandle,webview:Webview,local:Option<bool>,cross_device:Option<bool>,confirmed:Option<bool>)
+    ->Result<super::notifications::NotificationView,String>{
+    check_invocation_source(&webview,"task_notification_config",None,&app)?;
+    if webview.label()!="main"{return Err("NATIVE_SOURCE_DENIED".into());}
+    super::notifications::configure(&workspace::data_dir(&app),local,cross_device,confirmed.unwrap_or(false))
+}
+
 /// 新建任务。默认 **不启用**（裁定 R-A6-1：自动执行必须是显式动作）；
 /// 创建时即计算并落盘 `next_run_at`，便于 UI 展示「下次执行时间」。
 #[allow(clippy::too_many_arguments)]
