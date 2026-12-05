@@ -267,3 +267,10 @@ Git Log：筛选与提交表 → 改动文件 → Diff / 提交详情
 
 - [ ] **FCTX-07 / GITUX-12 补验收 · P1 建议 · 交互 / UI · 重要性高 · 难度中。** [IDEA 的文件和目录历史](https://www.jetbrains.com/help/idea/investigate-changes.html)会按明确对象打开历史；这里借鉴目标可辨认，不要求复制多标签布局。[Rebased](https://github.com/DetachHead/rebased)仅作为 Log 工作台参考，未验证相同入口。BrowserOS 已有文件／目录历史与分支入口，不重复立项；[父视图传入序号](https://github.com/code5m/browser-os/blob/1b20ec01b0259d00dbfecef0f34a0ca7001ff926/src/capabilities/git/ui/GitHistory.vue#L3-L9)，但[接收分支](https://github.com/code5m/browser-os/blob/1b20ec01b0259d00dbfecef0f34a0ca7001ff926/src/capabilities/git/ui/GitStudio.vue#L890-L909)只观察模式、类型与序号，读取中、有预览或写入中直接返回。忙碌结束本身不触发该观察器；同一路径／同仓且不重新挂载时，源码上不能保证最后一次请求得到处理或明确拒绝。这是尚未实机复现的风险，不是已确认的故障。
   - **验收（NOT_RUN）：** 用同仓合成数据将 A 文件历史读取人为延迟；期间对同一路径依次提出「分支」再「文件历史」，最新意图必须有明确反馈：安全时按最新一次进入，或明确说明未打开并提供手动重试；不能静默停在旧请求、悄悄扩大到全仓或让迟到 A 覆盖新视图。另用目录历史、预览未取消、写入中与换仓重复检验；旧意图不得跨仓，也不能取消审批、执行 Git 写入或强制重试。核对范围标签、键盘焦点和关闭后的返回位置。执行／独立复核待定。
+
+## 2026-12-05 · 后续源码整改及状态对账
+
+固定分支 `ci/browseros-v2-final-20261127`。执行：ChatGPT；独立审核待安排。以下 `[x]` 仅标记已经提交的明确源码子项，不是 CODE_PASS。所有编译、自动化、原生、跨平台、安装及实际 GUI/读屏验收 NOT_RUN。历史记录保留，下面覆盖同名源码子项旧状态。
+
+- [x] FCTX-07 / GITUX-12（P1 / 中 / 高）后续补项：已接受路径/模式/类型与最新待打开意图分离；读取、写入或操作预览中保留当前范围，显示最新请求及显式打开/取消入口；新意图不静默取消审批，不自动执行 Git 写入，不将忙碌的旧路径当作新范围。接受同路径历史请求后按明确范围读取，不先读取旧记忆范围。[8d1aa06](https://github.com/code5m/browser-os/commit/8d1aa065e2021f71ce44d3c09c7f018b602cd236)。
+- [ ] GITUX-12 / FCTX-07 双请求、迟到回执、换仓、预览及真实键盘交互验收 NOT_RUN。

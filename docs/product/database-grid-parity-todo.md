@@ -287,3 +287,10 @@
 
 - [ ] **DBUX-18 补验收 · P1 建议 · 交互 / 无障碍 · 重要性中 · 难度低。** [IDEA Database 工具窗](https://www.jetbrains.com/help/idea/database-tool-window.html)及 [DBX 对象树](https://dbxio.com/en/docs/schema-browser)用于参照对象层级和键盘定位，不据此推断竞品的返回焦点。BrowserOS 已有树定位和恢复搜索；[触发按钮](https://github.com/code5m/browser-os/blob/37a8a076238910366f667c9285f8ddbd64e9255a/src/capabilities/database/ui/DatabaseWorkspace.vue#L57-L67)只存在于 Query 的表数据区域，[退出定位](https://github.com/code5m/browser-os/blob/37a8a076238910366f667c9285f8ddbd64e9255a/src/capabilities/database/ui/DatabasePanel.vue#L401-L406)仅在原节点还连着时回焦。定位后留在同一文档触发 Schema 切换，再点击[返回按钮](https://github.com/code5m/browser-os/blob/37a8a076238910366f667c9285f8ddbd64e9255a/src/capabilities/database/ui/DatabasePanel.vue#L553)，源码上无稳定的备用焦点，实际落点未验证。
   - **验收（NOT_RUN）：** 两个合成连接含同名表；在正确连接的 Query 数据页定位，离开时先测原按钮还可见，再用键盘切到同文档 Schema 后执行返回。两条路径均恢复原搜索；原按钮消失时焦点交给当前可见的稳定工作区控件，不落回页面根、不误切连接、草稿、选择或执行 SQL。若已换文档／连接，不把焦点交给旧页；名称不唯一仍按当前规则明确拒绝猜测。看键盘和读屏实际焦点，不以源码候选关闭。执行／独立复核待定。
+
+## 2026-12-05 · 后续源码整改及状态对账
+
+固定分支 `ci/browseros-v2-final-20261127`。执行：ChatGPT；独立审核待安排。以下 `[x]` 仅标记已经提交的明确源码子项，不是 CODE_PASS。所有编译、自动化、原生、跨平台、安装及实际 GUI/读屏验收 NOT_RUN。历史记录保留，下面覆盖同名源码子项旧状态。
+
+- [x] DBUX-18（P1 / 低 / 中）对象回源焦点：恢复搜索后再次核对连接和查询文档，原按钮仍可见且可用时优先返回；否则按当前工作区选中页签、精确查询页签和工作台容器寻找焦点，不切换连接、不执行 SQL；新定位、设置弹出或页签已变更时放弃回焦。[8d1aa06](https://github.com/code5m/browser-os/commit/8d1aa065e2021f71ce44d3c09c7f018b602cd236)。
+- [ ] DBUX-18 Query/Schema 切换、焦点与实际读屏、跨平台验收 NOT_RUN。
