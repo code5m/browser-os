@@ -17,6 +17,47 @@ pub struct VaultSnapshot {
     pub notes: Vec<VaultNote>,
     pub skipped: usize,
     pub truncated: bool,
+    pub resources: Vec<VaultResource>,
+    pub resources_truncated: bool,
+    pub revision: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct VaultResource {
+    pub path: String,
+    pub kind: &'static str,
+    pub size: u64,
+}
+fn resource_kind(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "canvas" => Some("canvas"),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" => Some("image"),
+        "svg" | "pdf" | "mp3" | "mp4" | "wav" | "ogg" | "m4a" | "webm" |
+        "mov" | "zip" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" => Some("attachment"),
+        _ => None,
+    }
+}
+fn vault_relative(relative: &Path) -> Option<String> {
+    let parts: Option<Vec<&str>> = relative.components().map(|part| match part {
+        std::path::Component::Normal(value) => value.to_str().filter(|s| !s.contains('\\') && !s.contains(':') && !s.starts_with('.')),
+        _ => None,
+    }).collect();
+    parts.filter(|p| !p.is_empty()).map(|p| p.join("/"))
+}
+fn vault_target(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    if relative.len() > 2048 || vault_relative(Path::new(relative)).as_deref() != Some(relative) {
+        return Err("VAULT_PATH_DENIED".into());
+    }
+    Ok(root.join(relative))
+}
+fn vault_revision(notes: &[VaultNote]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash=Sha256::new();
+    for note in notes {
+        hash.update((note.path.len() as u64).to_le_bytes());hash.update(note.path.as_bytes());
+        hash.update((note.text.len() as u64).to_le_bytes());hash.update(note.text.as_bytes());
+    }
+    format!("{:x}", hash.finalize())
 }
 
 pub fn read_vault(root: &Path) -> Result<VaultSnapshot, String> {
@@ -32,6 +73,7 @@ pub fn read_vault(root: &Path) -> Result<VaultSnapshot, String> {
         notes: vec![],
         skipped: 0,
         truncated: false,
+        resources: vec![], resources_truncated: false, revision: None,
     };
     let mut pending = vec![root.clone()];
     let mut bytes = 0usize;
@@ -56,6 +98,12 @@ pub fn read_vault(root: &Path) -> Result<VaultSnapshot, String> {
                 continue;
             }
             if !name_text.to_lowercase().ends_with(".md") {
+                if let Some(kind)=resource_kind(&path) {
+                    if out.resources.len()>=2000 { out.resources_truncated=true; }
+                    else if let Some(relative)=path.strip_prefix(&root).ok().and_then(vault_relative) {
+                        out.resources.push(VaultResource{path:relative,kind,size:len});
+                    }
+                }
                 continue;
             }
             if out.notes.len() >= 1000 || bytes >= MAX_VAULT_BYTES {
@@ -86,24 +134,19 @@ pub fn read_vault(root: &Path) -> Result<VaultSnapshot, String> {
             }
             bytes += text.len();
             let relative = path.strip_prefix(&root).map_err(|_| "VAULT_READ_FAILED")?;
-            // Slash-separated relative note identity on every supported OS.
-            let parts: Option<Vec<&str>> = relative.components().map(|part| {
-                match part {
-                    std::path::Component::Normal(value) => value.to_str().filter(|s| !s.contains('\\')),
-                    _ => None,
-                }
-            }).collect();
-            let Some(parts) = parts else {
+            let Some(relative) = vault_relative(relative) else {
                 out.skipped += 1;
                 continue;
             };
             out.notes.push(VaultNote {
-                path: parts.join("/"),
+                path: relative,
                 text,
             });
         }
     }
     out.notes.sort_by(|a, b| a.path.cmp(&b.path));
+    out.resources.sort_by(|a,b|a.path.cmp(&b.path));
+    if !out.truncated && out.skipped==0 {out.revision=Some(vault_revision(&out.notes));}
     Ok(out)
 }
 
@@ -134,30 +177,21 @@ pub fn save_vault_note(
         return Err("VAULT_EDIT_PATH_DENIED".into());
     }
     let root = root.canonicalize().map_err(|_| "VAULT_EDIT_PATH_DENIED")?;
-    let path = root.join(rel);
-    // Explicit symlink refusal, even for a symlink pointing back into the vault.
+    let path = vault_target(&root, relative_path).map_err(|_| "VAULT_EDIT_PATH_DENIED")?;
     let meta = std::fs::symlink_metadata(&path).map_err(|_| "VAULT_NOTE_NOT_FOUND")?;
     if !meta.is_file() || meta.file_type().is_symlink() || meta.permissions().readonly() {
         return Err("VAULT_EDIT_PATH_DENIED".into());
     }
-    let canonical = path.canonicalize().map_err(|_| "VAULT_EDIT_PATH_DENIED")?;
-    if !canonical.starts_with(&root) {
-        return Err("VAULT_EDIT_PATH_DENIED".into());
-    }
     let roots = [root.clone()];
-    let actual = crate::capabilities::workspace::safe_paths::read_regular(
-        &canonical,
-        &roots,
-        MAX_NOTE_BYTES as usize,
-    )
-    .map_err(|_| "VAULT_EDIT_READ_FAILED")?;
-    if actual != expected_text.as_bytes() {
-        return Err("VAULT_EDIT_CONFLICT".into());
-    }
+    // Use the original relative components under the pinned root, never a
+    // canonicalized descendant that could silently follow a link elsewhere.
+    let actual = crate::capabilities::workspace::safe_paths::read_regular(&path,&roots,MAX_NOTE_BYTES as usize)
+        .map_err(|_| "VAULT_EDIT_READ_FAILED")?;
+    if actual != expected_text.as_bytes() { return Err("VAULT_EDIT_CONFLICT".into()); }
     // Preserve the read-check-write guarantee under a pinned parent; the
     // former atomic_write(path) did not compare against concurrent edits.
     crate::capabilities::workspace::safe_paths::save_if_unchanged(
-        &canonical,
+        &path,
         &roots,
         &actual,
         content.as_bytes(),
@@ -170,6 +204,94 @@ pub fn save_vault_note(
             "VAULT_EDIT_WRITE_FAILED".into()
         }
     })
+}
+
+#[derive(Serialize)]
+pub struct VaultResourcePreview {
+    pub kind: &'static str,
+    pub content: String,
+}
+/// Read a single explicitly selected resource, without resolving arbitrary
+/// Markdown URLs or granting renderer file-scheme access.
+pub fn read_vault_resource(root: &Path, relative: &str) -> Result<VaultResourcePreview,String> {
+    use base64::Engine;
+    let root=root.canonicalize().map_err(|_|"VAULT_PATH_DENIED")?;
+    let path=vault_target(&root,relative)?;
+    let kind=resource_kind(&path).ok_or("VAULT_RESOURCE_UNSUPPORTED")?;
+    let roots=[root];
+    if kind=="canvas" {
+        let bytes=crate::capabilities::workspace::safe_paths::read_regular(&path,&roots,1024*1024).map_err(|_|"VAULT_RESOURCE_READ_FAILED")?;
+        let content=String::from_utf8(bytes).map_err(|_|"VAULT_RESOURCE_ENCODING")?;
+        return Ok(VaultResourcePreview{kind,content});
+    }
+    if kind!="image" { return Err("VAULT_RESOURCE_UNSUPPORTED".into()); }
+    let mime=match path.extension().and_then(|v|v.to_str()).unwrap_or("").to_ascii_lowercase().as_str(){
+        "png"=>"image/png","jpg"|"jpeg"=>"image/jpeg","gif"=>"image/gif","webp"=>"image/webp","bmp"=>"image/bmp",
+        _=>return Err("VAULT_RESOURCE_UNSUPPORTED".into()),
+    };
+    let bytes=crate::capabilities::workspace::safe_paths::read_regular(&path,&roots,4*1024*1024).map_err(|_|"VAULT_RESOURCE_READ_FAILED")?;
+    Ok(VaultResourcePreview{kind,content:format!("data:{};base64,{}",mime,base64::engine::general_purpose::STANDARD.encode(bytes))})
+}
+
+#[derive(Deserialize)]
+pub struct VaultRenameEdit { pub path:String, pub expected_text:String, pub content:String }
+#[derive(Serialize)]
+pub struct VaultRenameReceipt { pub renamed:bool, pub applied:Vec<String>, pub failed_path:Option<String>, pub error:Option<String> }
+fn markdown_target(root:&Path,relative:&str)->Result<PathBuf,String>{
+    let path=vault_target(root,relative)?;
+    if !path.extension().and_then(|x|x.to_str()).is_some_and(|x|x.eq_ignore_ascii_case("md")){return Err("VAULT_RENAME_PATH".into());}
+    Ok(path)
+}
+/// Explicit reviewed change set. No replacement of the destination and no
+/// blind retry/rollback after a partial native effect. Each edit uses the
+/// original expected bytes. External non-cooperating writers are not locked.
+pub fn rename_vault_note(root:&Path,source:&str,new_name:&str,expected_revision:&str,edits:Vec<VaultRenameEdit>)->Result<VaultRenameReceipt,String>{
+    use crate::capabilities::workspace::safe_paths;
+    use std::collections::BTreeSet;
+    let root=root.canonicalize().map_err(|_|"VAULT_PATH_DENIED")?;
+    let roots=[root.clone()];
+    if expected_revision.len()!=64 || edits.len()>128 || new_name.len()>240 || new_name.trim()!=new_name || new_name.starts_with('.') || new_name.ends_with('.') ||
+        new_name.chars().any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '#' | '[' | ']')) {
+        return Err("VAULT_RENAME_ARGUMENT".into());
+    }
+    crate::security_policy::check_path_component(new_name).map_err(|_|"VAULT_RENAME_NAME")?;
+    let old=markdown_target(&root,source)?;
+    let folder=source.rsplit_once('/').map(|(d,_)|format!("{d}/")).unwrap_or_default();
+    let destination=format!("{folder}{new_name}");
+    let new=markdown_target(&root,&destination)?;
+    if source.eq_ignore_ascii_case(&destination){return Err("VAULT_RENAME_NAME".into());}
+    let snapshot=read_vault(&root)?;
+    if snapshot.revision.as_deref()!=Some(expected_revision){return Err("VAULT_RENAME_SNAPSHOT_CHANGED".into());}
+    let source_note=snapshot.notes.iter().find(|n|n.path==source).ok_or("VAULT_NOTE_NOT_FOUND")?;
+    if snapshot.notes.iter().any(|n|n.path.eq_ignore_ascii_case(&destination)){return Err("VAULT_RENAME_EXISTS".into());}
+    let mut seen=BTreeSet::new();let mut bytes=0usize;
+    for edit in &edits {
+        if !seen.insert(edit.path.to_lowercase()){return Err("VAULT_RENAME_DUPLICATE".into());}
+        let _=markdown_target(&root,&edit.path)?;
+        let before=if edit.path==destination{source}else{edit.path.as_str()};
+        if before==source&&edit.path!=destination{return Err("VAULT_RENAME_PATH".into());}
+        let note=snapshot.notes.iter().find(|n|n.path==before).ok_or("VAULT_NOTE_NOT_FOUND")?;
+        bytes=bytes.saturating_add(edit.expected_text.len()).saturating_add(edit.content.len());
+        if note.text!=edit.expected_text || edit.content.len()>MAX_NOTE_BYTES as usize || bytes>32*1024*1024{return Err("VAULT_RENAME_EDIT_CONFLICT".into());}
+        let target=markdown_target(&root,before)?;
+        let actual=safe_paths::read_regular(&target,&roots,MAX_NOTE_BYTES as usize).map_err(|_|"VAULT_RENAME_READ_FAILED")?;
+        if actual!=edit.expected_text.as_bytes(){return Err("VAULT_RENAME_EDIT_CONFLICT".into());}
+    }
+    let actual=safe_paths::read_regular(&old,&roots,MAX_NOTE_BYTES as usize).map_err(|_|"VAULT_RENAME_READ_FAILED")?;
+    if actual!=source_note.text.as_bytes(){return Err("VAULT_RENAME_SNAPSHOT_CHANGED".into());}
+    safe_paths::rename_no_replace(&old,old.parent().ok_or("VAULT_RENAME_PATH")?,std::ffi::OsStr::new(new_name),&roots)
+        .map_err(|_|"VAULT_RENAME_NATIVE_FAILED")?;
+    let mut receipt=VaultRenameReceipt{renamed:true,applied:vec![],failed_path:None,error:None};
+    if !safe_paths::read_regular(&new,&roots,MAX_NOTE_BYTES as usize).is_ok_and(|body|body==actual){
+        receipt.failed_path=Some(destination);receipt.error=Some("VAULT_RENAME_POSTCHECK".into());return Ok(receipt);
+    }
+    for edit in edits {
+        match save_vault_note(&root,&edit.path,&edit.expected_text,&edit.content){
+            Ok(())=>receipt.applied.push(edit.path),
+            Err(error)=>{receipt.failed_path=Some(edit.path);receipt.error=Some(error);break;}
+        }
+    }
+    Ok(receipt)
 }
 
 #[derive(Deserialize)]

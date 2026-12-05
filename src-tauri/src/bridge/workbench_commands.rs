@@ -56,6 +56,21 @@ pub async fn vault_save_note(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn vault_read_resource(app:AppHandle,webview:tauri::Webview,root:String,relative_path:String)->Result<crate::workbench::VaultResourcePreview,String>{
+    check_invocation_source(&webview,"vault_read_resource",None,&app)?;
+    let root=crate::security_policy::check_path_within_roots(&root,&crate::workspace::allowed_roots(&app)).map_err(|_|"VAULT_PATH_DENIED")?;
+    crate::capabilities::workspace::FILESYSTEM_IO.run(move||crate::workbench::read_vault_resource(&root,&relative_path)).await
+}
+#[tauri::command]
+pub async fn vault_rename_note(app:AppHandle,webview:tauri::Webview,root:String,source:String,new_name:String,expected_revision:String,edits:Vec<crate::workbench::VaultRenameEdit>)->Result<crate::workbench::VaultRenameReceipt,String>{
+    check_invocation_source(&webview,"vault_rename_note",None,&app)?;
+    let root=crate::security_policy::check_path_within_roots(&root,&crate::workspace::allowed_roots(&app)).map_err(|_|"VAULT_PATH_DENIED")?;
+    let receipt=crate::capabilities::workspace::FILESYSTEM_IO.run(move||crate::workbench::rename_vault_note(&root,&source,&new_name,&expected_revision,edits)).await?;
+    if receipt.renamed{workspace::log_audit(&app,"vault.note.rename",format!("renamed; {} links files updated; partial={}",receipt.applied.len(),receipt.error.is_some()));}
+    Ok(receipt)
+}
+
 static GRID_REPLY_WORKERS: crate::shared::blocking::BlockingLane =
     crate::shared::blocking::BlockingLane::new(3, "GRID_REPLY_BUSY", "GRID_WORKER_FAILED");
 static GRID_ARCHIVE_WORKERS: crate::shared::blocking::BlockingLane =

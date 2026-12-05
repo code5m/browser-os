@@ -913,9 +913,11 @@ export const bridge = {
   dbImportProfiles: (candidates: {name:string;kind:"mysql"|"sqlite";host:string|null;port:number|null;database:string;username:string|null}[]) =>
     invoke<{imported:number;duplicates:number}>("db_import_profiles", { candidates }),
   dbCancel: (queryId: string) => invoke<boolean>("db_cancel", { queryId }),
-  vaultOpen: (path: string) => invoke<{ root: string; notes: { path: string; text: string }[]; skipped: number; truncated: boolean }>("vault_open", { path }),
+  vaultOpen: (path: string) => invoke<{ root: string; notes: { path: string; text: string }[]; skipped: number; truncated: boolean; resources?: {path:string;kind:'image'|'canvas'|'attachment';size:number}[];resources_truncated?:boolean;revision?:string|null }>("vault_open", { path }),
   vaultSaveNote: (root: string, relativePath: string, expectedText: string, content: string) =>
     invoke<void>("vault_save_note", { root, relativePath, expectedText, content }),
+  vaultReadResource:(root:string,relativePath:string)=>invoke<{kind:"image"|"canvas";content:string}>("vault_read_resource",{root,relativePath}),
+  vaultRenameNote:(root:string,source:string,newName:string,expectedRevision:string,edits:{path:string;expected_text:string;content:string}[])=>invoke<{renamed:boolean;applied:string[];failed_path:string|null;error:string|null}>("vault_rename_note",{root,source,newName,expectedRevision,edits}),
   gridReplySources: (count: number) => invoke<{ sources: (GridReplySource | null)[] }>("grid_read_replies", { index: 0, captureCount: count }),
   gridReadReplies: (index: number, expectedSource?: GridReplySource) => invoke<{ provider?: string; replies: string[]; error?: string; truncated?: boolean }>("grid_read_replies", { index, expectedSource }),
   archiveReplies: (path: string, items: { label: string; markdown: string }[], tags: string[]) => invoke<{ label: string; path?: string; error?: string }[]>("archive_replies", { path, items, tags }),

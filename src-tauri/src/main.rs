@@ -2543,6 +2543,8 @@ fn main() {
             crate::capabilities::database::commands::db_disconnect,
             bridge::vault_open,
             bridge::vault_save_note,
+            bridge::vault_read_resource,
+            bridge::vault_rename_note,
             bridge::grid_read_replies,
             bridge::archive_replies,
             crate::capabilities::git::commands::git_log,
