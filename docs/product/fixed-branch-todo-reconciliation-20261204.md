@@ -203,3 +203,27 @@ PERF-02/04/08/09 中未核实部分须先对账；现有实现不得当作空白
 ## 2026-12-05 00:15 北京 · 独立复核补记（dot）
 
 - [ ] **TASKUX-10 / TASKUX-07 补验收｜P1，重要性高、难度中：编辑执行目标后，不把旧排程重试转给新配置。** [保存任务](https://github.com/code5m/browser-os/blob/51c56f9138ea2f7d8bf6022a59193814ac4a1d2a/src-tauri/src/capabilities/task/commands.rs#L215-L235)按 ID 更新定义；[重试到期](https://github.com/code5m/browser-os/blob/51c56f9138ea2f7d8bf6022a59193814ac4a1d2a/src-tauri/src/capabilities/task/scheduler.rs#L342-L372)按 ID 取当前定义，但仍带旧计划时刻及尝试次数。源码表明：A 失败入重试队列，期间将任务目标或参数改成 B，旧时刻就可能执行新配置。建议只因执行相关配置变更使旧重试退役，并留下原因可查的回执；仅改标题不影响原重试。验收：隔离环境用两个只输出不同标记的合成任务，核对目标/参数更改、标题更改分别符合语义，B 仅在新计划的有效触发或明确手工动作后运行。未启动调度器，NOT_RUN。本条不改变当前执行权限，不是第二套调度能力。
+
+### 2026-12-05 · 用户要求继续全部整改：本轮源码交付
+
+固定分支 `ci/browseros-v2-final-20261127`；执行人 ChatGPT，独立复核待安排。下列勾选仅指明确源码子项，不代表 CODE_PASS/PACKAGE_PASS/GUI_PASS。已交付子项禁止重复实施，发现真实回归再定点打开。所有本轮测试夹具、编译、CI、安装、GUI 和跨平台实测 NOT_RUN。
+
+- [x] AGUX-01 源码子项：逐文件确认计数、下一未确认文件、应用前范围与未确认数；新提案/会话/路径代次清除旧标记，原生 hash 不符时停止审核，缺失的新建目标须原生确认不存在；切换预览时明确标记原视图保留，失败与取消区分。保持原生共享文件写入/冲突门禁、显式应用及独立导出。 [3d6cf10](https://github.com/code5m/browser-os/commit/3d6cf1002ddd5fed940522da27249663704ffe81)、[21f5a0b](https://github.com/code5m/browser-os/commit/21f5a0b7f914a1332620ab80db081f8777a2fc02)。
+- [x] AGUX-02 源码子项：只投影已有 Run/操作/检查点状态，显示停止请求、未知、待审批、待确认回执和下一操作 ID；定位对应卡片，不执行、不批准；审批标题随真实回执变化；停止状态不覆盖后续操作提示，归档读取先清旧详情并检查会话 ID。 [64a0058](https://github.com/code5m/browser-os/commit/64a00581b2bceb3ab42657389667015fd2082678)、[0f19fd3](https://github.com/code5m/browser-os/commit/0f19fd3923669bde4a6bd70d9aed42b5e73a9c85)、3d6cf10。
+- [x] AGUX-03 源码子项：单独下一条草稿，需显式移入输入框再发送；项目+会话内存隔离（最多保留 12 个其他会话草稿，超限阻止丢稿切换）；旧会话续跑通过独立参数发送预设指令，不覆盖现有输入或下一条，不隐式附加草稿上下文；原选模型消失后不自动切换，要求重新选择。[3d6cf10](https://github.com/code5m/browser-os/commit/3d6cf1002ddd5fed940522da27249663704ffe81)、[fe5b4a2](https://github.com/code5m/browser-os/commit/fe5b4a258cf73f2b435dbf5a265ea2bfc00a390d)。
+- [ ] AGUX-01/02/03 独立实际 GUI/Provider/重启回归：NOT_RUN。审阅计数是 UI 确认，不是磁盘写入证明，不强制审阅全部后才能显式应用，不保证外部文件在最终原生检查后仍不变；保留既有安全契约。回归夹具 [96927b6](https://github.com/code5m/browser-os/commit/96927b60dfba5ebf2d4c70383e3500e46560fd15)、[0504329](https://github.com/code5m/browser-os/commit/05043299851ce6285d421cdfa72e5f9f73633a4f)。
+
+- [x] DBUX-05 源码子项：仅验证实际选中原始行列的二进制占位保护，复制回执按结果与请求代次及实际行列范围核对；Blob 下载明确是请求，不冒充磁盘保存。[bc82caa](https://github.com/code5m/browser-os/commit/bc82caa015ca3382269dae98be63505a3e9692d4)、[c0fdb3b](https://github.com/code5m/browser-os/commit/c0fdb3ba19fca04e4a31e763ae84afe7bca1bfbd)。
+- [x] DBUX-09 源码子项：收起的 Output 点击 SQL 来源主动展开，收起后同步来源显示与 aria 状态；bc82caa。
+- [x] DBUX-12 源码子项：按文档及查询 ID 单飞取消，连接准备时可阻止尚未派发的查询；已派发仅接受原生取消回执，未知允许明确重请求，不自动关闭会话/事务；最大化 Output 有取消入口与结果/错误提示。[28fc7d2](https://github.com/code5m/browser-os/commit/28fc7d211f542888315b386c99a2a74feeb2a4b9)、bc82caa。
+- [x] DBUX-16 源码子项：按精确原生结果对象与文档恢复本地筛选、排序、分页、选区、滚动位置和网格 Tab 入口；新结果不继承旧选区；同批结果编号 aria-pressed，分隔条像素数值范围、查询页与工作区方向键、SQL 编辑器按文档 ID 隔离撤销。[af63e60](https://github.com/code5m/browser-os/commit/af63e602f2ea7b0f0cc65bdaac11586c14cefecf)、c0fdb3b、[8546034](https://github.com/code5m/browser-os/commit/85460344ae00c7e4335016c432a31a7cdcdadd6b)。
+- [x] DBUX-07 源码子项：只读记录详情明确原始返回行索引，不把排序显示序号冒充原始身份；bc82caa。
+- [ ] DBUX-05 真实文件写盘回执、DBUX-12 真正停止/数据库事务语义、DBUX-16 多页/多批次/焦点与表页卸载重挂等真实回归，以及 DBUX-15 参数绑定、DBUX-17 固定结果、DBUX-18 对象回源剩余范围未结案。回归候选 [1b0b521](https://github.com/code5m/browser-os/commit/1b0b52110ffae5fc7faf9d7774b4b90d8e3db004)；NOT_RUN。
+
+- [x] GITUX-12 源码子项：文件历史从首次读取到翻页、筛选、刷新均使用既有 follow action，保持路径和筛选条件；明确当前起点与普通全分支 Log 不同。真实 >50 笔改名边界仍需验证。[c79150a](https://github.com/code5m/browser-os/commit/c79150af006c0e63ee572e7093ef69f33cb84f19)。
+- [x] GITUX-13 源码子项：原生 NUL 分隔 name-status 解析两端路径，路径检查及 FILE_CAP 保留，使用 literal pathspec 和 rename 检测；前端列表显示旧→新，文件详情绑定已解析两端提交 OID 与两个路径，显示独立比较补丁，不自动写入。[1c5d9d1](https://github.com/code5m/browser-os/commit/1c5d9d1061d194acab40620d28198466d4e538fd)、[5b4ab0b](https://github.com/code5m/browser-os/commit/5b4ab0b1c0b13fe77e0c73d9cb556ce7f4164aba)、c79150a。
+- [x] GITUX-15 源码子项：同仓刷新尽量恢复仍存在的原提交、父节点、文件和滚动；分支菜单不再改变 Changes/Log；工作区读取错误、暂存架/PR 详情按代次与目标核对。完整 Commit↔Log 各自视图位置恢复仍待实现；[c79150a](https://github.com/code5m/browser-os/commit/c79150af006c0e63ee572e7093ef69f33cb84f19)、[a62d3f6](https://github.com/code5m/browser-os/commit/a62d3f6e2db8b5c991c12d737c894ee02847795e)。
+- [x] GITUX-16 源码子项：点其他控件关闭菜单不抢焦；显式退出预览失效旧请求、清加载状态并回到原文件/提交入口；定位工作区文件不改变提交勾选。[d756d22](https://github.com/code5m/browser-os/commit/d756d22e5f8e99c31a779bae242372102eaf4c16)、a62d3f6、c79150a。
+- [ ] GITUX-12/13/15/16 真 Git、键盘与 GUI 独立验收仍 NOT_RUN；比较原生合成解析测试及前端真实 SFC 模拟 IO 夹具 [3a0308b](https://github.com/code5m/browser-os/commit/3a0308b0a62761d7e5e0adb7c561da75bd663a27)。
+
+仍未交付：DLUX-06 可信下载路径、TASKUX-08 真实无人值守 Agent 调度与批准边界、TASKUX-09 原生/关闭应用后/跨设备通知；Windows/macOS rebase 执行、DB 参数/固定页/对象定位、性能及各平台验收仍保留，不把新增审阅 UI 当成调度能力。
