@@ -15,7 +15,7 @@ const NAMES = ['info','pane','branchTarget','stashTarget','worktreeTarget','revi
   'logSelection','message','pr','prText','resolution','notice','commits','stashes',
   'worktrees','blame','selectedLines','selected','activeFile','patch','file',
   'conflict','remote','prDetail','offset','error','preview','acknowledged',
-  'writeBusy','refresh','prepare','confirm','selectRepo'];
+  'writeBusy','refresh','prepare','confirm','selectRepo','inspectFile','loadLog','loadComparison','compareLeft','compareRight','compareFiles','compareReceipt','comparePatch','fileHistoryContext','search','author','dateFilter','branchWidgetOpen','toggleBranchWidget'];
 const flush = async () => { for (let i=0;i<8;i++) { await Promise.resolve(); await nextTick(); } };
 const status = id => ({root:'/fixture/'+id,branch:'main-'+id,state:'Clean',files:[],branches:[['main-'+id,'HEAD',''] ]});
 
@@ -139,6 +139,31 @@ export async function checkGitStudioSourceIsolation({sourceText=readFileSync(SOU
     history.vm.pane='stash';history.fixture.git.repoId='B';await flush();
     eq(history.vm.pane,'log','source reset preserves the history entry contract');
   } finally {await history.dispose();}
+  const interaction=await mountSource(sourceText);
+  try{
+    const {vm,fixture}=interaction,reads=[];
+    fixture.readOverride=(source,input)=>{
+      reads.push(structuredClone(input));
+      if(input.action==='follow')return {commits:[],has_more:input.offset===0};
+      if(input.action==='compare')return {before:'a'.repeat(40),after:'b'.repeat(40),patch:'rename from old name.txt\nrename to new name.txt',files:[{status:'R100',previous_path:'old name.txt',path:'new name.txt'}]};
+      return null;
+    };
+    vm.activeFile='new name.txt';vm.search='text:rename';vm.author='fixture';vm.dateFilter='2026-12-04';
+    await vm.inspectFile('follow');await vm.loadLog(50);
+    const follow=reads.filter(row=>row.action==='follow');
+    eq(follow.map(row=>row.offset),[0,50],'file-history first and next page use the same follow action');
+    eq(follow.map(row=>row.paths),[['new name.txt'],['new name.txt']],'rename traversal is not changed to ordinary path log');
+    eq(follow[0].author,follow[1].author,'file-history filters stay consistent');
+    vm.compareLeft='HEAD';vm.compareRight='main';
+    await vm.loadComparison();await vm.loadComparison('new name.txt');
+    const comparison=reads.filter(row=>row.action==='compare');
+    eq(comparison[1].paths,['old name.txt','new name.txt'],'rename comparison reads both literal endpoints');
+    eq(comparison[1].revision,'a'.repeat(40),'file detail uses the original resolved before commit');
+    eq(comparison[1].other,'b'.repeat(40),'file detail uses the original resolved after commit');
+    vm.compareRight='different';eq(vm.compareReceipt,null,'editing endpoints invalidates old comparison');
+    vm.pane='changes';vm.toggleBranchWidget();eq(vm.pane,'changes','opening branch menu does not navigate');
+    eq(vm.branchWidgetOpen,true,'branch menu remains visible in changes');
+  }finally{await interaction.dispose();}
   return {assertions,scope:'real Vue SFC setup and watchers; native IO fixtures; no browser/GUI or real Git writes'};
 }
 
