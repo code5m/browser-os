@@ -31,6 +31,13 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
   await page.getByRole('button',{name:'阅读',exact:true}).click();
   await page.getByLabel('搜索笔记',{exact:true}).fill('');
   assert.ok(await page.locator('.vault-graph circle').count()>=2);
+  await page.getByRole('button',{name:'全库',exact:true}).click();
+  assert.ok(await page.locator('.vault-graph circle').count()>=2);
+  await page.getByRole('button',{name:'编辑 / 预览',exact:true}).click();
+  await page.getByLabel('Markdown 笔记编辑器').fill('# Draft\n\n[[Home]]');
+  await page.getByRole('button',{name:'关闭 notes/Plan.md',exact:true}).click();
+  assert.equal(await page.getByLabel('Markdown 笔记编辑器').inputValue(),'# Draft\n\n[[Home]]');
+  await page.getByRole('button',{name:'放弃修改',exact:true}).click();
   fs.mkdirSync(process.env.WORKBENCH_SCREENSHOTS || '/tmp/workbench-screens',{recursive:true});
   for (const [width,height] of [[900,600],[1200,800],[1920,1080]]) {
     await page.setViewportSize({width,height});
