@@ -57,7 +57,9 @@ export function gridRangeSlice(rows,columns,rect) {
      ||rect.bottom>=rows.length||rect.right>=columns.length)throw Error('DB_GRID_SELECTION_INVALID');
   const size=gridRangeSize(rect);
   if(size.rows>1000||size.columns>512||size.rows*size.columns>GRID_CELL_BUDGET)throw Error('DB_GRID_SELECTION_LIMIT');
-  return {rowKeys:rows.slice(rect.top,rect.bottom+1),columns:columns.slice(rect.left,rect.right+1)};
+  const rowKeys=rows.slice(rect.top,rect.bottom+1),indices=columns.slice(rect.left,rect.right+1);
+  if(new Set(rowKeys).size!==rowKeys.length||new Set(indices).size!==indices.length)throw Error('DB_GRID_SELECTION_INVALID');
+  return {rowKeys,columns:indices};
 }
 export function encodeGridClipboard(names,rows,format) {
   if(!Array.isArray(names)||!names.length||names.length>512||!Array.isArray(rows)||!rows.length||rows.length>1000||rows.length*names.length>GRID_CELL_BUDGET)throw Error('DB_GRID_SELECTION_LIMIT');
@@ -95,7 +97,7 @@ export function parseGridPaste(text,format,rows,columns) {
 }
 // All-or-nothing local draft. No IPC, SQL construction, writes or commits.
 export function buildGridDraft(document,rowKeys,columnIndices,matrix) {
-  if(!document?.page?.editable||document.cell||document.ticket||document.awaitingCommit||!rowKeys.length||!columnIndices.length||rowKeys.length>100||rowKeys.length*columnIndices.length>GRID_CELL_BUDGET||new Set(rowKeys).size!==rowKeys.length||new Set(columnIndices).size!==columnIndices.length||matrix.length!==rowKeys.length)throw Error('DB_GRID_DRAFT_INVALID');
+  if(!document?.page?.editable||document.cell||document.ticket||document.awaitingCommit||!Array.isArray(rowKeys)||!Array.isArray(columnIndices)||!Array.isArray(matrix)||!rowKeys.length||!columnIndices.length||rowKeys.length>100||rowKeys.length*columnIndices.length>GRID_CELL_BUDGET||new Set(rowKeys).size!==rowKeys.length||new Set(columnIndices).size!==columnIndices.length||matrix.length!==rowKeys.length)throw Error('DB_GRID_DRAFT_INVALID');
   const cols=columnIndices.map(index=>document.page.table.columns[index]);
   if(cols.some(column=>!column||column.generated||column.binary||['__proto__','constructor','prototype'].includes(column.name)))throw Error('DB_GRID_COLUMN_READ_ONLY');
   const original=new Map(document.page.rows.map(row=>['row:'+String(row.row_id),row]));
