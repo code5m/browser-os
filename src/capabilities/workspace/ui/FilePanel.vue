@@ -210,7 +210,30 @@ onMounted(async () => {
 
     <!-- 右：预览 / 编辑（IDE 模式） -->
     <div v-if="props.ide" class="fedit">
-      <section v-if="ws.fileProperties" class="file-operation-panel" aria-label="文件属性"><header><strong>文件属性</strong><button @click="ws.closeFileProperties()">关闭</button></header><p role="status">{{ws.fileProperties.message}}</p><dl><dt>名称</dt><dd>{{ws.fileProperties.entry.name}}</dd><dt>路径</dt><dd>{{ws.fileProperties.entry.path}}</dd><dt>类型</dt><dd>{{ws.fileProperties.entry.is_dir?'目录':'文件'}}</dd><dt>大小</dt><dd>{{ws.fileProperties.state==='ready'&&!ws.fileProperties.entry.is_dir?ws.fileProperties.entry.size+' 字节':'未返回或不适用'}}</dd><dt>修改时间 / 权限</dt><dd>当前原生接口未返回</dd></dl></section>
+      <section v-if="ws.fileProperties" class="file-operation-panel" aria-label="文件属性">
+        <header><strong>文件属性</strong><button @click="ws.closeFileProperties()">关闭</button></header>
+        <p role="status">{{ws.fileProperties.message}}</p>
+        <dl>
+          <dt>名称</dt><dd>{{ws.fileProperties.entry.name}}</dd>
+          <dt>路径</dt><dd>{{ws.fileProperties.entry.path}}</dd>
+          <template v-if="ws.fileProperties.state==='ready'&&ws.fileProperties.metadata">
+            <dt>类型</dt><dd>{{ws.fileProperties.metadata.is_dir?'目录':'文件'}}</dd>
+            <dt>大小</dt><dd>{{ws.fileProperties.metadata.size===null?'按需计算目录大小':ws.fileProperties.metadata.size.toLocaleString()+' 字节'}}</dd>
+            <dt>修改时间</dt><dd>{{ws.fileProperties.metadata.modified_ms===null?'不可用':new Date(ws.fileProperties.metadata.modified_ms).toLocaleString()}}</dd>
+            <dt>创建时间</dt><dd>{{ws.fileProperties.metadata.created_ms===null?'文件系统未提供':new Date(ws.fileProperties.metadata.created_ms).toLocaleString()}}</dd>
+            <dt>只读标志</dt><dd>{{ws.fileProperties.metadata.readonly?'是':'否'}}</dd>
+            <template v-if="ws.fileProperties.metadata.unix_mode!==null"><dt>Unix 权限位</dt><dd>{{ws.fileProperties.metadata.unix_mode.toString(8).padStart(4,'0')}}</dd></template>
+            <template v-if="ws.fileProperties.metadata.windows_attributes!==null"><dt>Windows 属性位</dt><dd>0x{{ws.fileProperties.metadata.windows_attributes.toString(16)}}</dd></template>
+            <template v-if="ws.fileProperties.metadata.directory_stats">
+              <dt>包含文件</dt><dd>{{ws.fileProperties.metadata.directory_stats.files.toLocaleString()}}</dd>
+              <dt>包含子目录</dt><dd>{{ws.fileProperties.metadata.directory_stats.directories.toLocaleString()}}</dd>
+              <dt>逻辑大小</dt><dd>{{ws.fileProperties.metadata.directory_stats.bytes.toLocaleString()}} 字节</dd>
+            </template>
+          </template>
+        </dl>
+        <button v-if="ws.fileProperties.state==='ready'&&ws.fileProperties.metadata?.is_dir" @click="ws.inspectFileProperties(ws.fileProperties.entry,true)">计算目录大小与数量</button>
+        <small v-if="ws.fileProperties.entry.is_dir">最多统计 10000 项、64 层；遇到链接、无权限项或超限不返回不完整总数。统计不是文件系统快照。</small>
+      </section>
       <section v-if="ws.fileAi" class="file-operation-panel" aria-label="文件 AI 助手"><header><strong>文件 AI 助手 · {{ws.fileAi.path}}</strong><button @click="ws.closeFileAi()">关闭</button></header><p role="status">{{ws.fileAi.message}}</p><AiAssistant v-if="ws.fileAi.state==='ready'" :key="ws.fileAi.path" scope="workbench" :context="ws.fileAi.context"/></section>
       <section v-if="ws.fileBuild" class="file-operation-panel" aria-label="项目构建工具"><header><strong>项目构建工具</strong><button @click="ws.closeProjectBuild()">关闭</button></header><small>{{ws.fileBuild.path}}</small><p role="status">{{ws.fileBuild.message}}</p><template v-if="ws.fileBuild.state==='ready'"><div v-for="command in ws.fileBuild.commands" :key="command.command"><strong>{{command.tool}}</strong> <code>{{command.command}}</code> <button @click="ws.copyProjectBuildCommand(command.command)">复制命令</button><small>{{command.detail}}</small></div><button @click="ws.openProjectBuildTerminal()">打开项目终端</button><small>只打开现有终端；不会执行上述命令、下载依赖或自动修改项目。</small></template></section>
       <template v-if="ws.inlineFile">

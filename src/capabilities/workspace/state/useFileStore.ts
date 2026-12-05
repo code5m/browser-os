@@ -141,7 +141,7 @@ export const useFileStore = defineStore("files", () => {
   const pastePlan=ref<{mode:"copy"|"cut";destination:string;items:{entry:DirEntry;target:string}[]}|null>(null);
   const deletePlan=ref<DirEntry[]|null>(null);
   const pasteBusy=ref(false),fileOperationStatus=ref("");
-  const fileProperties=ref<{entry:DirEntry;state:"loading"|"ready"|"unknown";message:string}|null>(null);
+  const fileProperties=ref<{entry:DirEntry;state:"loading"|"ready"|"unknown";message:string;metadata?:Awaited<ReturnType<typeof bridge.fileProperties>>}|null>(null);
   const fileAi=ref<{path:string;state:"loading"|"ready"|"unknown";context:string;message:string}|null>(null);
   let propertyGeneration=0,aiGeneration=0;
   const fileBuild=ref<{path:string;state:"loading"|"ready"|"unknown";commands:ReturnType<typeof projectBuildCommands>;message:string}|null>(null);
@@ -764,16 +764,18 @@ export const useFileStore = defineStore("files", () => {
       if(failed)selectedFiles.value=[];
     }
   }
-  async function inspectFileProperties(entry:DirEntry){
+  async function inspectFileProperties(entry:DirEntry,includeDirectoryStats=false){
     const generation=++propertyGeneration,expected={...entry};
-    fileProperties.value={entry:expected,state:"loading",message:"正在读取父目录的原生元数据…"};closeFileCtx();
+    fileProperties.value={entry:expected,state:"loading",message:includeDirectoryStats?"正在统计目录（最多 10000 项）…":"正在读取原生文件属性…"};closeFileCtx();
     try{
-      if(sameDocumentPath(expected.path,documentPathParent(expected.path)))throw Error('根目录没有可核对的父目录条目');
-      const rows=await bridge.listDir(documentPathParent(expected.path));
-      const row=rows.find(item=>sameDocumentPath(item.path,expected.path));
+      const metadata=await bridge.fileProperties(expected.path,includeDirectoryStats);
       if(generation!==propertyGeneration)return;
-      fileProperties.value=row?{entry:{...row},state:"ready",message:"原生目录列表返回的元数据"}:{entry:expected,state:"unknown",message:"当前目录未返回此条目；旧信息不可作为实时属性"};
-    }catch{if(generation===propertyGeneration)fileProperties.value={entry:expected,state:"unknown",message:"元数据不可用；不推断权限或修改时间"};}
+      if(metadata.is_dir!==expected.is_dir){
+        fileProperties.value={entry:expected,state:"unknown",message:"选中路径类型已变化，请刷新目录后重试"};return;
+      }
+      fileProperties.value={entry:{...expected,size:metadata.size??0},state:"ready",metadata,
+        message:metadata.directory_stats_error?nativeErrorMessage(metadata.directory_stats_error,"目录统计不可用，未返回不完整总数"):"原生句柄元数据；权限位或属性不代表当前用户的有效访问权限。"};
+    }catch(error){if(generation===propertyGeneration)fileProperties.value={entry:expected,state:"unknown",message:nativeErrorMessage(error,"无法读取实时文件属性，请检查路径与权限")};}
   }
   function closeFileProperties(){++propertyGeneration;fileProperties.value=null;}
   async function openFileAi(entry:DirEntry){

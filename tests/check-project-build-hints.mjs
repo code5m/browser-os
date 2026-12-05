@@ -6,3 +6,7 @@ assert.deepEqual(projectBuildCommands([entry('package.json')],null),[]);
 assert.equal(projectBuildCommands([entry('build.gradle'),entry('gradlew.bat')],null,true)[0].command,'.\\gradlew.bat build');
 assert.equal(projectBuildCommands([entry('build.gradle'),entry('gradlew')],null,false)[0].command,'./gradlew build');
 assert.equal(projectBuildCommands([{name:'pom.xml',is_dir:true}],null).length,0);
+
+assert.deepEqual(projectBuildCommands([entry('pom.xml'),entry('mvnw')],null,false).map(x=>x.command),['./mvnw package','./mvnw test','./mvnw clean','./mvnw verify']);
+assert.deepEqual(projectBuildCommands([entry('pom.xml'),entry('mvnw.cmd')],null,true).map(x=>x.command),['.\\mvnw.cmd package','.\\mvnw.cmd test','.\\mvnw.cmd clean','.\\mvnw.cmd verify']);
+assert.deepEqual(projectBuildCommands([entry('build.gradle.kts')],null,false).map(x=>x.command),['gradle build','gradle test','gradle tasks','gradle clean']);
