@@ -97,3 +97,24 @@ await assert.rejects(loadDefinition('typescript'),/fixture import failure/);
 await Promise.all([loadDefinition('typescript'),loadDefinition('typescript')]);
 assert.equal(definitionAttempts,2);assert.deepEqual(loadedDefinitions,['rust','typescript']);
 await loadDefinition('sql');assert.deepEqual(loadedDefinitions,['rust','typescript','sql']);
+
+
+// AGUX: UI state is only a projection of exact proposal objects and receipts.
+const {reviewedProposalCount,previewMatchesBaseline,workbenchPhase,approvalStatusLabel}=await import('../src/capabilities/agent/model/codingWorkbench.mjs');
+const reviewA={path:'a.ts',content:'next',expected_hash:'hash-a'},reviewB={path:'b.ts',content:'new',expected_hash:null};
+assert.equal(reviewedProposalCount([reviewA,reviewB],new Set([reviewA])),1);
+assert.equal(reviewedProposalCount([{...reviewA,content:'changed'},reviewB],new Set([reviewA])),0);
+assert.equal(previewMatchesBaseline(reviewA,{hash:'hash-a',content:'old'}),true);
+assert.equal(previewMatchesBaseline(reviewA,{hash:'hash-other',content:'old'}),false);
+assert.equal(previewMatchesBaseline(reviewB,null),true);
+assert.equal(previewMatchesBaseline(reviewB,{hash:'created',content:''}),false);
+assert.equal(previewMatchesBaseline({path:'legacy'},null),false);
+const phase={recovery:false,status:'ready',pending:[],changes:0,running:false,busy:false,cancel:'idle',checkpoint:false,connected:true};
+assert.equal(workbenchPhase({...phase,pending:[{status:'unknown'}],status:'complete'}),'外部结果待核对');
+assert.equal(workbenchPhase({...phase,running:true,cancel:'requested'}),'停止请求中 / 等待终态');
+assert.equal(workbenchPhase({...phase,pending:[{status:'result_ready'}]}),'待确认原生回执');
+assert.equal(workbenchPhase({...phase,changes:2}),'待审核文件变更');
+assert.equal(workbenchPhase({...phase,recovery:true,status:'complete'}),'需要核对会话');
+assert.equal(approvalStatusLabel('pending'),'等待审批');
+assert.equal(approvalStatusLabel('unknown'),'结果待核对');
+assert.equal(approvalStatusLabel('result_ready'),'待确认原生回执');
