@@ -30,7 +30,11 @@
 
 - [ ] **DBUX-11 · P1 · 交互 / 无障碍：不靠双击就能从对象树打开数据。** [IDEA Database Tool Window](https://www.jetbrains.com/help/idea/database-tool-window.html)提供对象搜索和直接导航，[DBX 对象树](https://dbxio.com/en/docs/schema-browser)区分打开数据与查看结构。BrowserOS 已可筛选加载后的表/视图，点击对象更新详情，双击进入表数据；对象按钮未给出等效的键盘打开动作（[当前对象树](https://github.com/code5m/browser-os/blob/ea8591b9daae42725a80319b336361dc0a9b6b90/src/capabilities/database/ui/DatabasePanel.vue#L491-L516)）。验收：按 [WAI-ARIA Tree View](https://www.w3.org/WAI/ARIA/apg/patterns/treeview/)定义方向键导航和展开，提供能看见/读出的键盘“打开数据”动作；区分获得焦点、选中对象、打开数据。用两个连接的同名对象验证只打开当前连接，筛选清除后焦点仍可预测，不自动写库或扫其他连接。此条处理对象树，DBUX-03 处理网格，不合并二者。
 
-后续验收用固定的宽表、长文本、NULL/空串、无主键对象、联表只读结果和仅后续批次命中的合成数据。Windows / Linux 分别记录同一提交、默认与窄窗口、键鼠、明暗状态和反馈；截图或安装验收均未执行。优先 DBUX-01 / 03 / 04 / 05，先避免范围误解和误写，再完善布局。未经单独评审不启用结果集写入、批量更新或新增权限。
+后续验收用固定的宽表、长文本、NULL/空串、无主键对象、联表只读结果和仅后续批次命中的合成数据。在受支持的平台记录同一提交、默认与窄窗口、键鼠、明暗状态和反馈；截图或安装验收均未执行。优先 DBUX-01 / 03 / 04 / 05，先避免范围误解和误写，再完善布局。未经单独评审不启用结果集写入、批量更新或新增权限。
+
+> **平台验收边界｜dot · 2026-12-05 12:14 北京（源码核对，实机 NOT_RUN）**：[连接配置登记探测](https://github.com/code5m/browser-os/blob/8ffe48efc840e739dc369843c8c2ab1b86b06e3a/src-tauri/src/capabilities/database/commands.rs#L406-L416)与[工作台会话](https://github.com/code5m/browser-os/blob/8ffe48efc840e739dc369843c8c2ab1b86b06e3a/src-tauri/src/capabilities/database/studio.rs#L533-L540)都走同一 [DbPool::connect](https://github.com/code5m/browser-os/blob/8ffe48efc840e739dc369843c8c2ab1b86b06e3a/src-tauri/src/capabilities/database/database.rs#L453-L480)。配置合法时，非 Linux 在选择 SQLite、MySQL、PostgreSQL 之前即返回 `DB_NOT_SUPPORTED`。当前 Windows 可独立验安装、启动和 Git；数据库只验受限提示，不把连不上当白名单、密码错误或普通查询故障。下文所有 Windows 数据库功能验收均以原生连接获正式支持为前提。本轮不解除平台门禁。
+>
+> **DBUX-05 首轮读回**：按既有 [MON-01 验收](https://github.com/code5m/agent-workbench/blob/main/tasks/browser-os/MON-01.md)先选已确认来源的 Ubuntu 安装版，在应用已允许的项目根目录内用合成 SQLite，只执行已审的只读查询，无需外部数据库或凭据。52 行样本中取 ID 1–51 的 `open`，只查 `id,state` 且按 ID 排序；首页 50 行，实际落盘 JSON 须恰好 51 行、末 ID 51、无 `internal_note`。记录实际运行版本、独立读回及冷启复跑；未跑 GUI、未下载读回，不标通过。
 
 ## 已提交范围与剩余任务（2026-12-04 对账）
 
