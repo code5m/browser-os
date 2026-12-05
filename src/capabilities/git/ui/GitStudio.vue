@@ -492,12 +492,12 @@ async function selectCommitParent(parent:string) {
   await selectCommit(logSelection.value, false, true, selectedPath || undefined);
 }
 function closeHistoryPreview(){
-  const path=commitFilePath.value,oid=logSelection.value;
+  const path=commitFilePath.value,oid=logSelection.value,worktree=rebasedWorktreePath.value;
   detailGeneration++;historicalContentLoading.value=false;rawDetail.value='';historicalContent.value='';
   commitFilePath.value='';rebasedWorktreePath.value='';stashTarget.value='';clearCompareView();
   void nextTick(()=>{
-    const buttons=studioHost.value?.querySelectorAll<HTMLElement>('[data-commit-file],[data-commit-oid]');
-    const target=buttons&&[...buttons].find(item=>path?item.dataset.commitFile===path:false)||buttons&&[...buttons].find(item=>item.dataset.commitOid===oid);
+    const buttons=studioHost.value?.querySelectorAll<HTMLElement>('[data-commit-file],[data-commit-oid],[data-worktree-file]');
+    const target=buttons&&[...buttons].find(item=>path?item.dataset.commitFile===path:worktree?item.dataset.worktreeFile===worktree:false)||buttons&&[...buttons].find(item=>item.dataset.commitOid===oid);
     target?.focus();
   });
 }
@@ -616,7 +616,7 @@ async function loadComparison(path=''){
   const before=path?receipt!.before:left,after=path?receipt!.after:right;
   const paths=path?[...new Set([row?.previous_path,path].filter(Boolean))]:[];
   if(!path)clearCompareView();
-  compareBusy.value=true;compareFailure.value='';comparePatch.value='';compareFilePath.value=path;
+  compareBusy.value=true;compareFailure.value='';comparePatch.value='';compareFilePath.value=path;stashTarget.value='';
   commitFilePath.value='';logSelection.value='';rebasedWorktreePath.value='';historicalContentLoading.value=false;
   try{
     const data=await read({action:'compare',revision:before,other:after,paths});
@@ -754,8 +754,8 @@ function prepareCommitAndPush(action:'commit'|'amend'='commit'){
   pushAfterCommit.value=true;
   void prepare(action);
 }
-async function inspectStash(target:string){stashTarget.value=target;try{const result=await read({action:'stash_diff',target});if(result)rawDetail.value=result.patch;}catch(e){error.value=friendly(e);}}
-async function inspectPr(number:number){pr.value=number;try{const result=await read({action:'pr_detail',pr:number});if(result)prDetail.value=result;}catch(e){error.value=friendly(e);}}
+async function inspectStash(target:string){const gen=++detailGeneration,repoGeneration=generation;stashTarget.value=target;rawDetail.value='';clearCompareView();try{const result=await read({action:'stash_diff',target});if(result&&gen===detailGeneration&&repoGeneration===generation&&stashTarget.value===target)rawDetail.value=result.patch;}catch(e){if(gen===detailGeneration&&repoGeneration===generation)error.value=friendly(e);}}
+async function inspectPr(number:number){const gen=++detailGeneration,repoGeneration=generation;pr.value=number;prDetail.value=null;try{const result=await read({action:'pr_detail',pr:number});if(result&&gen===detailGeneration&&repoGeneration===generation&&pr.value===number)prDetail.value=result;}catch(e){if(gen===detailGeneration&&repoGeneration===generation)error.value=friendly(e);}}
 function prAction(action:string){void prepare(action,{pr:pr.value,message:prText.value,target:branchTarget.value});}
 function selectRepo(id:string){if(writeBusy.value)return;localPath.value='';void git.selectRepo(id||null);}
 function openLocal(){if(writeBusy.value||!enteredPath.value.trim())return;localPath.value=enteredPath.value.trim();}
@@ -984,7 +984,7 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
       <div v-if="rebasedLayout && gitInspectorOpen" class="rebased-column-splitter rebased-right-splitter" role="separator" tabindex="0" aria-label="调整 Log 与文件树宽度" aria-orientation="vertical" :aria-valuenow="rebasedRightWidth" @keydown="resizeHistoryByKey('right',$event)" @pointerdown="beginRebasedResize('right',$event)"/>
       <div v-show="gitInspectorOpen" class="history-vertical-splitter" role="separator" tabindex="0" aria-label="调整提交详情宽度" aria-orientation="vertical" :aria-valuenow="historyInspectorWidth" @keydown="resizeHistoryByKey('inspector',$event)" @pointerdown="beginHistoryResize('inspector',$event)"/>
       <main class="detail history-editor-pane" tabindex="0" aria-keyshortcuts="Control+D" aria-label="文件编辑和差异预览">
-        <header class="history-editor-toolbar"><button v-if="commitFilePath||rebasedWorktreePath||rebasedShelf&&stashTarget" @click="closeHistoryPreview">← 返回 Log</button><strong>{{rebasedWorktreePath||commitFilePath||rebasedShelf&&stashTarget||'选择提交和文件'}}</strong><span class="grow"/><template v-if="commitFilePath"><button @click="historyEditorCollapsed=!historyEditorCollapsed">{{historyEditorCollapsed?'展开编辑器':'折叠编辑器'}}</button><button :disabled="historicalDiffMode==='file'" :title="historicalDiffMode==='file'?'切换到并排 Diff 后可筛选变更区域':''" @click="historyOnlyChanges=!historyOnlyChanges">{{historyOnlyChanges?'显示全部内容':'只显示变更区域'}}</button><select v-model="historicalDiffMode" aria-label="历史文件预览方式"><option value="file">文件编辑器</option><option value="split">并排 Diff</option><option value="patch">统一 Patch</option></select></template></header>
+        <header class="history-editor-toolbar"><button v-if="commitFilePath||rebasedWorktreePath||rebasedShelf&&stashTarget||compareReceipt||compareBusy||compareFailure" @click="closeHistoryPreview">← 返回 Log</button><strong>{{rebasedWorktreePath||commitFilePath||rebasedShelf&&stashTarget||'选择提交和文件'}}</strong><span class="grow"/><template v-if="commitFilePath"><button @click="historyEditorCollapsed=!historyEditorCollapsed">{{historyEditorCollapsed?'展开编辑器':'折叠编辑器'}}</button><button :disabled="historicalDiffMode==='file'" :title="historicalDiffMode==='file'?'切换到并排 Diff 后可筛选变更区域':''" @click="historyOnlyChanges=!historyOnlyChanges">{{historyOnlyChanges?'显示全部内容':'只显示变更区域'}}</button><select v-model="historicalDiffMode" aria-label="历史文件预览方式"><option value="file">文件编辑器</option><option value="split">并排 Diff</option><option value="patch">统一 Patch</option></select></template></header>
         <section v-if="rebasedWorktreePath" class="history-editor" aria-label="工作区文件差异"><GitHistoryDiff :patch="patch" :after-content="(staged ? file?.index : file?.worktree) || ''" :only-changes="historyOnlyChanges" :before-label="staged ? 'HEAD' : '暂存区'" :after-label="staged ? '暂存区' : '工作区'"/></section>
         <section v-else-if="rebasedShelf&&stashTarget" class="history-editor" aria-label="暂存架文件差异"><pre class="patch history-patch">{{rawDetail||'此暂存记录没有可显示的文本差异。'}}</pre></section>
         <section v-else-if="compareBusy||compareReceipt||compareFailure" class="history-editor" aria-label="双版本比较结果"><p v-if="compareBusy" role="status">正在读取双版本差异…</p><p v-else-if="compareFailure" role="alert">比较读取失败：{{compareFailure}}</p><template v-else-if="compareReceipt"><p class="hint">版本 A {{compareReceipt.before.slice(0,12)}} → 版本 B {{compareReceipt.after.slice(0,12)}} · {{compareFilePath||'所有变更文件'}}</p><pre class="patch history-patch">{{comparePatch||(compareFilePath?'此文件无可显示文本补丁；请核对上方状态与路径。':'两个版本没有可显示的补丁。')}}</pre></template></section>
