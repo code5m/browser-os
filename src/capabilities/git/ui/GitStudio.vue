@@ -16,6 +16,7 @@ import { patchHunks, applyPatchSelection, blameLines, sourceIdentity, safeGithub
 
 const props = defineProps<{path?:string;mode?:string;initialAction?:string;closeLabel?:string;searchId?:string}>();
 const emit = defineEmits<{close:[];configure:[]}>();
+const studioHost=ref<HTMLElement|null>(null);
 const repos = useRepoStore();
 const git = useGitStore();
 const localPath = ref(props.path || '');
@@ -161,7 +162,12 @@ function saveGitPreferences() {
   writeGitPreferences({logPlacement:logPlacement.value,writeIdeaMetadata:writeIdeaMetadata.value,indexEnabled:indexEnabled.value});
   notice.value = 'Git 设置已保存；不会修改当前仓库文件。';
 }
-const compareFiles = ref<{path:string;status:string}[]>([]);
+const compareFiles = ref<{path:string;status:string;previous_path?:string|null}[]>([]);
+const compareReceipt=ref<{left:string;right:string;before:string;after:string}|null>(null);
+const compareBusy=ref(false);
+const comparePatch=ref('');
+const compareFailure=ref('');
+function clearCompareView(){compareReceipt.value=null;compareFiles.value=[];compareFilePath.value='';compareBusy.value=false;comparePatch.value='';compareFailure.value='';}
 const compareFilePath = ref('');
 const remote = ref<any>(null), pr = ref<number|null>(null), prText = ref(''), prDetail = ref<any>(null);
 const stashes = ref<string[][]>([]), worktrees = ref('');
@@ -329,7 +335,7 @@ async function refresh():Promise<boolean> {
     const next=await read({action:'status'});if(!next)return false;info.value=next;
     selected.value=selected.value.filter(path=>next.files.some((f:any)=>f.path===path));
     if(scope.value && !selected.value.length && props.initialAction && props.initialAction!=='history') selected.value=next.files.filter((f:any)=>f.path===scope.value||f.path.startsWith(scope.value+'/')).map((f:any)=>f.path);
-    if(pane.value==='log') await loadLog();
+    if(pane.value==='log') await loadLog(offset.value,true);
     return !disposed&&gen===generation;
   } catch(e){if(!disposed&&gen===generation)error.value=friendly(e);return false;}
 }
@@ -342,34 +348,51 @@ async function openFile(path:string, isStaged=staged.value) {
     const [difference,content]=await Promise.all([read({action:'diff',paths:[path],staged:isStaged}),read({action:'file',paths:[path]})]);
     if(gen!==detailGeneration)return;
     if(difference)patch.value=difference.patch;if(content)file.value=content;
-  }catch(e){error.value=friendly(e);}
+  }catch(e){if(gen===detailGeneration&&!disposed)error.value=friendly(e);}
+}
+function locateOpenWorktree(){
+  const path=rebasedWorktreePath.value;if(!path)return;
+  const unversioned=rebasedUnversioned.value.some((item:any)=>item.path===path);
+  if(unversioned)rebasedUnversionedExpanded.value=true;else rebasedChangesExpanded.value=true;
+  void nextTick(()=>{const target=studioHost.value&&[...studioHost.value.querySelectorAll<HTMLElement>('[data-worktree-file]')].find(item=>item.dataset.worktreeFile===path);target?.scrollIntoView({block:'nearest'});target?.focus();});
 }
 async function openRebasedWorktreeFile(entry:any) {
   if (!entry?.path) return;
   rebasedWorktreePath.value=entry.path;
   await openFile(entry.path,Boolean(entry.staged));
 }
-async function selectPane(name:string){if(writeBusy.value)return;pane.value=name;fileHistoryContext.value='';pathFilter.value='';error.value='';rawDetail.value='';try{
+async function selectPane(name:string){if(writeBusy.value)return;const gen=generation;pane.value=name;fileHistoryContext.value='';pathFilter.value='';error.value='';rawDetail.value='';detailGeneration++;logGeneration++;clearCompareView();try{
   if(name==='log')await loadLog();
   if(name==='stash'){const data=await read({action:'stash'});if(data)stashes.value=data.text.trim().split('\n').filter(Boolean).map((s:string)=>s.split('\t'));}
   if(name==='worktrees'){const data=await read({action:'worktrees'});if(data)worktrees.value=data.text;}
   if(name==='github'){const data=await read({action:'github'});if(data)remote.value=data;}
-}catch(e){error.value=friendly(e);}}
+}catch(e){if(gen===generation&&pane.value===name)error.value=friendly(e);}}
 async function openRebasedShelf() {
   rebasedShelf.value=true;
-  try { const data=await read({action:'stash'});if(data)stashes.value=data.text.trim().split('\n').filter(Boolean).map((row:string)=>row.split('\t')); }
-  catch(e) { error.value=friendly(e); }
+  const gen=generation;
+  try { const data=await read({action:'stash'});if(data&&gen===generation&&rebasedShelf.value)stashes.value=data.text.trim().split('\n').filter(Boolean).map((row:string)=>row.split('\t')); }
+  catch(e) { if(gen===generation&&rebasedShelf.value)error.value=friendly(e); }
 }
-async function loadLog(next=offset.value){
+async function loadLog(next=offset.value,preserve=false){
   if(!source.value)return;
   const request=++logGeneration;
-  selectedCommitOids.value=[];logSelection.value='';commitFiles.value=[];commitFileFilter.value='';commitFilePath.value='';rawDetail.value='';historicalContent.value='';historicalContentLoading.value=false;selectedParent.value='';compareFiles.value=[];compareFilePath.value='';detailGeneration++;
+  const previous=preserve?{oid:logSelection.value,selected:[...selectedCommitOids.value],parent:selectedParent.value,path:commitFilePath.value,filter:commitFileFilter.value,top:studioHost.value?.querySelector<HTMLElement>('.history-log')?.scrollTop||0}:null;
+  const previousSource=generation;
+  selectedCommitOids.value=[];logSelection.value='';commitFiles.value=[];commitFileFilter.value='';commitFilePath.value='';rawDetail.value='';historicalContent.value='';historicalContentLoading.value=false;selectedParent.value='';clearCompareView();detailGeneration++;
   commits.value=[];hasMore.value=false;exactHashResult.value=false;error.value='';
   try{
     const paths=pathFilter.value.trim()?[pathFilter.value.trim()]:scope.value?[scope.value]:[];
-    const data=await read({action:'log',offset:next,search:search.value.trim()||null,author:author.value.trim()||null,revision:revision.value||null,other:dateFilter.value?'date:'+dateFilter.value:null,paths});
+    const data=await read({action:fileHistoryContext.value?'follow':'log',offset:next,search:search.value.trim()||null,author:author.value.trim()||null,revision:revision.value||null,other:dateFilter.value?'date:'+dateFilter.value:null,paths});
     if(request!==logGeneration||!data)return;
     offset.value=next;commits.value=data.commits;hasMore.value=data.has_more;exactHashResult.value=data.exact_hash===true;
+    if(previous&&previousSource===generation&&request===logGeneration){
+      selectedCommitOids.value=previous.selected.filter(oid=>commits.value.some(item=>item.oid===oid));
+      if(previous.oid&&commits.value.some(item=>item.oid===previous.oid)){
+        selectedParent.value=previous.parent;await selectCommit(previous.oid,false,true,previous.path);
+        if(request===logGeneration&&previousSource===generation&&logSelection.value===previous.oid)commitFileFilter.value=previous.filter;
+      }else if(previous.oid)notice.value='刷新后原提交已不在本页，请重新选择。';
+      void nextTick(()=>{if(request===logGeneration&&previousSource===generation){const list=studioHost.value?.querySelector<HTMLElement>('.history-log');if(list)list.scrollTop=previous.top;}});
+    }
   }catch(e){if(request===logGeneration)error.value=friendly(e);}
 }
 function clearHistoryFilters(){search.value='';author.value='';dateFilter.value='';if(!fileHistoryContext.value)pathFilter.value='';void loadLog(0);}
@@ -384,11 +407,11 @@ async function selectBranchFromTree(name:string) {
 function toggleBranchWidget() {
   if (blocked.value || !info.value) return;
   branchWidgetOpen.value = !branchWidgetOpen.value;
-  if (branchWidgetOpen.value) pane.value = 'log';
+  // Viewing the current branch menu is read-only; selecting a history entry changes panes explicitly.
 }
 async function selectCommit(oid:string, compareLocal=false, preserveSelection=false, preferredPath?:string) {
   if (blocked.value) return;
-  rebasedWorktreePath.value='';
+  rebasedWorktreePath.value='';clearCompareView();
   if (!preserveSelection) selectedCommitOids.value = [oid];
   const gen=++detailGeneration;
   logSelection.value=oid; commitFiles.value=[]; commitFileFilter.value=''; commitFilePath.value=''; rawDetail.value=''; historicalContent.value=''; selectedParent.value = preserveSelection && selectedParent.value && selectedCommit.value?.parents?.includes(selectedParent.value) ? selectedParent.value : (selectedCommit.value?.parents?.[0] || '');
@@ -468,6 +491,16 @@ async function selectCommitParent(parent:string) {
   notice.value='';
   await selectCommit(logSelection.value, false, true, selectedPath || undefined);
 }
+function closeHistoryPreview(){
+  const path=commitFilePath.value,oid=logSelection.value;
+  detailGeneration++;historicalContentLoading.value=false;rawDetail.value='';historicalContent.value='';
+  commitFilePath.value='';rebasedWorktreePath.value='';stashTarget.value='';clearCompareView();
+  void nextTick(()=>{
+    const buttons=studioHost.value?.querySelectorAll<HTMLElement>('[data-commit-file],[data-commit-oid]');
+    const target=buttons&&[...buttons].find(item=>path?item.dataset.commitFile===path:false)||buttons&&[...buttons].find(item=>item.dataset.commitOid===oid);
+    target?.focus();
+  });
+}
 function resizeHistoryByKey(kind:'inspector'|'bottom'|'left'|'right',event:KeyboardEvent){
   const vertical=kind==='bottom';
   if(!['Home','End',...(vertical?['ArrowUp','ArrowDown']:['ArrowLeft','ArrowRight'])].includes(event.key))return;
@@ -540,14 +573,14 @@ function openCommitActionMenu(event: MouseEvent, commit: any) {
   void selectCommit(commit.oid);
   window.setTimeout(() => (document.querySelector('.commit-action-menu button') as HTMLButtonElement | null)?.focus(), 0);
 }
-function closeCommitActionMenu() { commitActionMenu.value = null; const trigger = menuTrigger.value; menuTrigger.value = null; window.setTimeout(() => trigger?.focus(), 0); }
+function closeCommitActionMenu(restore=true) { if(!commitActionMenu.value)return;commitActionMenu.value = null; const trigger = menuTrigger.value; menuTrigger.value = null; if(restore)void nextTick(()=>{if(trigger?.isConnected)trigger.focus();}); }
 function openBranchActionMenu(event: MouseEvent, name: string) {
   event.preventDefault();
   menuTrigger.value = event.currentTarget as HTMLElement;
   branchActionMenu.value = {name, ...menuPoint(event)};
   window.setTimeout(() => (document.querySelector('.branch-action-menu button') as HTMLButtonElement | null)?.focus(), 0);
 }
-function closeBranchActionMenu() { branchActionMenu.value = null; const trigger = menuTrigger.value; menuTrigger.value = null; window.setTimeout(() => trigger?.focus(), 0); }
+function closeBranchActionMenu(restore=true) { if(!branchActionMenu.value)return;branchActionMenu.value = null; const trigger = menuTrigger.value; menuTrigger.value = null; if(restore)void nextTick(()=>{if(trigger?.isConnected)trigger.focus();}); }
 function compareBranchToHead(name:string) {
   closeBranchActionMenu();
   compareLeft.value = 'HEAD'; compareRight.value = name;
@@ -574,14 +607,27 @@ function prepareReset(commit:any) {
   void prepare('reset', {revision: commit.oid, target: commit.oid, other: resetMode.value, message: acknowledgement});
 }
 async function loadComparison(path=''){
-  const left=compareLeft.value.trim(),right=compareRight.value.trim(),gen=++detailGeneration;
-  if(!left||!right)return;
+  const left=compareLeft.value.trim(),right=compareRight.value.trim();
+  if(!left||!right||blocked.value)return;
+  const receipt=compareReceipt.value;
+  const row=path?compareFiles.value.find(item=>item.path===path):null;
+  if(path&&(!row||!receipt||receipt.left!==left||receipt.right!==right)){notice.value='比较端点已变化，请先重新比较。';return;}
+  const gen=++detailGeneration,sourceGeneration=generation;
+  const before=path?receipt!.before:left,after=path?receipt!.after:right;
+  const paths=path?[...new Set([row?.previous_path,path].filter(Boolean))]:[];
+  if(!path)clearCompareView();
+  compareBusy.value=true;compareFailure.value='';comparePatch.value='';compareFilePath.value=path;
+  commitFilePath.value='';logSelection.value='';rebasedWorktreePath.value='';historicalContentLoading.value=false;
   try{
-    const data=await read({action:'compare',revision:left,other:right,paths:path?[path]:[]});
-    if(data&&gen===detailGeneration&&left===compareLeft.value.trim()&&right===compareRight.value.trim()){
-      commitFilePath.value='';logSelection.value='';compareFilePath.value=path;compareFiles.value=path?compareFiles.value:(data.files||[]);rawDetail.value=data.patch;
-    }
-  }catch(e){if(gen===detailGeneration)error.value=friendly(e);}
+    const data=await read({action:'compare',revision:before,other:after,paths});
+    if(!data||gen!==detailGeneration||sourceGeneration!==generation||left!==compareLeft.value.trim()||right!==compareRight.value.trim())return;
+    if(typeof data.before!=='string'||typeof data.after!=='string'||typeof data.patch!=='string'||!Array.isArray(data.files))throw Error('比较结果未返回可验证端点');
+    if(path&&(data.before!==receipt!.before||data.after!==receipt!.after))throw Error('比较端点回执已变化');
+    compareReceipt.value={left,right,before:data.before,after:data.after};
+    if(!path)compareFiles.value=data.files;
+    comparePatch.value=data.patch;
+  }catch(e){if(gen===detailGeneration&&sourceGeneration===generation){compareFailure.value=friendly(e);error.value=compareFailure.value;}}
+  finally{if(gen===detailGeneration&&sourceGeneration===generation)compareBusy.value=false;}
 }
 async function compare(){compareLeft.value='HEAD';compareRight.value=branchTarget.value;await loadComparison();}
 async function compareCommits(){await loadComparison();}
@@ -597,7 +643,22 @@ function moveConflict(delta:number) {
   if (!conflictRows.value.length) return;
   conflictLine.value = (conflictLine.value + delta + conflictRows.value.length) % conflictRows.value.length;
 }
-async function inspectFile(kind:string){if(!activeFile.value)return;try{const data=await read({action:kind,paths:[activeFile.value]});if(!data)return;if(kind==='blame'){blame.value=blameLines(data.text);diffMode.value='blame';}else if(kind==='conflict'){conflict.value=data;resolution.value=data.ours;conflictLine.value=0;diffMode.value='conflict';}else{commits.value=data.commits;hasMore.value=data.has_more;offset.value=0;logSelection.value='';selectedCommitOids.value=[];commitFiles.value=[];commitFilePath.value='';fileHistoryContext.value=kind==='follow'?activeFile.value:'';pathFilter.value=kind==='follow'?activeFile.value:'';pane.value='log';}}catch(e){error.value=friendly(e);}}
+async function inspectFile(kind:string){
+  const path=activeFile.value;
+  if(!path||blocked.value)return;
+  if(kind==='follow'){
+    fileHistoryContext.value=path;pathFilter.value=path;pane.value='log';branchWidgetOpen.value=false;
+    await loadLog(0);return;
+  }
+  const gen=++detailGeneration,sourceGeneration=generation;
+  try{
+    const data=await read({action:kind,paths:[path]});
+    if(!data||gen!==detailGeneration||sourceGeneration!==generation||activeFile.value!==path)return;
+    if(kind==='blame'){blame.value=blameLines(data.text);diffMode.value='blame';}
+    else if(kind==='conflict'){conflict.value=data;resolution.value=data.ours;conflictLine.value=0;diffMode.value='conflict';}
+    else{fileHistoryContext.value='';pathFilter.value=path;pane.value='log';await loadLog(0);}
+  }catch(e){if(gen===detailGeneration&&sourceGeneration===generation)error.value=friendly(e);}
+}
 function returnToRepositoryHistory(){fileHistoryContext.value='';pathFilter.value='';void loadLog(0);}
 function line(id:number){selectedLines.value=selectedLines.value.includes(id)?selectedLines.value.filter(x=>x!==id):[...selectedLines.value,id];}
 function hunkSelect(hunk:any){const ids=hunk.lines.filter((l:any)=>l.sign!==' ').map((l:any)=>l.id);selectedLines.value=ids.every((id:number)=>selectedLines.value.includes(id))?selectedLines.value.filter(id=>!ids.includes(id)):[...new Set([...selectedLines.value,...ids])];}
@@ -734,14 +795,14 @@ function handleGitKeydown(event: KeyboardEvent) {
 }
 function handleCommitMenuPointer(event: PointerEvent) {
   const target = event.target as HTMLElement | null;
-  if (!target?.closest('.commit-action-menu')) closeCommitActionMenu();
-  if (!target?.closest('.branch-action-menu')) closeBranchActionMenu();
+  if (!target?.closest('.commit-action-menu')) closeCommitActionMenu(false);
+  if (!target?.closest('.branch-action-menu')) closeBranchActionMenu(false);
   if (!target?.closest('.branch-widget-wrap') && !target?.closest('.rebased-top-branch-wrap')) branchWidgetOpen.value = false;
 }
 // Repository-bound targets and displayed results must never follow a new source.
 // Invalidate synchronously so an action in the same event cannot reuse old state.
 function resetSourceContext() {
-  generation++; detailGeneration++; logGeneration++;
+  generation++; detailGeneration++; logGeneration++;clearCompareView();closeCommitActionMenu(false);closeBranchActionMenu(false);
   commitReceipt.value=null;hookStatus.value=null;hookRunReceipt.value=null;hookConfigAtCommit.value=null;rebasePlan.value=null;planRows.value=[];
   clearComparisonPins();search.value='';author.value='';dateFilter.value='';exactHashResult.value=false;
   void cancelPreview(); previewSource='';
@@ -759,6 +820,7 @@ function resetSourceContext() {
 const unregister=registerGitLifecycleBinding({canSuspend:()=>!writeBusy.value,cleanup:resetSourceContext});
 watch(()=>props.path,path=>{if(!writeBusy.value){localPath.value=path||'';enteredPath.value=path||'';}});
 loadGitPreferences();
+watch([compareLeft,compareRight],()=>{if(compareReceipt.value||compareBusy.value){detailGeneration++;clearCompareView();}},{flush:'sync'});
 watch(()=>props.mode,()=>{if(!writeBusy.value) { pane.value=defaultPane(); if(pane.value==='log') void loadLog(0); } });
 watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext();void refresh();},{immediate:true,flush:'sync'});
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('keydown', handleGitKeydown);
@@ -766,7 +828,7 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
   onUnmounted(()=>{if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('keydown', handleGitKeydown);if (typeof document !== 'undefined') document.removeEventListener('pointerdown', handleCommitMenuPointer);disposed=true;generation++;detailGeneration++;void cancelPreview();if(!writeBusy.value)unregister();});
 </script>
 <template>
-<section class="git-studio" :class="{'rebased-product-theme':pane==='log'&&rebasedLayout,'git-tools-folded':!gitToolbarOpen,'git-files-folded':!gitFilesOpen,'git-inspector-folded':!gitInspectorOpen}" aria-label="统一 Git 工作台" :data-history-context="historyContext" :data-log-placement="logPlacement">
+<section ref="studioHost" class="git-studio" :class="{'rebased-product-theme':pane==='log'&&rebasedLayout,'git-tools-folded':!gitToolbarOpen,'git-files-folded':!gitFilesOpen,'git-inspector-folded':!gitInspectorOpen}" aria-label="统一 Git 工作台" :data-history-context="historyContext" :data-log-placement="logPlacement">
   <div><button :aria-expanded="aiOpen" @click="aiOpen=!aiOpen">✦ Git AI 助手</button><AiAssistant v-if="aiOpen" scope="git" :context="patch"/></div>
   <header v-if="pane==='log'&&rebasedLayout" id="git-rebased-appbar" class="rebased-appbar" aria-label="Rebased Git 顶栏">
     <button class="rebased-product-menu" aria-label="仓库配置" title="仓库配置" @click="emit('configure')">☰</button>
@@ -922,9 +984,10 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
       <div v-if="rebasedLayout && gitInspectorOpen" class="rebased-column-splitter rebased-right-splitter" role="separator" tabindex="0" aria-label="调整 Log 与文件树宽度" aria-orientation="vertical" :aria-valuenow="rebasedRightWidth" @keydown="resizeHistoryByKey('right',$event)" @pointerdown="beginRebasedResize('right',$event)"/>
       <div v-show="gitInspectorOpen" class="history-vertical-splitter" role="separator" tabindex="0" aria-label="调整提交详情宽度" aria-orientation="vertical" :aria-valuenow="historyInspectorWidth" @keydown="resizeHistoryByKey('inspector',$event)" @pointerdown="beginHistoryResize('inspector',$event)"/>
       <main class="detail history-editor-pane" tabindex="0" aria-keyshortcuts="Control+D" aria-label="文件编辑和差异预览">
-        <header class="history-editor-toolbar"><button v-if="commitFilePath||rebasedWorktreePath||rebasedShelf&&stashTarget" @click="commitFilePath='';rebasedWorktreePath='';stashTarget=''">← 返回 Log</button><strong>{{rebasedWorktreePath||commitFilePath||rebasedShelf&&stashTarget||'选择提交和文件'}}</strong><span class="grow"/><template v-if="commitFilePath"><button @click="historyEditorCollapsed=!historyEditorCollapsed">{{historyEditorCollapsed?'展开编辑器':'折叠编辑器'}}</button><button :disabled="historicalDiffMode==='file'" :title="historicalDiffMode==='file'?'切换到并排 Diff 后可筛选变更区域':''" @click="historyOnlyChanges=!historyOnlyChanges">{{historyOnlyChanges?'显示全部内容':'只显示变更区域'}}</button><select v-model="historicalDiffMode" aria-label="历史文件预览方式"><option value="file">文件编辑器</option><option value="split">并排 Diff</option><option value="patch">统一 Patch</option></select></template></header>
+        <header class="history-editor-toolbar"><button v-if="commitFilePath||rebasedWorktreePath||rebasedShelf&&stashTarget" @click="closeHistoryPreview">← 返回 Log</button><strong>{{rebasedWorktreePath||commitFilePath||rebasedShelf&&stashTarget||'选择提交和文件'}}</strong><span class="grow"/><template v-if="commitFilePath"><button @click="historyEditorCollapsed=!historyEditorCollapsed">{{historyEditorCollapsed?'展开编辑器':'折叠编辑器'}}</button><button :disabled="historicalDiffMode==='file'" :title="historicalDiffMode==='file'?'切换到并排 Diff 后可筛选变更区域':''" @click="historyOnlyChanges=!historyOnlyChanges">{{historyOnlyChanges?'显示全部内容':'只显示变更区域'}}</button><select v-model="historicalDiffMode" aria-label="历史文件预览方式"><option value="file">文件编辑器</option><option value="split">并排 Diff</option><option value="patch">统一 Patch</option></select></template></header>
         <section v-if="rebasedWorktreePath" class="history-editor" aria-label="工作区文件差异"><GitHistoryDiff :patch="patch" :after-content="(staged ? file?.index : file?.worktree) || ''" :only-changes="historyOnlyChanges" :before-label="staged ? 'HEAD' : '暂存区'" :after-label="staged ? '暂存区' : '工作区'"/></section>
         <section v-else-if="rebasedShelf&&stashTarget" class="history-editor" aria-label="暂存架文件差异"><pre class="patch history-patch">{{rawDetail||'此暂存记录没有可显示的文本差异。'}}</pre></section>
+        <section v-else-if="compareBusy||compareReceipt||compareFailure" class="history-editor" aria-label="双版本比较结果"><p v-if="compareBusy" role="status">正在读取双版本差异…</p><p v-else-if="compareFailure" role="alert">比较读取失败：{{compareFailure}}</p><template v-else-if="compareReceipt"><p class="hint">版本 A {{compareReceipt.before.slice(0,12)}} → 版本 B {{compareReceipt.after.slice(0,12)}} · {{compareFilePath||'所有变更文件'}}</p><pre class="patch history-patch">{{comparePatch||(compareFilePath?'此文件无可显示文本补丁；请核对上方状态与路径。':'两个版本没有可显示的补丁。')}}</pre></template></section>
         <p v-else-if="!logSelection" class="history-empty">从中间历史选择提交，或从左侧选择工作区文件。</p>
         <p v-else-if="!commitFilePath" class="history-empty">正在读取提交的变更文件，或该提交没有文本文件。</p>
         <section v-else class="history-editor" aria-label="历史文件编辑区">
@@ -940,10 +1003,10 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
       <section class="history-bottom" :class="{'rebased-history':rebasedLayout}" aria-label="分支和提交历史">
         <aside v-if="rebasedLayout" v-show="gitFilesOpen" id="git-file-pane" class="rebased-commit-panel" aria-label="提交与暂存架">
           <div class="rebased-panel-tabs"><button :aria-pressed="!rebasedShelf" @click="rebasedShelf=false">Commit</button><button :aria-pressed="rebasedShelf" @click="openRebasedShelf">Stash 整仓</button></div>
-          <div class="rebased-commit-tools"><button title="刷新工作区" aria-label="刷新工作区" @click="refresh">⟳</button><button title="丢弃选中改动（需预览确认）" aria-label="丢弃选中改动" :disabled="blocked||preview||!selected.length" @click="prepare('discard')">↶</button><button title="移动选中改动到暂存区或工作区" aria-label="移动选中改动" :disabled="blocked||preview||!selected.length" @click="prepare(selectedUnstaged.length?'stage':'unstage')">⇄</button><button title="整仓 Stash（包含未跟踪文件，不局限于已勾选文件；需预览确认）" aria-label="整仓 Stash" :disabled="blocked||preview" @click="prepare('stash_save')">⇥</button><button title="查看选中文件差异" aria-label="查看选中文件差异" :disabled="blocked||!selected.length" @click="openRebasedWorktreeFile((info.files||[]).find((entry:any)=>entry.path===selected[0]))">◉</button><button title="选中已打开文件" aria-label="选中已打开文件" :disabled="!rebasedWorktreePath" @click="rebasedWorktreePath&&!selected.includes(rebasedWorktreePath)&&selected.push(rebasedWorktreePath)">⌖</button><button title="展开全部" aria-label="展开全部" @click="rebasedChangesExpanded=true;rebasedUnversionedExpanded=true">⊞</button><button title="折叠全部" aria-label="折叠全部" @click="rebasedChangesExpanded=false;rebasedUnversionedExpanded=false">⊟</button></div>
+          <div class="rebased-commit-tools"><button title="刷新工作区" aria-label="刷新工作区" @click="refresh">⟳</button><button title="丢弃选中改动（需预览确认）" aria-label="丢弃选中改动" :disabled="blocked||preview||!selected.length" @click="prepare('discard')">↶</button><button title="移动选中改动到暂存区或工作区" aria-label="移动选中改动" :disabled="blocked||preview||!selected.length" @click="prepare(selectedUnstaged.length?'stage':'unstage')">⇄</button><button title="整仓 Stash（包含未跟踪文件，不局限于已勾选文件；需预览确认）" aria-label="整仓 Stash" :disabled="blocked||preview" @click="prepare('stash_save')">⇥</button><button title="查看选中文件差异" aria-label="查看选中文件差异" :disabled="blocked||!selected.length" @click="openRebasedWorktreeFile((info.files||[]).find((entry:any)=>entry.path===selected[0]))">◉</button><button title="定位已打开文件（不改变提交勾选）" aria-label="定位已打开文件" :disabled="!rebasedWorktreePath" @click="locateOpenWorktree">⌖</button><button title="展开全部" aria-label="展开全部" @click="rebasedChangesExpanded=true;rebasedUnversionedExpanded=true">⊞</button><button title="折叠全部" aria-label="折叠全部" @click="rebasedChangesExpanded=false;rebasedUnversionedExpanded=false">⊟</button></div>
           <p class="hint">Stash 保存整个仓库（含未跟踪文件），不局限于已勾选文件。</p><div v-if="!rebasedShelf" class="rebased-changes">
-            <details :open="rebasedChangesExpanded" @toggle="rebasedChangesExpanded=($event.target as HTMLDetailsElement).open"><summary>Changes <small>{{rebasedChanges.length}} files</small></summary><div v-for="entry in rebasedChanges" :key="entry.path" class="rebased-file-row"><input type="checkbox" :checked="selected.includes(entry.path)" :disabled="blocked" :aria-label="`选择 ${entry.path}`" @change="toggle(entry.path)"/><button :class="{active:rebasedWorktreePath===entry.path}" :title="entry.path" @click="openRebasedWorktreeFile(entry)">{{entry.path}}</button></div></details>
-            <details :open="rebasedUnversionedExpanded" @toggle="rebasedUnversionedExpanded=($event.target as HTMLDetailsElement).open"><summary>Unversioned Files <small>{{rebasedUnversioned.length}} files</small></summary><div v-for="entry in rebasedUnversioned" :key="entry.path" class="rebased-file-row"><input type="checkbox" :checked="selected.includes(entry.path)" :disabled="blocked" :aria-label="`选择 ${entry.path}`" @change="toggle(entry.path)"/><button :class="{active:rebasedWorktreePath===entry.path}" :title="entry.path" @click="openRebasedWorktreeFile(entry)">{{entry.path}}</button></div></details>
+            <details :open="rebasedChangesExpanded" @toggle="rebasedChangesExpanded=($event.target as HTMLDetailsElement).open"><summary>Changes <small>{{rebasedChanges.length}} files</small></summary><div v-for="entry in rebasedChanges" :key="entry.path" class="rebased-file-row"><input type="checkbox" :checked="selected.includes(entry.path)" :disabled="blocked" :aria-label="`选择 ${entry.path}`" @change="toggle(entry.path)"/><button :data-worktree-file="entry.path" :class="{active:rebasedWorktreePath===entry.path}" :title="entry.path" @click="openRebasedWorktreeFile(entry)">{{entry.path}}</button></div></details>
+            <details :open="rebasedUnversionedExpanded" @toggle="rebasedUnversionedExpanded=($event.target as HTMLDetailsElement).open"><summary>Unversioned Files <small>{{rebasedUnversioned.length}} files</small></summary><div v-for="entry in rebasedUnversioned" :key="entry.path" class="rebased-file-row"><input type="checkbox" :checked="selected.includes(entry.path)" :disabled="blocked" :aria-label="`选择 ${entry.path}`" @change="toggle(entry.path)"/><button :data-worktree-file="entry.path" :class="{active:rebasedWorktreePath===entry.path}" :title="entry.path" @click="openRebasedWorktreeFile(entry)">{{entry.path}}</button></div></details>
           </div>
           <div v-else class="rebased-changes"><strong>Stash 整仓 · {{stashes.length}}</strong><button v-for="item in stashes" :key="item[0]" @click="inspectStash(item[0])">{{item[0]}} · {{item[2]}}</button><p v-if="!stashes.length">没有保存的暂存记录。</p><div class="toolbar"><button :disabled="blocked||preview||!stashTarget" @click="prepare('stash_apply',{target:stashTarget})">恢复选中暂存</button><button :disabled="blocked||preview" @click="prepare('stash_save')">整仓 Stash（含未跟踪文件）</button></div></div>
           <div v-if="!rebasedShelf" class="rebased-commit-form"><div><button :disabled="blocked||preview||!selected.length" @click="prepare('stage')">Stage selected files</button><button :disabled="blocked||preview||!selected.length" @click="prepare('unstage')">Unstage</button></div><label class="rebased-amend"><input v-model="rebasedAmend" type="checkbox" :disabled="blocked||preview"/> Amend last commit</label><textarea v-model="message" maxlength="2048" placeholder="Commit message" aria-label="提交说明"/><div><button :disabled="blocked||preview||!selectedStaged.length||selectedUnstaged.length||!message.trim()" @click="prepare(rebasedAmend?'amend':'commit')">{{rebasedAmend?'Amend':'Commit'}}</button><button :disabled="blocked||preview||!selectedStaged.length||selectedUnstaged.length||!message.trim()" @click="prepareCommitAndPush(rebasedAmend?'amend':'commit')">{{rebasedAmend?'Amend and Push…':'Commit and Push…'}}</button></div></div>
@@ -957,10 +1020,10 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
           <p class="hint">远程引用来自本机；Fetch 后刷新。</p><input v-model="branchTarget" placeholder="目标分支" aria-label="目标分支"/><input v-model="tagTarget" placeholder="标签名（提交右键创建）" aria-label="标签名"/><label class="reset-mode">Reset 模式<select v-model="resetMode" aria-label="Reset 模式"><option value="soft">soft（保留暂存）</option><option value="mixed">mixed（重置暂存）</option><option value="hard">hard（丢弃工作区）</option></select></label><button :disabled="blocked||!branchTarget" @click="compare">与 HEAD 比较</button><div class="toolbar"><button v-for="op in ['branch_create','checkout','branch_delete','merge','rebase']" :key="op" :disabled="blocked||preview||!canRunBranchAction(op)" :title="op==='checkout'&&!canCheckoutBranch(branchTarget.trim())?'只能切换到其他本地分支':op==='branch_delete'&&!canDeleteBranch(branchTarget.trim())?'仅允许删除非当前、非保护的本地分支':''" @click="prepare(op)">{{labels[op]}}</button></div>
         </aside>
           <main class="history-log" aria-label="分支提交历史">
-          <div class="rebased-log-tabs" role="tablist" aria-label="历史编辑区"><button role="tab" aria-selected="true">⑂ Log: {{revision||'HEAD'}}</button><span class="grow"/><button class="rebased-log-menu" aria-label="历史选项" @click="settingsOpen=!settingsOpen">⋮</button></div>
+          <div class="rebased-log-tabs" role="tablist" aria-label="历史编辑区"><button role="tab" aria-selected="true">⑂ Log: {{revision||(fileHistoryContext?'HEAD':'全部分支')}}</button><span class="grow"/><button class="rebased-log-menu" aria-label="历史选项" @click="settingsOpen=!settingsOpen">⋮</button></div>
           <form class="filters rebased-history-filters" @submit.prevent="loadLog(0)">
             <input ref="historySearchInput" v-model="search" placeholder="说明 / hash:短哈希 / 完整哈希" aria-label="提交说明或精确哈希"/>
-            <div class="history-branch-filter"><button type="button" :aria-expanded="historyBranchFilterOpen" @click="historyBranchFilterOpen=!historyBranchFilterOpen">Branch: {{revision||'HEAD'}} {{revision?'×':'⌄'}}</button><div v-if="historyBranchFilterOpen" class="history-filter-menu"><button type="button" @click="selectBranchFromTree('')">HEAD / 全部分支</button><button v-for="name in [...localRefs,...remoteRefs]" :key="name" type="button" :aria-pressed="revision===name" :title="isLocalBranch(name)?'点击筛选历史；右键打开分支操作':'远程引用只读；点击筛选历史'" @click="selectBranchFromTree(name)" @contextmenu="openBranchActionMenu($event,name)">{{name}}{{name===info.branch?' · HEAD':''}}</button><div class="history-branch-actions"><input v-model="branchTarget" placeholder="目标分支" aria-label="分支操作目标"/><button type="button" :disabled="blocked||preview||!branchTarget.trim()" @click="prepare('branch_create')">新建</button><button type="button" :disabled="blocked||preview||!canCheckoutBranch(branchTarget.trim())" @click="prepare('checkout')">切换</button><button type="button" :disabled="blocked||preview||!branchTarget.trim()" @click="prepare('merge')">Merge</button><button type="button" :disabled="blocked||preview||!branchTarget.trim()" @click="prepare('rebase')">Rebase</button><button type="button" :disabled="blocked||preview||!canDeleteBranch(branchTarget.trim())" @click="prepare('branch_delete')">删除已合并分支</button></div></div></div>
+            <div class="history-branch-filter"><button type="button" :aria-expanded="historyBranchFilterOpen" @click="historyBranchFilterOpen=!historyBranchFilterOpen">Branch: {{revision||(fileHistoryContext?'HEAD':'全部分支')}} {{revision?'×':'⌄'}}</button><div v-if="historyBranchFilterOpen" class="history-filter-menu"><button type="button" @click="selectBranchFromTree('')">{{fileHistoryContext?'HEAD（文件历史起点）':'全部分支'}}</button><button v-for="name in [...localRefs,...remoteRefs]" :key="name" type="button" :aria-pressed="revision===name" :title="isLocalBranch(name)?'点击筛选历史；右键打开分支操作':'远程引用只读；点击筛选历史'" @click="selectBranchFromTree(name)" @contextmenu="openBranchActionMenu($event,name)">{{name}}{{name===info.branch?' · HEAD':''}}</button><div class="history-branch-actions"><input v-model="branchTarget" placeholder="目标分支" aria-label="分支操作目标"/><button type="button" :disabled="blocked||preview||!branchTarget.trim()" @click="prepare('branch_create')">新建</button><button type="button" :disabled="blocked||preview||!canCheckoutBranch(branchTarget.trim())" @click="prepare('checkout')">切换</button><button type="button" :disabled="blocked||preview||!branchTarget.trim()" @click="prepare('merge')">Merge</button><button type="button" :disabled="blocked||preview||!branchTarget.trim()" @click="prepare('rebase')">Rebase</button><button type="button" :disabled="blocked||preview||!canDeleteBranch(branchTarget.trim())" @click="prepare('branch_delete')">删除已合并分支</button></div></div></div>
             <input v-model="author" list="git-history-authors" placeholder="全历史作者（包含）" aria-label="筛选全历史作者"/><datalist id="git-history-authors"><option v-for="name in historyAuthors" :key="name" :value="name"/></datalist>
             <label>提交日期 UTC <input type="date" v-model="dateFilter" aria-label="全历史提交日期 UTC" @change="loadLog(0)"/></label>
             <input v-model="pathFilter" :disabled="blocked||Boolean(fileHistoryContext)" :title="fileHistoryContext?'文件历史路径已锁定':''" placeholder="Paths…" aria-label="按路径筛选历史"/>
@@ -968,7 +1031,7 @@ watch(()=>source.value?sourceIdentity(source.value):'',()=>{resetSourceContext()
           </form>
           <p class="hint">作者与提交日期在原生历史查询中先筛选再分页。精确哈希定位当前授权仓库，需清除其他筛选；以 text: 开头强制按说明搜索。</p>
           <section class="toolbar git-comparison-pins" aria-label="跨页比较端点"><span>A: {{comparisonPins[0]?.slice(0,12)||'未选'}}</span><span>B: {{comparisonPins[1]?.slice(0,12)||'未选'}}</span><button type="button" :disabled="blocked||!logSelection" @click="pinComparison(0,logSelection)">当前为 A</button><button type="button" :disabled="blocked||!logSelection" @click="pinComparison(1,logSelection)">当前为 B</button><button type="button" :disabled="blocked||!comparisonPins[0]||!comparisonPins[1]||comparisonPins[0]===comparisonPins[1]" @click="comparePinnedCommits">比较固定端点</button><button type="button" @click="clearComparisonPins">清除端点</button><button type="button" @click="resetHistorySizes">恢复布局尺寸</button></section>
-          <p v-if="fileHistoryContext" class="history-context"><strong>文件历史</strong> · {{fileHistoryContext}} <button @click="returnToRepositoryHistory">返回仓库 Log</button></p><p v-else>历史：{{revision||'全部分支'}}<span v-if="selectedCommitOids.length" class="selection-count"> · 已选 {{selectedCommitOids.length}} 条</span></p><section v-if="compareFiles.length" class="compare-file-list" aria-label="比较变更文件"><strong>比较变更文件（{{compareFiles.length}}）</strong><button v-for="item in compareFiles" :key="item.status+item.path" class="compare-file" :class="{active:compareFilePath===item.path}" @click="loadComparison(item.path)"><b>{{item.status}}</b> {{item.path}}</button></section>
+          <p v-if="fileHistoryContext" class="history-context"><strong>文件历史 · 跟踪改名</strong> · {{fileHistoryContext}} · 起点 {{revision||'HEAD'}} <button @click="returnToRepositoryHistory">返回仓库 Log</button></p><p v-else>历史：{{revision||'全部分支'}}<span v-if="selectedCommitOids.length" class="selection-count"> · 已选 {{selectedCommitOids.length}} 条</span></p><section v-if="compareFiles.length" class="compare-file-list" aria-label="比较变更文件"><strong>比较变更文件（{{compareFiles.length}}）</strong><button v-for="item in compareFiles" :key="item.status+item.path" class="compare-file" :class="{active:compareFilePath===item.path}" @click="loadComparison(item.path)"><b>{{item.status}}</b> <span v-if="item.previous_path">{{item.previous_path}} → </span>{{item.path}}</button></section>
           <button v-for="commit in visibleCommits" :key="commit.oid" class="commit rebased-commit-row" :data-commit-oid="commit.oid" :class="{active:logSelection===commit.oid,selected: selectedCommitOids.includes(commit.oid)}" :aria-selected="selectedCommitOids.includes(commit.oid)" aria-haspopup="menu" :aria-expanded="commitActionMenu?.commit?.oid===commit.oid" @click="handleCommitSelection($event,commit,graphIndex(commit.oid))" @contextmenu="openCommitActionMenu($event,commit)"><svg viewBox="0 0 150 32" aria-hidden="true"><line v-for="lane in graph[graphIndex(commit.oid)]?.through||[]" :key="lane" :x1="10+lane*14" y1="0" :x2="10+lane*14" y2="32" stroke="currentColor"/><line v-for="(lane,i) in graph[graphIndex(commit.oid)]?.parentLanes||[]" :key="'p'+i" :x1="10+(graph[graphIndex(commit.oid)]?.lane||0)*14" y1="16" :x2="10+lane*14" y2="32" stroke="currentColor"/><circle :cx="10+(graph[graphIndex(commit.oid)]?.lane||0)*14" cy="16" r="4" fill="currentColor"/></svg><span class="commit-subject"><code class="commit-sha">{{commit.oid.slice(0,9)}}</code> {{commit.summary}}<template v-if="commit.refs?.length"> <em v-for="ref in commit.refs" :key="ref" class="ref-badge">{{ref}}</em></template></span><span class="commit-author">{{commit.author}}</span><time class="commit-time" :title="'作者时间：'+new Date(commit.time*1000).toLocaleString()">{{new Date((commit.committer_time??commit.time)*1000).toISOString().slice(0,16).replace('T',' ')}} UTC</time></button>
           <p v-if="exactHashResult&&!loading" role="status">已精确定位提交对象。</p><p v-if="!commits.length&&!loading&&!error">没有符合条件的提交。</p><div class="toolbar"><button :disabled="blocked||exactHashResult||offset===0" @click="loadLog(Math.max(0,offset-50))">上一页</button><span>{{Math.floor(offset/50)+1}}</span><button :disabled="blocked||!hasMore" @click="loadLog(offset+50)">下一页</button><button :disabled="blocked||selectedCommitOids.length!==2" @click="compareSelectedCommits">比较选中提交</button><button :disabled="blocked||preview||!logSelection" @click="prepare('cherry_pick',{target:logSelection})">挑选选中提交</button></div>
         </main>
