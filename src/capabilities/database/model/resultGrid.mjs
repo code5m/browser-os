@@ -112,6 +112,24 @@ export const rovingCells={
   updated(root){const state=gridBindings.get(root);if(state)syncRovingCells(root,state);},
   beforeUnmount(root){const state=gridBindings.get(root);if(state)root.removeEventListener('focusin',state.listener);gridBindings.delete(root);}
 };
+// Only retain UI metadata for an exact result object. A replacement native
+// result (even with the same SQL) cannot inherit selections from old rows.
+const resultViews=new WeakMap();
+export function rememberResultView(owner,result,state){
+  if(typeof owner==='string'&&owner&&result&&typeof result==='object')resultViews.set(result,{owner,state});
+}
+export function readResultView(owner,result){
+  const saved=result&&typeof result==='object'?resultViews.get(result):null;
+  return saved?.owner===owner?saved.state:null;
+}
+export function restoreGridTabStop(root,key){
+  const state=gridBindings.get(root);
+  if(!state||!key)return false;
+  const cell=Array.from(root.querySelectorAll('[data-db-cell]')).find(item=>item.dataset.cellKey===key);
+  if(!cell)return false;
+  syncRovingCells(root,state,cell);
+  return true;
+}
 /** Keep a wide result page within a bounded rendered cell budget; no query or export changes. */
 export function boundedGridPageSize(requested,columns,budget=4096) {
   const size=Number.isInteger(requested)&&requested>0?requested:50;
