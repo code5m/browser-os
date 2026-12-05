@@ -57,6 +57,11 @@ fn task_target_params(
             }
             Ok(snippet.params)
         }
+        TaskKind::Agent => {
+            crate::framework::ai::scheduled_agent_exists(app,target_id)?;
+            Ok(vec![ScriptParam{name:"prompt".into(),label:"任务指令（不含敏感信息）".into(),
+                param_type:crate::domain::ParamType::String,required:true,default:None,options:vec![],raw:false,secret:false}])
+        }
     }
 }
 
@@ -70,6 +75,7 @@ pub struct TaskListView {
     history_error: Option<&'static str>,
     active_runs: Vec<crate::scheduler::ActiveTaskRun>,
     reconciled_runs: Vec<crate::tasks::TaskAdmission>,
+    agent_targets: Option<Vec<crate::framework::ai::ScheduledAgentTarget>>,
 }
 
 fn task_history_view(mut rows: Vec<TaskRunRecord>) -> Vec<TaskRunRecord> {
@@ -127,6 +133,7 @@ pub fn task_list(app: AppHandle, webview: Webview) -> Result<TaskListView, Strin
         history_error,
         active_runs: crate::scheduler::active_task_runs(&app)?,
         reconciled_runs: crate::tasks::task_admission_reviews(&crate::tasks::task_admissions_file(&app))?,
+        agent_targets: crate::framework::ai::scheduled_agent_targets(&app).ok(),
     })
 }
 
@@ -227,8 +234,13 @@ pub fn task_update(app: AppHandle, webview: Webview, task: TaskDef) -> Result<Ta
         .ok_or_else(|| crate::tasks::TASK_NOT_FOUND.to_string())?;
     // A10 R-4：参数校验在**更新期同样复跑** —— 防止脚本事后把参数改标 secret，
     // 而既有任务仍持有明文值。
-    let meta = task_target_params(&app, task.kind, &task.target_id)?;
-    crate::tasks::validate_params(&meta, &task.params).map_err(|e| e.code().to_string())?;
+    // A changed/deleted Agent must still be pausable without reauthorizing it.
+    let unchanged_pause=task.kind==TaskKind::Agent&&!task.enabled&&list[index].kind==task.kind&&
+        list[index].target_id==task.target_id&&list[index].params==task.params;
+    if !unchanged_pause{
+        let meta = task_target_params(&app, task.kind, &task.target_id)?;
+        crate::tasks::validate_params(&meta, &task.params).map_err(|e| e.code().to_string())?;
+    }
     crate::tasks::validate_task(&task).map_err(|e| e.code().to_string())?;
 
     // The scheduler owns both time fields. Never let an old edit draft

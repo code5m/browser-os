@@ -369,6 +369,15 @@ pub fn validate_task(task: &TaskDef) -> Result<(), TaskError> {
     if task.retry.max_delay_secs > crate::domain::SCHED_MAX_DELAY_SECS {
         return Err(err(TASK_PARAM_INVALID));
     }
+    // Agent provider failures may have remote cost. Do not automatically
+    // replay a text request or persist credential-shaped task prompts.
+    if task.kind == crate::domain::TaskKind::Agent &&
+        (task.retry.max_attempts != 1 || task.params.len() != 1 ||
+        !task.params.get("prompt").is_some_and(|v| !v.trim().is_empty() && v.len() <= 4096 &&
+            !crate::security_policy::contains_credential_leak(v)) ||
+        !crate::framework::ai::scheduled_agent_id_valid(&task.target_id)) {
+        return Err(err(TASK_PARAM_INVALID));
+    }
     // R-6
     if task.params.len() > TASK_MAX_PARAMS {
         return Err(err(TASK_PARAM_INVALID));

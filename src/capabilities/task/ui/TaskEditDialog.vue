@@ -69,6 +69,7 @@ function onKindChange() {
   // 换类型后原目标 id 对新类型无意义，必须清空，避免提交一个类型不匹配的目标。
   tasks.draft.target_id = "";
   tasks.draft.params = {};
+  if(tasks.draft.kind==="agent")tasks.draft.retry_max_attempts=1;
 }
 
 function onTargetChange() {
@@ -94,6 +95,7 @@ function onTargetChange() {
           <select v-model="tasks.draft.kind" @change="onKindChange">
             <option value="script">脚本</option>
             <option value="command">命令片段</option>
+            <option value="agent">Agent（只读文本）</option>
           </select>
         </label>
         <label class="field grow">
@@ -108,12 +110,14 @@ function onTargetChange() {
         </label>
       </div>
 
+      <p v-if="tasks.draft.kind==='agent'" class="hint">仅可选择已安装且不具备工具权限的文本 Agent；执行会使用当前已核对的默认模型，可能产生费用。指令保存在本机任务定义中，不填写密码、令牌或隐私资料。Agent 或模型配置变更后需重新选择目标；禁止自动重试。</p>
       <div v-if="selectedTarget && selectedTarget.params.length > 0" class="params">
         <div class="params-title">参数值（敏感参数不接受保存）</div>
         <label v-for="p in selectedTarget.params" :key="p.name" class="field inline">
           <span>{{ p.label || p.name }}{{ p.required ? " *" : "" }}</span>
+          <textarea v-if="tasks.draft.kind==='agent' && p.name==='prompt'" v-model="tasks.draft.params[p.name]" rows="4" maxlength="4096" placeholder="输入每次定时发送给 Agent 的指令"/>
           <input
-            v-if="!p.secret"
+            v-else-if="!p.secret"
             v-model="tasks.draft.params[p.name]"
             :placeholder="p.default ?? ''"
           />

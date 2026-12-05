@@ -1355,6 +1355,8 @@ pub enum TaskTrigger {
 pub enum TaskKind {
     Script,
     Command,
+    /// Installed, explicitly selected text-only Agent; no tool grants.
+    Agent,
 }
 
 impl TaskKind {
@@ -1363,6 +1365,7 @@ impl TaskKind {
         match self {
             TaskKind::Script => "script",
             TaskKind::Command => "command",
+            TaskKind::Agent => "agent",
         }
     }
 }

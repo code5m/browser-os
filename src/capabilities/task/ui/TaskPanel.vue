@@ -289,6 +289,8 @@ const selectedTargetRuns = computed(() =>
           <span class="muted">{{tasks.tasks.find(t=>t.id===r.task_id)?.name || "已删除或未知任务"}} · 第 {{ r.attempt }} 次 · {{ formatRelative(r.started_at, now) }} · 退出码 {{r.exit_code ?? "—"}}</span>
           <span class="muted">开始 {{absoluteTime(r.started_at)}}<template v-if="r.finished_at"> · 结束 {{absoluteTime(r.finished_at)}}</template></span>
           <span v-if="r.error_code" class="muted">｜ {{ ["reentrant","target_busy","global_limit"].includes(r.error_code) ? skipReasonLabel(r.error_code) : taskRunReason(r.error_code) }}</span>
+          <button v-if="tasks.isPersistedRun(r.run_id)&&tasks.tasks.some(t=>t.id===r.task_id&&t.kind==='agent')" :disabled="tasks.loading" @click="tasks.readAgentResult(r.run_id)">查看 Agent 回执</button>
+          <section v-if="tasks.agentResult?.runId===r.run_id" class="result-output"><button @click="tasks.closeAgentResult()">关闭结果</button><p role="status">{{tasks.agentResult.message}}</p><pre v-if="tasks.agentResult.content" style="max-height:240px;overflow:auto;white-space:pre-wrap">{{tasks.agentResult.content}}</pre></section>
           <details v-if="tasks.selectedTaskId && tasks.isPersistedRun(r.run_id) && matchedOutput(r.run_id)?.output_tail" class="result-output">
             <summary>查看关联执行输出</summary><pre>{{matchedOutput(r.run_id)?.output_tail.slice(-4096)}}</pre><p class="muted">仅显示关联记录的最后 4096 个字符；可能已截断。</p>
           </details>

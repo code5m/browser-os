@@ -559,7 +559,7 @@ export interface TermMessage {
 // 与后端 domain.rs 的 TaskDef / TaskRunRecord 一一对应（serde rename_all = "snake_case"）。
 // 契约源：`logs/checkpoints/A6-M4-5-scheduler-contract-20260905-2330.md` §3.1 / §6。
 // 命令名沿用 A1 展开卡已冻结的 5 条（task_list/add/update/remove/run_now），本文件不改名。
-export type TaskKind = "script" | "command";
+export type TaskKind = "script" | "command" | "agent";
 
 export type MissedRunPolicy = "skip" | "run_once" | "catch_up";
 

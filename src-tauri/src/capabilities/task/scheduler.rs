@@ -248,11 +248,27 @@ fn retry_eligible(origin: &RetryOrigin, task: &TaskDef, slot: DateTime<Utc>,
         && retry_within_budget(slot, now, SCHED_RETRY_TOTAL_BUDGET_SECS)
 }
 
+// One scheduler owns both existing process supervisors and read-only
+// Agent text receipts. No second timer or autonomous tool runtime.
+#[derive(Debug)]
+struct AgentFlight {
+    run_id:String,
+    state:Mutex<RunSnapshot>,
+    cancel:AtomicBool,
+    returned_unknown:AtomicBool,
+}
+#[derive(Debug)]
+enum TaskSupervisor { Script(StartedRun), Agent(Arc<AgentFlight>) }
+impl TaskSupervisor {
+    fn run_id(&self)->&str {match self{Self::Script(run)=>run.run_id(),Self::Agent(run)=>&run.run_id}}
+    fn snapshot(&self)->RunSnapshot{match self{Self::Script(run)=>run.snapshot(),Self::Agent(run)=>run.state.lock().unwrap_or_else(|p|p.into_inner()).clone()}}
+    fn unknown(&self)->bool{matches!(self,Self::Agent(run) if run.returned_unknown.load(Ordering::Acquire))}
+}
 /// 某个任务的在飞运行（同任务不并发的判据）。
 #[derive(Debug, Clone)]
 struct InFlight {
     run_id: String,
-    supervisor: Arc<StartedRun>,
+    supervisor: Arc<TaskSupervisor>,
     origin: RetryOrigin,
     scheduled_at: DateTime<Utc>,
     attempt: u32,
@@ -582,6 +598,17 @@ fn recover_admissions(app: &AppHandle) -> Result<Vec<tasks::TaskAdmission>,Strin
             continue;
         }
         if !recorded.is_empty(){continue;}
+        if crate::framework::ai::scheduled_agent_id_valid(&row.target_id) {
+            let Some(run)=row.run_id.strip_prefix("run-").and_then(|v|uuid::Uuid::parse_str(v).ok()) else{continue;};
+            if let Ok(Some((status,started_at,finished_at)))=crate::framework::ai::scheduled_agent_receipt(app,&row.target_id,run){
+                let record=TaskRunRecord{task_id:row.task_id.clone(),run_id:row.run_id.clone(),
+                    trigger:row.trigger,scheduled_at:row.scheduled_at,attempt:row.attempt,started_at,
+                    finished_at:Some(finished_at),status,exit_code:None,error_code:if status==RunStatus::Succeeded{None}else{Some("TASK_AGENT_RUN_ERROR".into())}};
+                tasks::append_task_run(&tasks::task_runs_file(app),&record)?;
+                tasks::retire_task_admission(&path,&row.task_id,&row.run_id)?;
+            }
+            continue;
+        }
         let mut matches=script_history.iter().filter(|record|record.run_id==row.run_id);
         let Some(receipt)=matches.next() else {continue;};
         if matches.next().is_some() || receipt.script_id!=row.target_id || !receipt.status.is_terminal()
@@ -621,7 +648,7 @@ fn reserve_scheduled_slot(task: &mut TaskDef, slot: DateTime<Utc>, now: DateTime
 
 fn mark_in_flight(
     task: &TaskDef,
-    supervisor: StartedRun,
+    supervisor: TaskSupervisor,
     scheduled_at: DateTime<Utc>,
     attempt: u32,
     trigger: TaskRunTrigger,
@@ -643,6 +670,10 @@ fn mark_in_flight(
 
 fn retain_terminal_receipts(_app: &AppHandle, now: DateTime<Utc>) {
     let mut guard = in_flight().lock().unwrap_or_else(|p| p.into_inner());
+    // Returned without a verifiable terminal receipt: release only the
+    // finished worker reference, NOT the durable admission. The next
+    // snapshot exposes it as unknown; explicit reconciliation is required.
+    guard.retain(|_,flight|!flight.supervisor.unknown());
     for (task_id, flight) in guard.iter_mut() {
         if flight.receipt.is_some() { continue; }
         // Only the exact supervisor can establish a terminal result.
@@ -798,6 +829,52 @@ fn fire(
         if stop_requested(app){return Err(RunError::AdmissionRejected("TASK_STOPPING".into()));}
         tasks::admit_task_run(&admission_path,admission.clone()).map_err(RunError::AdmissionRejected)
     };
+    if task.kind==crate::domain::TaskKind::Agent {
+        if tasks::validate_task(task).is_err(){return FireOutcome::Reject("TASK_AGENT_INPUT_DENIED");}
+        if in_flight().lock().unwrap_or_else(|p|p.into_inner()).values()
+            .filter(|flight|matches!(flight.supervisor.as_ref(),TaskSupervisor::Agent(_))).count()>=2 {
+            return FireOutcome::Skipped(tasks::SKIP_GLOBAL_LIMIT);
+        }
+        let Some(prompt)=task.params.get("prompt") else{return FireOutcome::Reject("TASK_AGENT_INPUT_DENIED");};
+        let prepared=match crate::framework::ai::prepare_scheduled_agent(app,&task.target_id,prompt){
+            Ok(value)=>value,Err(_)=>return FireOutcome::Reject("TASK_AGENT_REVIEW_REQUIRED"),
+        };
+        if before_spawn().is_err(){return FireOutcome::Skipped("TASK_ADMISSION_REJECTED");}
+        let run_id=admission.run_id.clone();
+        let target_id=task.target_id.clone();
+        let run=Arc::new(AgentFlight{run_id:run_id.clone(),cancel:AtomicBool::new(false),
+            returned_unknown:AtomicBool::new(false),state:Mutex::new(RunSnapshot{
+                run_id:run_id.clone(),script_id:target_id.clone(),status:RunStatus::Running,
+                started_at:SystemClock.now_utc(),finished_at:None,exit_code:None,error:None,
+                output_tail:String::new(),truncated:false,output_seq:0})});
+        let worker=Arc::clone(&run);
+        let host=app.clone();
+        let deadline=Duration::from_secs(if task.timeout_secs==0{60}else{task.timeout_secs} as u64);
+        let spawned=std::thread::Builder::new().name("scheduled-agent-text".into()).spawn(move||{
+            let start=Instant::now();
+            let cancelled=||worker.cancel.load(Ordering::Acquire)||stop_requested(&host)||start.elapsed()>=deadline;
+            // Existing ProductionExecution owns the provider lease and
+            // encrypted result; never persist prompt or answer in script history.
+            let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||prepared.execute(run_uuid,&cancelled)));
+            let receipt=crate::framework::ai::scheduled_agent_receipt(&host,&target_id,run_uuid);
+            match receipt {
+                Ok(Some((status,started_at,finished_at)))=>{
+                    let mut state=worker.state.lock().unwrap_or_else(|p|p.into_inner());
+                    state.started_at=started_at;state.finished_at=Some(finished_at);
+                    state.status=status;
+                    if status!=RunStatus::Succeeded{state.error=Some("TASK_AGENT_RUN_ERROR".into());}
+                }
+                _=>{
+                    let _=result;
+                    worker.returned_unknown.store(true,Ordering::Release);
+                }
+            }
+        });
+        if spawned.is_err(){return FireOutcome::Skipped("TASK_ADMISSION_UNRESOLVED");}
+        record_run_start(app,&task.id,&run_id,trigger.as_str());
+        mark_in_flight(task,TaskSupervisor::Agent(run),slot,attempt,trigger);
+        return FireOutcome::Started(run_id);
+    }
     let roots = crate::workspace::allowed_roots(app);
     let home = match app.path().home_dir() {
         Ok(h) => h,
@@ -878,6 +955,7 @@ fn fire(
                 before_spawn,
             )
         }
+        crate::domain::TaskKind::Agent => unreachable!("Agent uses the reviewed text owner above"),
     };
 
     match result {
@@ -886,7 +964,7 @@ fn fire(
             record_run_start(app, &task.id, &run_id, trigger.as_str());
             // 触发成功后**立即**登记在飞（含计划触发点与第几次尝试）：
             // 后续 slot 在下一轮按 reentrant 跳过，不排队、不消耗重试配额（F9）。
-            mark_in_flight(task, supervisor, slot, attempt, trigger);
+            mark_in_flight(task, TaskSupervisor::Script(supervisor), slot, attempt, trigger);
             FireOutcome::Started(run_id)
         }
         Err(e) => {
@@ -1045,7 +1123,7 @@ pub fn cancel_in_flight(app: &AppHandle, id: &str) -> usize {
         return 0;
     };
     let table = Arc::clone(&app.state::<AppState>().script_runs);
-    let ok = table.cancel(&run_id).is_ok();
+    let ok = cancel_agent_run(&run_id) || table.cancel(&run_id).is_ok();
     // Cancellation requests do not erase ownership. Reaping records the
     // eventual terminal outcome durably before retiring this in-flight entry.
     if ok {
@@ -1053,6 +1131,18 @@ pub fn cancel_in_flight(app: &AppHandle, id: &str) -> usize {
     } else {
         0
     }
+}
+
+/// Main-window cancellation bridge reuses the exact scheduler-owned Run ID.
+pub(crate) fn cancel_agent_run(run_id:&str)->bool{
+    let guard=in_flight().lock().unwrap_or_else(|p|p.into_inner());
+    for flight in guard.values().filter(|flight|flight.run_id==run_id){
+        if let TaskSupervisor::Agent(run)=flight.supervisor.as_ref(){
+            run.cancel.store(true,Ordering::Release);
+            return true;
+        }
+    }
+    false
 }
 
 // ----------------------------- 审计（契约 §7，低频动作级） -----------------------------

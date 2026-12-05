@@ -363,6 +363,9 @@ export function validateTaskDraft(draft: TaskDraft, ctx: TaskValidateContext): T
 
   // R-1 目标存在性（含类型匹配）
   const target = ctx.targets.find((t) => t.id === draft.target_id && t.kind === draft.kind);
+  if(draft.kind==="agent"&&(draft.retry_max_attempts!==1||byteLength(draft.params.prompt??"")>4096)){
+    push("params","TASK_PARAM_INVALID","Agent 指令最多 4096 UTF-8 字节；禁止自动重试，请设置为 1 次尝试。");
+  }
   if (!draft.target_id) {
     push("target_id", "TASK_TARGET_NOT_FOUND", "必须选择执行目标");
   } else if (!target) {
@@ -497,7 +500,7 @@ export function missedPolicyLabel(policy: MissedRunPolicy): string {
 }
 
 export function kindLabel(kind: TaskKind): string {
-  return kind === "script" ? "脚本" : "命令片段";
+  return kind === "agent" ? "Agent（只读文本）" : kind === "script" ? "脚本" : "命令片段";
 }
 
 export type NextRunState =

@@ -1008,6 +1008,36 @@ impl ProductionExecution {
         }
     }
 
+    /// Scheduler reconciliation consumes only authenticated exact-run
+    /// terminal metadata. It never reads or duplicates model output.
+    pub(crate) fn scheduled_text_receipt(storage:&Path,target:&str,id:Uuid)
+        ->Result<Option<(crate::domain::RunStatus,chrono::DateTime<chrono::Utc>,chrono::DateTime<chrono::Utc>)>,String>{
+        #[cfg(any(target_os="linux",target_os="windows"))]
+        {
+            let owner=DurableRun::lookup(storage,id)?;
+            let record=owner.read_record()?.ok_or("AGENT_RUN_NOT_FOUND")?;
+            if Self::text_kind(&record)?!="legacy_agent"||record.task.session_id!=id||
+                record.text.as_ref().and_then(|text|text.input["scheduled_target_id"].as_str())!=Some(target){
+                return Err("AGENT_RUN_SCOPE_MISMATCH".into());
+            }
+            let record=owner.recover_record(record)?;
+            use crate::domain::RunStatus;
+            let status=match (record.phase.as_str(),record.task.status){
+                ("completed",TaskStatus::Completed)=>RunStatus::Succeeded,
+                ("failed",TaskStatus::Failed)=>RunStatus::Failed,
+                ("cancelled",TaskStatus::Cancelled)=>RunStatus::Cancelled,
+                _=>return Ok(None),
+            };
+            let start=chrono::DateTime::from_timestamp_millis(i64::try_from(record.created_at_ms).map_err(|_|"AGENT_RUN_RECEIPT_INVALID")?)
+                .ok_or("AGENT_RUN_RECEIPT_INVALID")?;
+            let finish=chrono::DateTime::from_timestamp_millis(i64::try_from(record.updated_at_ms).map_err(|_|"AGENT_RUN_RECEIPT_INVALID")?)
+                .filter(|end|*end>=start).ok_or("AGENT_RUN_RECEIPT_INVALID")?;
+            Ok(Some((status,start,finish)))
+        }
+        #[cfg(not(any(target_os="linux",target_os="windows")))]
+        {let _=(storage,target,id);Err("AGENT_PRIVATE_STORAGE_UNAVAILABLE".into())}
+    }
+
     pub(crate) fn read_text_run(storage: &Path, id: Uuid) -> Result<serde_json::Value, String> {
         #[cfg(any(target_os = "linux", target_os = "windows"))]
         {

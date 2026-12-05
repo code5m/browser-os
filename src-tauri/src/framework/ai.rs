@@ -2005,6 +2005,88 @@ fn install_legacy_agent(
     Ok(json!({"installed":true,"id":definition.id,"version":definition.version,"changed":true}))
 }
 
+// The scheduler reuses this existing native text provider and the
+// authenticated ProductionExecution checkpoint owner. No tool or shell rights
+// are inferred from an installed Agent or from its prompt.
+#[derive(Clone, serde::Serialize)]
+pub(crate) struct ScheduledAgentTarget {
+    pub id: String,
+    pub name: String,
+}
+fn scheduled_agent_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(app.path().app_data_dir().map_err(|_|"AI_CONFIG_PATH")?.join("mvp-browser-os/ai-profiles.json"))
+}
+pub(crate) fn scheduled_agent_id_valid(id: &str) -> bool {
+    id.strip_prefix("agent-").is_some_and(|s|s.len()==56 && s.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()))
+}
+fn scheduled_target(agent: &crate::domain::AgentDef, profile: &AiProfile) -> Result<ScheduledAgentTarget,String> {
+    use sha2::{Digest,Sha256};
+    let bytes=serde_json::to_vec(&(agent,profile)).map_err(|_|"AGENT_SCHEDULE_CONFIG_INVALID")?;
+    let digest=format!("{:x}",Sha256::digest(&bytes));
+    Ok(ScheduledAgentTarget{id:format!("agent-{}",&digest[..56]),name:format!("{} · {}",agent.display_name,profile.name)})
+}
+fn scheduled_catalog(path:&Path) -> Result<(AiProfile,Vec<crate::domain::AgentDef>),String> {
+    let config=read(path)?;
+    let id=config.bindings.get("default").ok_or("AI_NOT_CONFIGURED")?;
+    let profile=config.profiles.into_iter().find(|p|&p.id==id&&p.kind=="chat").ok_or("AI_NOT_CONFIGURED")?;
+    validate(&profile)?;
+    Ok((profile,load_legacy_agents(&legacy_agent_path(path)?)?))
+}
+pub(crate) fn scheduled_agent_targets(app:&tauri::AppHandle)->Result<Vec<ScheduledAgentTarget>,String>{
+    if !cfg!(any(target_os="linux",target_os="windows")) {return Ok(vec![]);}
+    let path=scheduled_agent_path(app)?;
+    let _lock=CONFIG_LOCK.lock().map_err(|_|"AI_CONFIG_BUSY")?;
+    let (profile,agents)=scheduled_catalog(&path)?;
+    agents.iter().map(|agent|scheduled_target(agent,&profile)).collect()
+}
+pub(crate) fn scheduled_agent_exists(app:&tauri::AppHandle,id:&str)->Result<(),String>{
+    if !scheduled_agent_id_valid(id)||!scheduled_agent_targets(app)?.iter().any(|target|target.id==id){
+        return Err("AGENT_SCHEDULE_TARGET_CHANGED".into());
+    }
+    Ok(())
+}
+pub(crate) struct ScheduledAgent {
+    storage: std::path::PathBuf,
+    target_id:String,
+    agent:crate::domain::AgentDef,
+    profile:ProviderProfile,
+    messages:Vec<Value>,
+}
+pub(crate) fn prepare_scheduled_agent(app:&tauri::AppHandle,id:&str,prompt:&str)->Result<ScheduledAgent,String>{
+    if !cfg!(any(target_os="linux",target_os="windows"))||!scheduled_agent_id_valid(id)||
+        prompt.trim().is_empty()||prompt.len()>4096||crate::security_policy::contains_credential_leak(prompt){
+        return Err("AGENT_SCHEDULE_INPUT_DENIED".into());
+    }
+    let path=scheduled_agent_path(app)?;
+    let _lock=CONFIG_LOCK.lock().map_err(|_|"AI_CONFIG_BUSY")?;
+    let (profile,agents)=scheduled_catalog(&path)?;
+    let agent=agents.into_iter().find(|agent|scheduled_target(agent,&profile).is_ok_and(|target|target.id==id))
+        .ok_or("AGENT_SCHEDULE_TARGET_CHANGED")?;
+    validate_legacy_agent_definition(&agent)?;
+    let profile=execution_profile(&profile)?;
+    let mut messages=build_chat_messages(prompt,"default",&[])?;
+    messages[0]=json!({"role":"system","content":agent.system_prompt});
+    let storage=path.parent().ok_or("AGENT_STORAGE_UNAVAILABLE")?.to_path_buf();
+    Ok(ScheduledAgent{storage,target_id:id.into(),agent,profile,messages})
+}
+impl ScheduledAgent {
+    pub(crate) fn execute(self,run:uuid::Uuid,cancelled:&(dyn Fn()->bool+Sync))->Result<Value,String>{
+        let rig_revision=super::agent_channel::production_text_revision(&self.storage,run)?;
+        let mut input=text_checkpoint_input(&self.profile,&self.messages,Some(&self.agent.id),rig_revision)?;
+        input["scheduled_target_id"]=json!(self.target_id);
+        crate::capabilities::agent::public_api::ProductionExecution::run_checkpointed_text(
+            &self.storage,"legacy_agent",run,input,cancelled,
+            |lease|text_model_turn(&self.profile,&self.messages,rig_revision,cancelled,lease)
+                .map(|content|json!({"content":content,"model":self.profile.model,"agent_id":self.agent.id,"tools_executed":false})))
+    }
+}
+pub(crate) fn scheduled_agent_receipt(app:&tauri::AppHandle,id:&str,run:uuid::Uuid)
+    ->Result<Option<(crate::domain::RunStatus,chrono::DateTime<chrono::Utc>,chrono::DateTime<chrono::Utc>)>,String>{
+    let path=scheduled_agent_path(app)?;
+    crate::capabilities::agent::public_api::ProductionExecution::scheduled_text_receipt(
+        path.parent().ok_or("AGENT_STORAGE_UNAVAILABLE")?,id,run)
+}
+
 pub fn execute(path: &Path, request: AiRequest) -> Result<Value, String> {
     if ![
         "default",

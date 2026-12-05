@@ -52,6 +52,22 @@ export const useTaskStore = defineStore("tasks", () => {
     return sortRuns([...persistedRuns.value, ...manualRuns.value.filter(r => !recorded.has(r.run_id) && !active.has(r.run_id))]).slice(0,550);
   });
   const targets = ref<TaskTargetOption[]>([]);
+  const agentTargets=ref<TaskTargetOption[]>([]);
+  const agentResult=ref<{runId:string;content:string|null;message:string}|null>(null);
+  let agentResultEpoch=0;
+  async function readAgentResult(runId:string){
+    if(!/^run-[0-9a-f-]{36}$/.test(runId)||!persistedRuns.value.some(row=>row.run_id===runId))return;
+    const epoch=++agentResultEpoch;
+    agentResult.value={runId,content:null,message:"正在读取加密 Agent 回执…"};
+    try{
+      const result=await bridge.aiService({action:"run_restore",id:runId.slice(4)});
+      if(epoch!==agentResultEpoch)return;
+      if(result?.id!==runId.slice(4)||result?.kind!=="legacy_agent")throw Error("receipt mismatch");
+      const answer=Array.isArray(result.messages)?result.messages.filter((turn:any)=>turn?.role==="assistant"&&typeof turn.content==="string").at(-1)?.content:null;
+      agentResult.value={runId,content:typeof answer==="string"?answer:null,message:typeof answer==="string"?"已读取原生 Agent 回执":"没有已保留的文本结果。"};
+    }catch{if(epoch===agentResultEpoch)agentResult.value={runId,content:null,message:"Agent 回执不可读取，不能推断结果。"};}
+  }
+  function closeAgentResult(){++agentResultEpoch;agentResult.value=null;}
   /// 选中任务（用于「执行历史」抽屉）；为空表示未选中。
   const selectedTaskId = ref<string | null>(null);
   /// 选中目标的执行历史：读 `script_runs_list`（按 target_id 过滤），含手工触发。
@@ -97,6 +113,7 @@ export const useTaskStore = defineStore("tasks", () => {
     if (ss.scripts.length === 0) await ss.loadScripts();
     if (sn.snippets.length === 0) await sn.loadSnippets();
     targets.value = [
+      ...agentTargets.value,
       ...ss.scripts.map((s) => ({
         id: s.id,
         name: s.name,
@@ -117,6 +134,8 @@ export const useTaskStore = defineStore("tasks", () => {
   /// A6 §6：支持旧客户端数组与新客户端附带的原生历史。
   function applyTaskList(payload: unknown): void {
     if (Array.isArray(payload)) {
+      agentTargets.value=[];
+      targets.value=targets.value.filter(t=>t.kind!=="agent");
       tasks.value = payload as TaskDef[];
       activeRuns.value = [];
       reconciledRuns.value = [];
@@ -129,6 +148,11 @@ export const useTaskStore = defineStore("tasks", () => {
     const composite = payload as { tasks?: TaskDef[]; runs?: TaskRunRecord[] | null; history_error?: string | null; active_runs?: unknown;reconciled_runs?:unknown } | null;
     if (!Array.isArray(composite?.tasks)) throw new Error("任务列表回执格式不正确");
     tasks.value = composite.tasks;
+    const catalog=(payload as {agent_targets?:unknown}).agent_targets;
+    agentTargets.value=Array.isArray(catalog)&&catalog.length<=64?catalog.filter((row:any)=>row&&/^agent-[0-9a-f]{56}$/.test(row.id)&&typeof row.name==="string").map((row:any)=>({
+      id:row.id,name:row.name,kind:"agent" as const,dangerous:true,params:[{name:"prompt",label:"任务指令",param_type:"string" as const,required:true,default:null,options:[],raw:false,secret:false}]
+    })):[];
+    targets.value=[...targets.value.filter(t=>t.kind!=="agent"),...agentTargets.value];
     const rows = composite.active_runs;
     // An old native client or malformed response must not enable a cancel action.
     const valid = Array.isArray(rows) && rows.every((r: any) =>
@@ -350,11 +374,12 @@ export const useTaskStore = defineStore("tasks", () => {
   async function loadTargetRuns(id: string): Promise<void> {
     const def = tasks.value.find((t) => t.id === id);
     if (selectedTaskId.value !== id) return;
+    closeAgentResult();
     const epoch = ++historyEpoch;
     targetRuns.value = [];
     historyError.value = null;
     historyLoading.value = false;
-    if (!def || !backendReady.value) return;
+    if (!def || !backendReady.value || def.kind==="agent") return;
     historyLoading.value = true;
     try {
       const rows = await bridge.scriptRunsList(def.target_id);
@@ -378,7 +403,7 @@ export const useTaskStore = defineStore("tasks", () => {
   }
 
   function isDangerous(def: TaskDef): boolean {
-    return targets.value.some((t) => t.id === def.target_id && t.kind === def.kind && t.dangerous);
+    return def.kind==="agent"||targets.value.some((t) => t.id === def.target_id && t.kind === def.kind && t.dangerous);
   }
 
   return {
@@ -398,6 +423,7 @@ export const useTaskStore = defineStore("tasks", () => {
     targets,
     selectedTaskId,
     targetRuns,
+    agentResult,readAgentResult,closeAgentResult,
     historyLoading,
     historyError,
     loading,

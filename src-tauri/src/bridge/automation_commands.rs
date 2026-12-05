@@ -628,6 +628,7 @@ pub fn cancel_script(
 ) -> Result<(), String> {
     check_invocation_source(&webview, "cancel_script", None, &app)?;
     crate::images::check_id(&run_id, "运行 id")?;
+    if crate::scheduler::cancel_agent_run(&run_id) {return Ok(());}
     let table = Arc::clone(&app.state::<AppState>().script_runs);
     table.cancel(&run_id).map_err(map_run_error)?;
     workspace::log_audit(&app, "script.run.cancel", format!("run_id={run_id}"));
