@@ -35,3 +35,28 @@
 .database-workspace .db-grid-paste{padding:8px;border:1px solid var(--db-grid-line);background:var(--db-grid-toolbar);display:flex;flex-direction:column;gap:6px;color:var(--db-grid-text);flex:none}
 .database-workspace .db-grid-paste textarea{width:100%;box-sizing:border-box;resize:vertical;min-height:80px;font:12px/1.4 ui-monospace,monospace}
 .database-workspace .db-grid-paste .tools{padding:0}.database-workspace .db-grid-paste p{margin:0}
+
+/* Keep the header above sticky row gutters; pending-change backgrounds
+   retain their meaning even when a rectangle spans those cells. */
+.database-workspace .db-grid-native>thead>tr>th{z-index:2}
+.database-workspace .db-grid-native>thead>tr>th:is(.db-row-number,.table-action-column){z-index:5}
+.database-workspace .db-grid-native>tbody>tr>:is(.db-row-number,.table-action-column){z-index:2}
+.database-workspace .db-grid-native>tbody>tr.inserted>td.db-grid-selected,.database-workspace .db-grid-native>tbody>tr:not(.removed)>td.changed.db-grid-selected{box-shadow:inset 0 0 0 2px var(--db-grid-accent);background:var(--db-grid-dirty)!important;color:var(--db-grid-dirty-text)!important}
+.database-workspace .db-grid-native>tbody>tr.removed>td.db-grid-selected{box-shadow:inset 0 0 0 2px var(--db-grid-accent);background:var(--db-grid-removed)!important;color:var(--db-grid-removed-text)!important}
+.database-workspace .db-grid-native>tbody>tr>td:is(.db-pinned,.table-pinned):focus-visible{position:sticky}
+.database-workspace .db-result-dock,.database-workspace .db-result-dock .ide-output-body{background:var(--db-grid-bg);color:var(--db-grid-text);border-color:var(--db-grid-line)}
+.database-workspace .db-result-dock .ide-output-head,.database-workspace .db-result-dock .db-result-toolbar,.database-workspace .table-data-editor .table-data-views{background:var(--db-grid-toolbar);border-color:var(--db-grid-line);color:var(--db-grid-muted)}
+.database-workspace .table-data-editor .tools .db-grid-primary:not(:disabled){background:var(--db-grid-range);border-color:var(--db-grid-accent);color:var(--db-grid-text)}
+.database-workspace .db-result-dock .db-value-panel,.database-workspace .table-data-editor .cell-editor{border:1px solid var(--db-grid-line);background:var(--db-grid-toolbar);color:var(--db-grid-text)}
+.database-workspace .column-layout-controls{border-color:var(--db-grid-line);background:var(--db-grid-toolbar);color:var(--db-grid-text);padding:3px 6px;flex:0 1 auto}
+.database-workspace .column-layout-controls[open]{flex-basis:100%}.database-workspace .column-layout-row{border-top:1px solid var(--db-grid-line)}
+.database-workspace .column-layout-row button,.database-workspace .column-layout-bar button,.database-workspace .column-layout-row input,.database-workspace .column-layout-bar input{border-color:var(--db-grid-line);color:var(--db-grid-text)}
+.database-workspace .pinned-workspace .pinned-grid,.database-workspace .pinned-workspace .compare-grid{border:1px solid var(--db-grid-line);background:var(--db-grid-bg);scrollbar-width:thin}
+.database-workspace .pinned-workspace :is(.pinned-grid,.compare-grid) table{border-collapse:separate;border-spacing:0;font:12px/1.4 ui-monospace,'DejaVu Sans Mono',monospace;color:var(--db-grid-text)}
+.database-workspace .pinned-workspace :is(.pinned-grid,.compare-grid) :is(th,td){height:28px;box-sizing:border-box;padding:3px 7px;border:0;border-right:1px solid var(--db-grid-line);border-bottom:1px solid var(--db-grid-line)}
+.database-workspace .pinned-workspace :is(.pinned-grid,.compare-grid) thead th{position:sticky;top:0;z-index:1;background:var(--db-grid-header);color:var(--db-grid-text);text-align:left}
+.database-workspace .pinned-workspace :is(.pinned-grid,.compare-grid) tbody tr:nth-child(even){background:var(--db-grid-alt)}
+.database-workspace .pinned-workspace :is(.pinned-grid,.compare-grid) tbody tr:hover{background:var(--db-grid-range)}
+.database-workspace .pinned-workspace :is(.pinned-grid,.compare-grid) td button{padding:0;border:0;background:transparent;color:inherit;white-space:nowrap}
+.database-workspace .pinned-workspace :is(.pinned-grid,.compare-grid) td button:focus-visible{outline:2px solid var(--db-grid-accent);outline-offset:-2px}
+.database-workspace .pinned-workspace .compare-pane,.database-workspace .pinned-workspace .pinned-cell{border-color:var(--db-grid-line);border-radius:4px;background:var(--db-grid-toolbar);color:var(--db-grid-text)}
