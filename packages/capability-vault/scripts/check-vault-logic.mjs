@@ -78,3 +78,19 @@ assert.ok(!hostile.includes("<img"));
 assert.ok(!hostile.includes('href="javascript:'));
 
 console.log("VAULT_LOGIC=PASS (13/13 domain and rendering assertions)");
+
+const {buildVaultProjection,selectGraphSlice}=await import('../src/internal/vault.mjs');
+const fixture=buildVaultProjection([
+  {path:'Home.md',text:'[[notes/Plan|Plan]] [[Missing]] [[Duplicate]]\n~~~\n[[Hidden]]\n~~~\n[site](https://example.com)'},
+  {path:'notes/Plan.md',text:'[Home](../Home.md)'},
+  {path:'a/Duplicate.md',text:''},{path:'b/Duplicate.md',text:''},{path:'Orphan.md',text:''}
+]);
+assert.equal(fixture.edges.length,2);
+assert.equal(fixture.incoming.get('Home.md')[0].from,'notes/Plan.md');
+assert.deepEqual(fixture.unresolved.get('Home.md').map(x=>x.reason),['missing','ambiguous']);
+assert.equal(fixture.hasLinks,true);
+assert.deepEqual(resolveNote('../../Home','notes/Plan.md',['Home.md']),[]);
+const local=selectGraphSlice(['Home.md','notes/Plan.md','Orphan.md'],fixture,{center:'Home.md',depth:1});
+assert.equal(local.nodes.length,2);assert.equal(local.edges.length,2);
+assert.equal(selectGraphSlice(['Home.md','notes/Plan.md','Orphan.md'],fixture,{scope:'all',cap:2}).truncated,true);
+assert.equal(selectGraphSlice(['Home.md','notes/Plan.md','Orphan.md'],fixture,{scope:'all',includeIsolated:false}).nodes.length,2);
