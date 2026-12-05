@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch} from 'vue';
 import {useDatabaseStore} from '../state/useDatabaseStore';
 import {buildResultView, truncateText} from '../../../utils/dbUi';
 import {decodeDbRows} from '../model/resultProjection.mjs';
-import {nextColumnOrder, sortResultRows, projectResultExport, describeGridValue, moveGridFocus, rovingCells, boundedGridPageSize, nextExpandedRows} from '../model/resultGrid.mjs';
+import {nextColumnOrder, sortResultRows, projectResultExport, describeGridValue, moveGridFocus, rovingCells, boundedGridPageSize, nextExpandedRows, rememberResultView, readResultView, restoreGridTabStop} from '../model/resultGrid.mjs';
 import {exportRows, assertLosslessQueryExport} from '../model/studioSql.mjs';
 import {readDock, resizedOutput, writeDock, markdownResult} from '../model/ideaDock.mjs';
 import ColumnLayoutControls from './ColumnLayoutControls.vue';
@@ -45,6 +45,8 @@ let valueOrigin:HTMLElement|null=null;
 const sourceOpen=ref(false);
 const notice=ref('');
 let copyGeneration=0;
+let copyFlight=0;
+let restoringView=false;
 let outputGeneration=0;
 let outputDisposed=false;
 const copyBusy=ref(false);
@@ -97,14 +99,44 @@ const textPreview=computed(()=>{
     return text.length>160000?text.slice(0,160000)+'…仅文本预览被截断；导出仍仅包含已读取的结果，不能恢复数据库未返回的数据。':text;
   }catch(error){return '无法生成文本预览：'+String(error);}
 });
-watch(()=>[db.activeDocument,raw.value],()=>{
-  ++outputGeneration;++copyGeneration;copyBusy.value=false;
-  page.value=0;filter.value='';filterColumn.value=-1;sortOrder.value=[];columnLayout.value=readColumnLayout(layoutScope.value,view.value?.columns.length||0);selectedRows.value=new Set();expandedResultRows.value=new Set();exportScope.value='matched';includeHidden.value=false;valueEditor.value=null;valueOrigin=null;sourceOpen.value=false;notice.value='';recordIndex.value=null;
-  if(raw.value){resultOpen.value=true;saveResultDock();}
+function captureResultView(owner:string,result:object|null){
+  if(!result)return;
+  const scroller=outputHost.value?.querySelector<HTMLElement>('.db-result-scroller,.db-result-text');
+  rememberResultView(owner,toRaw(result),{
+    filter:filter.value,filterColumn:filterColumn.value,sortOrder:sortOrder.value.map(item=>({...item})),
+    page:page.value,pageSize:pageSize.value,resultViewMode:resultViewMode.value,transposed:transposed.value,
+    exportFormat:exportFormat.value,exportScope:exportScope.value,includeHidden:includeHidden.value,
+    selected:[...selectedRows.value],expanded:[...expandedResultRows.value],sourceOpen:sourceOpen.value,
+    top:scroller?.scrollTop||0,left:scroller?.scrollLeft||0,
+    cellKey:scroller?.querySelector<HTMLElement>('[data-db-cell][tabindex="0"]')?.dataset.cellKey||''
+  });
+}
+watch(()=>[db.activeDocument,raw.value] as const,([owner,result],previous)=>{
+  if(previous?.[1])captureResultView(previous[0],previous[1]);
+  ++outputGeneration;++copyGeneration;
+  const token=outputGeneration,savedView=result?readResultView(owner,toRaw(result)):null;
+  restoringView=true;
+  try{
+    filter.value=savedView?.filter||'';filterColumn.value=savedView?.filterColumn??-1;
+    sortOrder.value=savedView?.sortOrder||[];pageSize.value=savedView?.pageSize??50;
+    resultViewMode.value=savedView?.resultViewMode||'table';transposed.value=savedView?.transposed??false;
+    exportFormat.value=savedView?.exportFormat||'csv';exportScope.value=savedView?.exportScope||'matched';
+    includeHidden.value=savedView?.includeHidden??false;
+    selectedRows.value=new Set<number>(savedView?.selected||[]);expandedResultRows.value=new Set<number>(savedView?.expanded||[]);
+    columnLayout.value=readColumnLayout(layoutScope.value,view.value?.columns.length||0);
+    page.value=Math.min(savedView?.page??0,Math.max(0,Math.ceil(rows.value.length/effectivePageSize.value)-1));
+    valueEditor.value=null;valueOrigin=null;recordIndex.value=null;sourceOpen.value=!!savedView?.sourceOpen&&resultOpen.value;notice.value='';
+  }finally{restoringView=false;}
+  if(result&&!savedView){resultOpen.value=true;saveResultDock();}
+  if(savedView)void nextTick(()=>{
+    if(outputDisposed||token!==outputGeneration||db.activeDocument!==owner||raw.value!==result)return;
+    const scroller=outputHost.value?.querySelector<HTMLElement>('.db-result-scroller,.db-result-text');
+    if(scroller){scroller.scrollTop=savedView.top;scroller.scrollLeft=savedView.left;restoreGridTabStop(scroller,savedView.cellKey);}
+  });
 },{immediate:true});
-watch([filter,filterColumn],()=>{page.value=0;valueEditor.value=null;valueOrigin=null;selectedRows.value=new Set();recordIndex.value=null;});
-watch([page,pageSize,effectivePageSize,resultViewMode,transposed,filter,filterColumn],()=>{valueEditor.value=null;valueOrigin=null;recordIndex.value=null;expandedResultRows.value=new Set();});
-watch([pageSize,effectivePageSize],()=>{page.value=0;});
+watch([filter,filterColumn],()=>{if(restoringView)return;page.value=0;valueEditor.value=null;valueOrigin=null;selectedRows.value=new Set();recordIndex.value=null;},{flush:'sync'});
+watch([page,pageSize,resultViewMode,transposed,filter,filterColumn],()=>{if(restoringView)return;valueEditor.value=null;valueOrigin=null;recordIndex.value=null;expandedResultRows.value=new Set();},{flush:'sync'});
+watch(pageSize,()=>{if(!restoringView)page.value=0;},{flush:'sync'});
 function saveResultDock(){
   writeDock({...readDock(),output:resultHeight.value,resultOpen:resultOpen.value,resultMaximized:resultMaximized.value});
 }
@@ -179,13 +211,13 @@ function exportText(){
 }
 async function copyData(){
   if(copyBusy.value)return;
-  const generation=outputGeneration,request=++copyGeneration,owner=db.activeDocument,result=raw.value;
+  const generation=outputGeneration,request=++copyGeneration,flight=++copyFlight,owner=db.activeDocument,result=raw.value;
   const owns=()=>!outputDisposed&&generation===outputGeneration&&request===copyGeneration&&owner===db.activeDocument&&result===raw.value;
   const summary=exportSourceRows.value.length+' 行 × '+exportIndices.value.length+' 列 · '+exportFormat.value.toUpperCase();
   copyBusy.value=true;
   try{const text=exportText();await navigator.clipboard.writeText(text);if(owns())notice.value='已复制本次请求的范围：'+summary+'（仅已读取数据）';}
   catch(error){if(owns())notice.value='复制失败：'+String(error);}
-  finally{if(owns())copyBusy.value=false;}
+  finally{if(flight===copyFlight)copyBusy.value=false;}
 }
 function downloadData(){
   try{
@@ -197,7 +229,7 @@ function downloadData(){
     link.href=url;link.download='browseros-result-'+new Date().toISOString().slice(0,10)+'.'+ext;
     link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
-    ++copyGeneration;copyBusy.value=false;
+    ++copyGeneration;
     notice.value='已向 WebView 发起 '+link.download+' 的下载请求；实际文件是否保存尚未确认，不会查询更多数据。';
   }catch(error){notice.value='导出失败：'+String(error);}
 }
@@ -209,7 +241,7 @@ function openCell(name:string,value:unknown,origin?:Event){
 function closeCell(){const target=valueOrigin;valueEditor.value=null;valueOrigin=null;void nextTick(()=>{if(target?.isConnected)target.focus();});}
 function resultCellKey(event:KeyboardEvent,name:string,value:unknown){if(moveGridFocus(event))return;if(event.target===event.currentTarget&&event.key==='Enter'&&!event.isComposing){event.preventDefault();event.stopPropagation();openCell(name,value,event);}}
 onMounted(()=>emit('maximize',resultMaximized.value));
-onBeforeUnmount(()=>{outputDisposed=true;++outputGeneration;++copyGeneration;clearOutputDrag();emit('maximize',false);});
+onBeforeUnmount(()=>{captureResultView(db.activeDocument,raw.value);outputDisposed=true;++outputGeneration;++copyGeneration;clearOutputDrag();emit('maximize',false);});
 </script>
 
 <template>
