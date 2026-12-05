@@ -26,7 +26,14 @@ export function useGridSurface(options:{
   function selected(row:string,column:number){return gridRangeContains(rect.value,rowIndex.value.get(row)??-1,columnIndex.value.get(column)??-1);}
   function selection(){return gridRangeSlice(rows.value,columns.value,rect.value);}
   function clear(){pointer=null;range.value=null;menu.value=null;++focusTicket;}
-  function reset(resetScroll=true){++version;clear();if(resetScroll){top.value=0;if(host.value)host.value.scrollTop=0;}}
+  function reset(resetScroll=true){
+    const epoch=++version;clear();
+    if(resetScroll){
+      top.value=0;
+      // Let the outgoing owner capture its actual DOM scroll position first.
+      void nextTick(()=>{if(epoch===version&&host.value){host.value.scrollTop=0;refresh();}});
+    }
+  }
   function refresh(){
     const root=host.value;if(!root)return;
     top.value=root.scrollTop;

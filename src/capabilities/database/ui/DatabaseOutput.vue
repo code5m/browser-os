@@ -9,6 +9,10 @@ import {readDock, resizedOutput, writeDock, markdownResult} from '../model/ideaD
 import ColumnLayoutControls from './ColumnLayoutControls.vue';
 import GridPager from './GridPager.vue';
 import GridColumnResize from './GridColumnResize.vue';
+import GridCellMenu from './GridCellMenu.vue';
+import GridSelectionTools from './GridSelectionTools.vue';
+import {useGridSurface, type GridPoint, type GridMenuItem} from './useGridSurface';
+import {GRID_CONTINUOUS_COLUMNS,encodeGridClipboard} from '../model/gridInteraction.mjs';
 import {readColumnLayout,saveColumnLayout,gridColumns,gridColumnStyle} from '../model/columnLayout.mjs';
 
 const db = useDatabaseStore();
@@ -55,6 +59,7 @@ let outputGeneration=0;
 let outputDisposed=false;
 const copyBusy=ref(false);
 const outputHost=ref<HTMLElement|null>(null);
+const gridHost=ref<HTMLElement|null>(null),continuous=ref(false);
 const raw=computed(()=>db.document.raw);
 const view=computed(()=>raw.value?buildResultView(raw.value):null);
 const nativeIncomplete=computed(()=>!!view.value&&(view.value.truncated||view.value.fieldTruncated||['cancelled','timeout','failed'].includes(view.value.state)));
@@ -89,7 +94,7 @@ const rows=computed(()=>{
 const effectivePageSize=computed(()=>boundedGridPageSize(pageSize.value,view.value?.columns.length||1));
 const displayed=computed(()=>rows.value.slice(page.value*effectivePageSize.value,(page.value+1)*effectivePageSize.value));
 const rowIndices=computed(()=>new Map(rawRows.value.map((row,index)=>[row,index])));
-const pageKeys=computed(()=>displayed.value.map(row=>rowIndices.value.get(row)).filter((key):key is number=>key!==undefined));
+const pageKeys=computed(()=>gridRows.value.map(row=>rowIndices.value.get(row)).filter((key):key is number=>key!==undefined));
 const pageSelection=computed(()=>pageSelectionState(selectedRows.value,pageKeys.value));
 function selectPage(checked:boolean){selectedRows.value=updatePageSelection(selectedRows.value,pageKeys.value,checked);}
 function resizeColumn(index:number,width:number){if(!view.value||index<0||index>=view.value.columns.length)return;const widths=[...columnLayout.value.widths];widths[index]=width;applyLayout({...columnLayout.value,widths});}
@@ -99,9 +104,51 @@ const recordRow=computed(()=>recordIndex.value===null?null:rawRows.value[recordI
 function showRecord(row:unknown[]){recordIndex.value=rowIndices.value.get(row as any)??null;valueEditor.value=null;}
 function rowSelected(row:unknown[]){const index=rowIndices.value.get(row as any);return index!==undefined&&selectedRows.value.has(index);}
 function toggleRow(row:unknown[]){const index=rowIndices.value.get(row as any);if(index===undefined)return;const next=new Set(selectedRows.value);if(next.has(index))next.delete(index);else next.add(index);selectedRows.value=next;}
-const exportSourceRows=computed(()=>exportScope.value==='page'?displayed.value:exportScope.value==='selected'?rows.value.filter(row=>rowSelected(row)):rows.value);
+const exportSourceRows=computed(()=>exportScope.value==='page'?gridRows.value:exportScope.value==='selected'?rows.value.filter(row=>rowSelected(row)):rows.value);
 const layoutScope=computed(()=>db.document.connId&&db.resultSqlSource&&view.value?JSON.stringify(['query',db.document.connId,db.resultSqlSource,view.value.columns]):null);
 const visibleColumns=computed(()=>gridColumns(view.value?.columns||[],columnLayout.value));
+const normalGrid=computed(()=>resultOpen.value&&resultViewMode.value==='table'&&!transposed.value&&!!view.value?.columns.length);
+const continuousAvailable=computed(()=>normalGrid.value&&visibleColumns.value.length<=GRID_CONTINUOUS_COLUMNS);
+const continuousActive=computed(()=>continuous.value&&continuousAvailable.value);
+const gridRows=computed(()=>continuousActive.value?rows.value:displayed.value);
+const gridBase=computed(()=>continuousActive.value?0:page.value*effectivePageSize.value);
+const gridRowKeys=computed(()=>gridRows.value.map(row=>String(rowIndices.value.get(row))));
+const gridColumnIds=computed(()=>visibleColumns.value.map((column:any)=>column.index));
+const grid=useGridSurface({host:gridHost,rows:gridRowKeys,columns:gridColumnIds,enabled:normalGrid,scope:()=>raw.value,owner:()=>db.activeDocument,copy:format=>void copyGridData(format)});
+const {menu:cellMenu,size:rangeSize,windowRange:virtualWindow}=grid;
+const virtualRows=computed(()=>gridRows.value.slice(virtualWindow.value.start,virtualWindow.value.end));
+const gridMenuTitle=computed(()=>cellMenu.value?(view.value?.columns[cellMenu.value.point.column]||'字段')+' · 原始第 '+(Number(cellMenu.value.point.row)+1)+' 行':'单元格');
+const gridMenuItems=computed<GridMenuItem[]>(()=>[
+  {id:'value',label:'查看完整值',shortcut:'F2'},
+  {id:'record',label:'查看记录 (Record View)'},
+  {id:'copy-cell',label:'复制单元格 TSV',disabled:copyBusy.value,separator:true},
+  {id:'copy-column',label:'复制字段名',disabled:copyBusy.value},
+  {id:'copy-range',label:'复制矩形选区 TSV',shortcut:'Ctrl+C',disabled:copyBusy.value},
+  {id:'copy-json',label:'复制选区 JSON（含 NULL）',disabled:copyBusy.value},
+  {id:'row',label:'选择整行单元格',separator:true},
+  {id:'column',label:'选择整列单元格'},
+  {id:'all',label:'选择当前视图所有单元格',shortcut:'Ctrl+A'},
+  {id:'check-row',label:'切换当前原始行勾选'},
+  {id:'clear',label:'清空矩形选区',shortcut:'Esc'}
+]);
+function chooseGridAction(id:string){
+  const point=cellMenu.value?.point;if(!point||!normalGrid.value)return;
+  const row=rawRows.value[Number(point.row)],name=view.value?.columns[point.column],origin=grid.elementFor(point);
+  grid.closeMenu(true);if(!row||name===undefined)return;
+  switch(id){
+    case 'value':openCell(name,row[point.column],origin);break;
+    case 'record':showRecord(row);break;
+    case 'copy-cell':void copyGridData('tsv',point);break;
+    case 'copy-column':void copyGridData('tsv',point,true);break;
+    case 'copy-range':void copyGridData('tsv');break;
+    case 'copy-json':void copyGridData('json');break;
+    case 'row':grid.selectRow(point);break;
+    case 'column':grid.selectColumn(point);break;
+    case 'all':grid.selectAll();break;
+    case 'check-row':toggleRow(row);break;
+    case 'clear':grid.clear();break;
+  }
+}
 const exportIndices=computed(()=>view.value?.columns.map((_,index)=>index).filter(index=>includeHidden.value||!hiddenColumns.value.has(index))||[]);
 const textPreview=computed(()=>{
   try{
@@ -114,7 +161,7 @@ function captureResultView(owner:string,result:object|null){
   const scroller=outputHost.value?.querySelector<HTMLElement>('.db-result-scroller,.db-result-text');
   rememberResultView(owner,toRaw(result),{
     filter:filter.value,filterColumn:filterColumn.value,sortOrder:sortOrder.value.map(item=>({...item})),
-    page:page.value,pageSize:pageSize.value,resultViewMode:resultViewMode.value,transposed:transposed.value,
+    page:page.value,pageSize:pageSize.value,resultViewMode:resultViewMode.value,transposed:transposed.value,continuous:continuous.value,
     exportFormat:exportFormat.value,exportScope:exportScope.value,includeHidden:includeHidden.value,
     selected:[...selectedRows.value],expanded:[...expandedResultRows.value],sourceOpen:sourceOpen.value,
     top:scroller?.scrollTop||0,left:scroller?.scrollLeft||0,
@@ -129,7 +176,7 @@ watch(()=>[db.activeDocument,raw.value] as const,([owner,result],previous)=>{
   try{
     filter.value=savedView?.filter||'';filterColumn.value=savedView?.filterColumn??-1;
     sortOrder.value=savedView?.sortOrder||[];pageSize.value=savedView?.pageSize??50;
-    resultViewMode.value=savedView?.resultViewMode||'table';transposed.value=savedView?.transposed??false;
+    resultViewMode.value=savedView?.resultViewMode||'table';transposed.value=savedView?.transposed??false;continuous.value=savedView?.continuous===true;
     exportFormat.value=savedView?.exportFormat||'csv';exportScope.value=savedView?.exportScope||'matched';
     includeHidden.value=savedView?.includeHidden??false;
     selectedRows.value=new Set<number>(savedView?.selected||[]);expandedResultRows.value=new Set<number>(savedView?.expanded||[]);
@@ -141,7 +188,7 @@ watch(()=>[db.activeDocument,raw.value] as const,([owner,result],previous)=>{
   if(savedView)void nextTick(()=>{
     if(outputDisposed||token!==outputGeneration||db.activeDocument!==owner||raw.value!==result)return;
     const scroller=outputHost.value?.querySelector<HTMLElement>('.db-result-scroller,.db-result-text');
-    if(scroller){scroller.scrollTop=savedView.top;scroller.scrollLeft=savedView.left;restoreGridTabStop(scroller,savedView.cellKey);}
+    if(scroller){scroller.scrollTop=savedView.top;scroller.scrollLeft=savedView.left;grid.refresh();void nextTick(()=>{if(!outputDisposed&&token===outputGeneration&&db.activeDocument===owner&&raw.value===result)restoreGridTabStop(scroller,savedView.cellKey);});}
   });
 },{immediate:true});
 watch([filter,filterColumn],()=>{if(restoringView)return;page.value=0;valueEditor.value=null;valueOrigin=null;selectedRows.value=new Set();recordIndex.value=null;},{flush:'sync'});
@@ -229,6 +276,32 @@ async function copyData(){
   catch(error){if(owns())notice.value='复制失败：'+String(error);}
   finally{if(flight===copyFlight)copyBusy.value=false;}
 }
+async function copyGridData(format:'tsv'|'json',point?:GridPoint,columnOnly=false){
+  if(copyBusy.value||!raw.value||!view.value||!normalGrid.value)return;
+  const generation=outputGeneration,request=++copyGeneration,flight=++copyFlight,owner=db.activeDocument,result=raw.value;
+  const owns=()=>!outputDisposed&&generation===outputGeneration&&request===copyGeneration&&owner===db.activeDocument&&result===raw.value;
+  copyBusy.value=true;
+  try{
+    const scope=point?{rowKeys:[point.row],columns:[point.column]}:grid.selection();
+    const names=scope.columns.map((column:number)=>view.value!.columns[column]);
+    if(names.some((name:unknown)=>typeof name!=='string'))throw Error('字段已变化');
+    let text:string;
+    if(columnOnly)text=names[0];
+    else{
+      const nativeRows=result.rows??[];
+      const projected=scope.rowKeys.map((key:string)=>{
+        const row=nativeRows[Number(key)];
+        if(!Number.isInteger(Number(key))||!Array.isArray(row)||scope.columns.some((column:number)=>column<0||column>=row.length))throw Error('结果范围已变化');
+        return scope.columns.map((column:number)=>row[column]);
+      });
+      assertLosslessQueryExport(projected);
+      text=encodeGridClipboard(names,decodeDbRows(projected),format);
+    }
+    await navigator.clipboard.writeText(text);
+    if(owns())notice.value=columnOnly?'已复制本次字段名。':'已复制本次矩形：'+scope.rowKeys.length+' 行 × '+scope.columns.length+' 列 · '+format.toUpperCase()+'（仅已返回值'+(nativeIncomplete.value?'；原生结果可能已截断':'')+'）。';
+  }catch(error){if(owns())notice.value='复制矩形失败：'+(String(error).includes('DB_GRID_NULL_USE_JSON')?'含 NULL，请选择 JSON。':String(error));}
+  finally{if(flight===copyFlight)copyBusy.value=false;}
+}
 function downloadData(){
   try{
     const contents=exportText();
@@ -243,8 +316,8 @@ function downloadData(){
     notice.value='已向 WebView 发起 '+link.download+' 的下载请求；实际文件是否保存尚未确认，不会查询更多数据。';
   }catch(error){notice.value='导出失败：'+String(error);}
 }
-function openCell(name:string,value:unknown,origin?:Event){
-  valueOrigin=(origin?.currentTarget as HTMLElement|null)||null;
+function openCell(name:string,value:unknown,origin?:Event|HTMLElement|null){
+  valueOrigin=origin instanceof HTMLElement?origin:(origin?.currentTarget as HTMLElement|null)||null;
   valueEditor.value={name,...describeGridValue(value)};prettyValue.value=false;
   void nextTick(()=>valueText.value?.focus());
 }
@@ -277,13 +350,14 @@ onBeforeUnmount(()=>{captureResultView(db.activeDocument,raw.value);outputDispos
       <section v-if="sourceOpen&&view" class="db-result-source" aria-label="本次结果的 SQL 来源"><strong>本次会话 · 实际执行语句</strong><pre v-if="db.resultSqlSource">{{db.resultSqlSource}}</pre><p v-else>此结果没有可验证的语句来源，不猜测或使用当前编辑器草稿。</p><small>只读查看，不自动执行、复制或持久化 SQL。</small></section>
       <nav class="db-result-toolbar" aria-label="数据结果操作">
         <button type="button" :aria-expanded="exportOptions" @click="exportOptions=!exportOptions" title="选择数据导出格式与范围">{{exportFormat.toUpperCase()}} · 导出设置</button>
-        <span v-if="view" class="output-status">{{exportSourceRows.length}} 行 × {{exportIndices.length}} 列 · {{includeHidden?'含隐藏列':'可见列'}} · {{exportScope==='page'?'当前页':exportScope==='selected'?'勾选行':'已读匹配结果'}}</span>
+        <span v-if="view" class="output-status">{{exportSourceRows.length}} 行 × {{exportIndices.length}} 列 · {{includeHidden?'含隐藏列':'可见列'}} · {{exportScope==='page'?(continuousActive?'当前连续视图':'当前页'):exportScope==='selected'?'勾选行':'已读匹配结果'}}</span>
         <button type="button" :disabled="copyBusy||!view||!exportIndices.length||(exportScope==='selected'&&!exportSourceRows.length)" @click="copyData">{{copyBusy?'复制中…':'复制'}}</button>
         <button type="button" :disabled="!view||!exportIndices.length||(exportScope==='selected'&&!exportSourceRows.length)" @click="downloadData">导出</button>
         <span class="output-divider"></span>
         <button v-for="mode in (['table','tree','text'] as const)" :key="mode" type="button" :aria-pressed="resultViewMode===mode" @click="resultViewMode=mode">{{mode==='table'?'Table':mode==='tree'?'Tree':'Text'}}</button>
         <button type="button" :disabled="resultViewMode!=='table'||!view" :aria-pressed="transposed" title="交换字段和记录的方向" @click="transposed=!transposed">⇄ 转置</button>
         <ColumnLayoutControls v-if="view" :names="view.columns" :model-value="columnLayout" @update:model-value="applyLayout" @locate="locateColumn"/>
+        <button v-if="normalGrid" type="button" :disabled="!continuousAvailable" :aria-pressed="continuousActive" :title="continuousAvailable?'仅滚动已读取的匹配结果；不会再次查询':'宽表保护：超过 128 个可见列时保留有界分页'" @click="continuous=!continuous">连续滚动</button>
         <div v-show="exportOptions" class="grid-extract-options" aria-label="数据导出设置">
         <label>Data Extractors
           <select v-model="exportFormat" class="db-result-extractors" aria-label="数据导出器">
@@ -291,7 +365,7 @@ onBeforeUnmount(()=>{captureResultView(db.activeDocument,raw.value);outputDispos
             <option value="markdown">Markdown</option>
           </select>
         </label>
-        <label v-if="view">导出范围 <select v-model="exportScope" aria-label="导出行范围"><option value="matched">已加载匹配结果</option><option value="page">当前页</option><option value="selected">勾选行</option></select></label>
+        <label v-if="view">导出范围 <select v-model="exportScope" aria-label="导出行范围"><option value="matched">已加载匹配结果</option><option value="page">{{continuousActive?'当前连续视图':'当前页'}}</option><option value="selected">勾选行</option></select></label>
         <label v-if="view"><input v-model="includeHidden" type="checkbox"/>包含隐藏列（显式选择）</label>
         <span v-if="view" class="output-status">复制／导出：{{exportSourceRows.length}} 行 × {{exportIndices.length}} 列；{{includeHidden?'含隐藏列':'仅可见列'}}；不是全库。列按原字段顺序导出；JSON 保留 NULL；Markdown 为展示格式。</span>
 
@@ -314,12 +388,21 @@ onBeforeUnmount(()=>{captureResultView(db.activeDocument,raw.value);outputDispos
         <p v-if="view.truncated" class="output-warning" role="status">数据库返回的行数已受限；筛选、统计和导出仅基于已读取行。</p>
         <p v-if="view.fieldTruncated" class="output-warning" role="status">部分字段的返回值已被原生层截断；详情和导出不能恢复原值。</p>
         <p v-if="nativeIncomplete" class="output-note">当前结果可能不完整。需要更多数据时，请缩小只读查询范围并手动重新执行；本面板不会自动发起查询。</p>
-        <div v-if="resultViewMode==='table'" v-roving-cells class="db-result-scroller">
-          <table v-if="!transposed" class="db-result-table db-layout-grid">
-            <thead><tr><th class="db-row-number"><input type="checkbox" :checked="pageSelection.all" :indeterminate.prop="pageSelection.partial" :disabled="!pageKeys.length" aria-label="选择当前显示页全部行" title="仅选择当前页" @change="selectPage(($event.target as HTMLInputElement).checked)"/> #</th><th v-for="column in visibleColumns" :key="column.index" :data-column-index="column.index" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column,true)"><div class="grid-column-heading"><button type="button" :title="column.name+' · 第 '+(column.index+1)+' 列'" @click="sort(column.index,$event.shiftKey)">{{column.name}}{{sortLabel(column.index)}}</button><GridColumnResize :key="column.index" :name="column.name+'（第 '+(column.index+1)+' 列）'" :width="column.width" @resize="resizeColumn(column.index,$event)" @fit="fitColumn(column.index)"/></div></th></tr></thead>
-            <tbody><tr v-for="(row,index) in displayed" :key="rowIndices.get(row)" :class="{'grid-row-selected':rowSelected(row)}"><th class="db-row-number"><input type="checkbox" :checked="rowSelected(row)" :aria-label="'选择第 '+(page*effectivePageSize+index+1)+' 行'" @change="toggleRow(row)"/> <button type="button" :aria-label="'查看记录 '+(page*effectivePageSize+index+1)" @click="showRecord(row)">{{page*effectivePageSize+index+1}}</button></th><td v-for="column in visibleColumns" :key="column.index" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify([rowIndices.get(row),column.index])" :class="{'db-pinned':column.pinned,'grid-null':row[column.index]==null}" :style="gridColumnStyle(column)" :title="row[column.index]==null?'NULL':row[column.index]===''?'空字符串':String(row[column.index]).slice(0,1000)" @click="focusGridCell" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
+        <div v-if="resultViewMode==='table'&&!transposed" class="db-grid-shell">
+          <div ref="gridHost" v-roving-cells class="db-result-scroller db-grid-viewport" tabindex="-1" aria-label="查询结果表格" @scroll.passive="grid.onScroll" @pointerdown="grid.onPointerDown" @pointermove="grid.onPointerMove" @contextmenu="grid.onContext" @keydown.capture="grid.onKey">
+          <table class="db-result-table db-layout-grid db-grid-native" :aria-rowcount="gridRows.length+1">
+            <thead><tr><th class="db-row-number"><input type="checkbox" :checked="pageSelection.all" :indeterminate.prop="pageSelection.partial" :disabled="!pageKeys.length" aria-label="选择当前视图全部已读行" :title="continuousActive?'选择全部已读取匹配行':'仅选择当前页'" @change="selectPage(($event.target as HTMLInputElement).checked)"/> #</th><th v-for="column in visibleColumns" :key="column.index" :data-column-index="column.index" :class="{'db-pinned':column.pinned}" :style="gridColumnStyle(column,true)"><div class="grid-column-heading"><button type="button" :title="column.name+' · 第 '+(column.index+1)+' 列'" @click="sort(column.index,$event.shiftKey)">{{column.name}}{{sortLabel(column.index)}}</button><GridColumnResize :key="column.index" :name="column.name+'（第 '+(column.index+1)+' 列）'" :width="column.width" @resize="resizeColumn(column.index,$event)" @fit="fitColumn(column.index)"/></div></th></tr></thead>
+            <tbody>
+            <tr v-if="virtualWindow.before" class="db-grid-spacer" aria-hidden="true"><td :colspan="visibleColumns.length+1" :style="{height:virtualWindow.before+'px'}"></td></tr>
+            <tr v-for="(row,index) in virtualRows" :key="rowIndices.get(row)" :data-grid-index="virtualWindow.start+index" :aria-rowindex="virtualWindow.start+index+2" :class="{'grid-row-selected':rowSelected(row),'db-grid-alternate':(gridBase+virtualWindow.start+index)%2===1}"><th class="db-row-number"><input type="checkbox" :checked="rowSelected(row)" :aria-label="'选择第 '+(gridBase+virtualWindow.start+index+1)+' 行'" @change="toggleRow(row)"/> <button type="button" :aria-label="'查看记录 '+(gridBase+virtualWindow.start+index+1)" @click="showRecord(row)">{{gridBase+virtualWindow.start+index+1}}</button></th><td v-for="column in visibleColumns" :key="column.index" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify([rowIndices.get(row),column.index])" :data-grid-row="String(rowIndices.get(row))" :data-grid-col="column.index" :class="{'db-pinned':column.pinned,'grid-null':row[column.index]==null,'db-grid-selected':grid.selected(String(rowIndices.get(row)),column.index)}" :style="gridColumnStyle(column)" :title="row[column.index]==null?'NULL':row[column.index]===''?'空字符串':String(row[column.index]).slice(0,1000)" @click="focusGridCell" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr>
+            <tr v-if="virtualWindow.after" class="db-grid-spacer" aria-hidden="true"><td :colspan="visibleColumns.length+1" :style="{height:virtualWindow.after+'px'}"></td></tr>
+            </tbody>
           </table>
-          <table v-else class="db-result-table db-transposed">
+          </div>
+          <GridCellMenu v-if="cellMenu" :anchor="cellMenu" :title="gridMenuTitle" :items="gridMenuItems" @choose="chooseGridAction" @close="grid.closeMenu"/>
+        </div>
+        <div v-else-if="resultViewMode==='table'" v-roving-cells class="db-result-scroller">
+          <table class="db-result-table db-transposed">
             <thead><tr><th>字段 / 行</th><th v-for="(row,index) in displayed" :key="index"><button type="button" @click="showRecord(row)" :aria-label="'查看记录 '+(page*effectivePageSize+index+1)">{{page*effectivePageSize+index+1}}</button></th></tr></thead>
             <tbody><tr v-for="column in visibleColumns" :key="column.index"><th>{{column.name}}</th><td v-for="(row,index) in displayed" :key="index" data-db-cell tabindex="-1" :data-cell-key="JSON.stringify([rowIndices.get(row),column.index])" @keydown="resultCellKey($event,column.name,row[column.index])" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</td></tr></tbody>
           </table>
@@ -328,8 +411,15 @@ onBeforeUnmount(()=>{captureResultView(db.activeDocument,raw.value);outputDispos
           <details v-for="(row,index) in displayed" :key="rowIndices.get(row)" :open="expandedResultRows.has(rowIndices.get(row)??-1)" @toggle="toggleResultTree(row,$event)"><summary>▦ Row {{page*effectivePageSize+index+1}}</summary><dl v-if="expandedResultRows.has(rowIndices.get(row)??-1)"><div v-for="column in visibleColumns" :key="column.index"><dt>{{column.name}}</dt><dd tabindex="0" @keydown.enter.prevent="openCell(column.name,row[column.index],$event)" @dblclick="openCell(column.name,row[column.index],$event)">{{displayCell(row[column.index])}}</dd></div></dl></details>
         </div>
         <pre v-else class="db-result-text">{{textPreview}}</pre>
-        <GridPager :page="page" :total="rows.length" :size="pageSize" :effective-size="effectivePageSize" scope="已读匹配结果" @page="page=$event" @size="pageSize=$event">
-          <span>已读取 {{rawRows.length}} 行 · 已选 {{selectedRows.size}} 行</span><button type="button" class="grid-clear-selection" :disabled="!selectedRows.size" @click="selectedRows=new Set()">清除选区</button>
+        <div v-if="continuousActive" class="db-grid-status">
+          <strong>连续滚动 · 已读匹配 {{gridRows.length}} 行</strong><span>当前渲染 {{virtualRows.length}} 行 · {{selectedRows.size}} 个勾选行</span>
+          <GridSelectionTools :size="rangeSize" :busy="copyBusy" @copy="copyGridData($event)" @clear="grid.clear"/>
+          <button type="button" :disabled="!selectedRows.size" @click="selectedRows=new Set()">清除行勾选</button>
+          <button type="button" @click="continuous=false">返回分页</button>
+        </div>
+        <GridPager v-else :page="page" :total="rows.length" :size="pageSize" :effective-size="effectivePageSize" scope="已读匹配结果" @page="page=$event" @size="pageSize=$event">
+          <span>已读取 {{rawRows.length}} 行 · 已选 {{selectedRows.size}} 行</span><button type="button" class="grid-clear-selection" :disabled="!selectedRows.size" @click="selectedRows=new Set()">清除行勾选</button>
+          <GridSelectionTools v-if="normalGrid" :size="rangeSize" :busy="copyBusy" @copy="copyGridData($event)" @clear="grid.clear"/>
         </GridPager>
       </div>
       <p v-else class="db-no-result">尚无查询结果。执行只读 SQL 后，这里显示真实结果；不会创建演示记录。</p>
@@ -431,4 +521,8 @@ onBeforeUnmount(()=>{captureResultView(db.activeDocument,raw.value);outputDispos
 .grid-filter-bar,.grid-extract-options{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:4px 0;flex-basis:100%;border-top:1px solid var(--grid-line)}
 .grid-filter-bar .db-output-filter{flex:1 1 150px;max-width:none;min-width:80px;margin-left:0}.grid-column-heading{position:relative;min-height:22px;padding-right:10px;display:flex;align-items:center}.grid-column-heading>button:first-child{overflow:hidden;text-overflow:ellipsis;min-width:0;text-align:left}
 .db-result-table th,.db-result-table td{height:25px;padding:3px 7px;box-sizing:border-box;line-height:1.45}.db-result-table tbody tr:nth-child(even):not(.grid-row-selected) td:not(.db-pinned){background:#1c2533}.db-result-table tbody .grid-row-selected td,.db-result-table tbody .grid-row-selected th{background:#293e5c;color:#e4edfa}.db-result-table td.grid-null{color:#9baabf;font-style:italic}.db-result-table td:focus-visible{background:#36577f!important;outline:2px solid var(--grid-accent);outline-offset:-2px}.db-row-number input{margin:0 3px 0 0;vertical-align:middle}.grid-clear-selection{background:transparent;border:1px solid var(--grid-line);border-radius:3px;color:inherit;font:inherit;padding:2px 5px}.grid-clear-selection:disabled{opacity:.35}
+</style>
+
+<style scoped>
+.ide-result-content{overflow:auto}.db-grid-shell>.db-result-scroller.db-grid-viewport{flex:1 1 0;min-height:0;max-height:640px;overflow:auto}.db-grid-native .db-row-number button{padding:1px 2px;min-height:0;line-height:16px;font-size:10px;border:0;background:transparent}.db-grid-native .db-row-number input{width:13px;height:13px}.db-grid-native .db-row-number{white-space:nowrap}
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "./dataGrid.css";
 import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue';
 const AiAssistant=defineAsyncComponent(()=>import('../../../components/system/AiAssistant.vue'));
 import { useDatabaseStore } from '../state/useDatabaseStore';
