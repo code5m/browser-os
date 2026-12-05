@@ -1,0 +1,1 @@
+export function sampleLinkedDirectory(entries:readonly {name:string;is_dir:boolean;path?:string;size?:number}[],readFile:(path:string)=>Promise<string>,inspect:(notes:{path:string;text:string}[])=>boolean,current?:()=>boolean):Promise<boolean>;

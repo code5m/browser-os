@@ -76,7 +76,7 @@ const projectQuery = ref("");
 const projectKind = ref("all");
 const matchedProjects = computed(() => {
   const query = projectQuery.value.trim().toLocaleLowerCase();
-  return [...ws.projectCatalog.entries()].map(([path,labels])=>[path,observedVaultLinks(path)?["双链知识库",...labels.filter(label=>label!=="Markdown")]:labels] as [string,string[]])
+  return [...ws.projectCatalog.entries()].map(([path,labels])=>[path,observedVaultLinks(path)?["双链知识库",...labels.filter(label=>label!=="Markdown"&&label!=="双链知识库")]:labels] as [string,string[]])
     .filter(([path, labels]) => labels?.length && (projectKind.value === "all" || labels.includes(projectKind.value)) && (!query || path.toLocaleLowerCase().includes(query) || labels.some(label => label.toLocaleLowerCase().includes(query))))
     .sort(([a], [b]) => a.localeCompare(b));
 });

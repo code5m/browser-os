@@ -9,6 +9,8 @@ import { documentOwnership } from "../../../application/documentOwnership.mjs";
 import { documentPathKey, documentPathName, documentPathParent, joinDocumentPath, sameDocumentPath, containsDocumentPath, relativeDocumentPath, replaceDocumentPathPrefix } from "../../../application/documentPaths.mjs";
 import { persistDraftAfterSave } from "../model/draftRecovery.mjs";
 import { createProjectMarkerIndex } from "../model/projectMarkers.mjs";
+import { sampleLinkedDirectory } from "../model/linkedDirectorySample.mjs";
+import { inspectLinkedNoteSample } from "@browser-os/capability-vault";
 import { FILE_SELECTION_LIMIT, TEXT_COPY_LIMIT, FILE_COPY_LIMIT, planFilePaste, planFileDelete, sameListedEntry } from "../model/fileOperations.mjs";
 import { projectBuildCommands } from "../model/projectBuild.mjs";
 
@@ -102,7 +104,8 @@ export const useFileStore = defineStore("files", () => {
   const projectCatalog = reactive(new Map<string,string[]>());
   const projectCatalogLimited = ref(false);
   const projectIndex = createProjectMarkerIndex(path => bridge.listDir(path), projectMarkers, {
-    catalog:projectCatalog,catalogLimit:2048,onCatalogLimit:()=>{projectCatalogLimited.value=true;}
+    catalog:projectCatalog,catalogLimit:2048,onCatalogLimit:()=>{projectCatalogLimited.value=true;},
+    inspectLinked:(_path,entries,current)=>sampleLinkedDirectory(entries,path=>bridge.readFile(path),inspectLinkedNoteSample,current)
   });
   function requestProjectMarkers(path: string) { return projectIndex.request(path); }
   let treeEpoch = 0;

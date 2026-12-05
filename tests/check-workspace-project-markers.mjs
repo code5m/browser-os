@@ -49,3 +49,15 @@ assert.deepEqual(detectProjectMarkers([dir(".obsidian"),file("Home.md"),dir(".gi
 assert.deepEqual(detectProjectMarkers([file(".obsidian"),file("Home.md")]),["Markdown"]);
 assert.deepEqual(detectProjectMarkers([file("README.txt")]),[]);
 assert.deepEqual(detectProjectMarkers([file("README.MD")]),["Markdown"]);
+
+const {sampleLinkedDirectory}=await import('../src/capabilities/workspace/model/linkedDirectorySample.mjs');
+let sampledReads=0;
+const candidates=[{name:'A.md',path:'/a/A.md',size:8,is_dir:false},{name:'B.md',path:'/a/B.md',size:1,is_dir:false},{name:'big.md',path:'/a/big.md',size:32769,is_dir:false}];
+assert.equal(await sampleLinkedDirectory(candidates,async path=>{sampledReads++;return path.endsWith('A.md')?'[[B]]':'';},sample=>sample.some(n=>n.text==='[[B]]')),true);
+assert.equal(sampledReads,2);
+assert.equal(await sampleLinkedDirectory(candidates,async()=>{throw Error('should not read');},()=>true,()=>false),false);
+const linkedResult=new Map(),linkedCatalog=new Map();
+const linkedIndex=createProjectMarkerIndex(async()=>candidates,linkedResult,{catalog:linkedCatalog,inspectLinked:async()=>true});
+const releaseLinked=linkedIndex.request('/a');await settle();await settle();
+assert.deepEqual(linkedResult.get('/a'),['双链知识库']);
+assert.deepEqual(linkedCatalog.get('/a'),['双链知识库']);releaseLinked();

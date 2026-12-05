@@ -7,7 +7,7 @@ const ws = useFileStore();
 const host = ref<HTMLElement | null>(null);
 const visible = ref(false);
 let observer: IntersectionObserver | undefined;
-const labels = computed(() => {const base=ws.projectMarkers.get(props.path)||[];return observedVaultLinks(props.path)?["双链知识库",...base.filter(label=>label!=="Markdown")]:base;});
+const labels = computed(() => {const base=ws.projectMarkers.get(props.path)||[];return observedVaultLinks(props.path)?["双链知识库",...base.filter(label=>label!=="Markdown"&&label!=="双链知识库")]:base;});
 watch([() => props.path, () => ws.projectScanRevision, visible], ([path, _revision, shown], _previous, onCleanup) => {
   if (shown) onCleanup(ws.requestProjectMarkers(path));
 }, { immediate: true });
@@ -23,7 +23,7 @@ onBeforeUnmount(() => observer?.disconnect());
 </script>
 
 <template>
-  <span ref="host" class="project-markers" :title="labels.length ? '项目标记：'+labels.join(' · ')+'（Obsidian 基于 .obsidian 目录；双链知识库基于已读取笔记的链接观察；Markdown 仅表示存在笔记文件）' : undefined">
+  <span ref="host" class="project-markers" :title="labels.length ? '项目标记：'+labels.join(' · ')+'（Obsidian 基于 .obsidian 目录；双链知识库基于已读取笔记或可见目录的小样本已解析链接观察；Markdown 仅表示存在笔记文件）' : undefined">
     <span v-for="label in labels.slice(0, 3)" :key="label" class="project-tag" :class="{ idea: label==='IDEA', git: label==='Git', obsidian:label==='Obsidian', vault:label==='双链知识库', markdown:label==='Markdown' }">{{ label }}</span>
     <span v-if="labels.length>3" class="project-tag">+{{ labels.length-3 }}</span>
   </span>
