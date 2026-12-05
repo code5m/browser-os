@@ -321,7 +321,16 @@ function openCell(name:string,value:unknown,origin?:Event|HTMLElement|null){
   valueEditor.value={name,...describeGridValue(value)};prettyValue.value=false;
   void nextTick(()=>valueText.value?.focus());
 }
-function closeCell(){const target=valueOrigin;valueEditor.value=null;valueOrigin=null;void nextTick(()=>{if(target?.isConnected)target.focus();});}
+function closeCell(){
+  const target=valueOrigin;valueEditor.value=null;valueOrigin=null;
+  const owner=db.activeDocument,result=raw.value;
+  void nextTick(()=>{
+    if(owner!==db.activeDocument||result!==raw.value)return;
+    if(target?.isConnected){target.focus();return;}
+    if(target?.dataset.gridRow!==undefined&&target.dataset.gridCol!==undefined&&normalGrid.value)void grid.focusPoint({row:target.dataset.gridRow,column:Number(target.dataset.gridCol)});
+    else gridHost.value?.focus({preventScroll:true});
+  });
+}
 function resultCellKey(event:KeyboardEvent,name:string,value:unknown){if(moveGridFocus(event))return;if(event.target===event.currentTarget&&['Enter','F2'].includes(event.key)&&!event.isComposing&&!event.ctrlKey&&!event.altKey&&!event.metaKey){event.preventDefault();event.stopPropagation();openCell(name,value,event);}}
 onMounted(()=>emit('maximize',resultMaximized.value));
 onBeforeUnmount(()=>{captureResultView(db.activeDocument,raw.value);outputDisposed=true;++outputGeneration;++copyGeneration;clearOutputDrag();emit('maximize',false);});
