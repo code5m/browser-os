@@ -5,7 +5,7 @@ use super::table_data::{self, TableRequest, TableState};
 // DEVELOPER_STUDIO_TABLE_ACTOR
 use super::{
     commands::{connection_revision, connection_snapshot},
-    database::{DbError, DbPool, DbQueryResult as DriverQueryResult, QueryCancel},
+    database::{BoundParameter, DbError, DbPool, DbQueryResult as DriverQueryResult, QueryCancel},
 };
 use crate::{
     domain::{DbConnectionConfig, DbErrorCode},
@@ -36,6 +36,8 @@ const CALL_SECONDS: u64 = 75;
 pub struct SessionRequest {
     pub action: String,
     pub sql: Option<String>,
+    #[serde(default)]
+    pub parameters: Option<Vec<BoundParameter>>,
     #[serde(default)]
     pub statements: Vec<String>,
     #[serde(default)]
@@ -367,6 +369,9 @@ fn transact(
             true,
         ));
     }
+    if request.parameters.is_some() && request.action!="execute_bound" {
+        return Err("DB_BOUND_ACTION_REQUIRED".into());
+    }
     match request.action.as_str() {
         "table_read" => table_data::read(
             &mut owner.pool,
@@ -456,6 +461,35 @@ fn transact(
                 request.timeout_secs,
             )?;
             Ok(json!({"result":result,"transaction":owner.transaction}))
+        }
+        "execute_bound" => {
+            let sql=request.sql.as_deref().ok_or("DB_SESSION_SQL_REQUIRED")?;
+            let parameters=request.parameters.as_deref().ok_or("DB_BOUND_PARAMETER_COUNT")?;
+            if !request.confirmed || parameters.is_empty() || parameters.len()>64 {
+                return Err("DB_BOUND_REVIEW_OR_PARAMETER_COUNT_REQUIRED".into());
+            }
+            if !request.statements.is_empty() || request.writable || owner.transaction!=TransactionState::Idle {
+                return Err("DB_BOUND_SINGLE_READ_ONLY_IDLE_SESSION_REQUIRED".into());
+            }
+            if !sp::classify_sql_risk(sql).is_read_only() {
+                return Err("DB_BOUND_READ_ONLY_REQUIRED".into());
+            }
+            sp::evaluate_db_query_gate(sql,cfg,owner.pool.encrypted(),false).map_err(|code|code.as_str().to_string())?;
+            if cancel.is_cancelled(){return Err("DB_SESSION_CANCELLED_BEFORE_EXECUTION".into());}
+            begin(owner,cfg,false,false)?;
+            let id=uuid::Uuid::new_v4().to_string();
+            let result=owner.pool.query_bound(sql,parameters,cancel,request.timeout_secs,&id)
+                .map_err(|mut error|{
+                    // SQLite/driver errors may echo values. Only stable
+                    // local parameter validation labels can leave this path.
+                    if !error.message.starts_with("DB_BOUND_"){error.message="参数化查询失败；请核对模板、类型及数据库权限。".into();}
+                    error
+                });
+            let result=finish_query(owner,result,cancel,false);
+            // This is our own read-only transaction. Close it through the
+            // original control owner; do not publish success before cleanup.
+            if owner.reusable && owner.transaction!=TransactionState::Idle { rollback_active(owner)?; }
+            Ok(json!({"result":result?,"transaction":owner.transaction}))
         }
         "batch" => {
             if request.statements.is_empty()

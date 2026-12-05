@@ -432,6 +432,45 @@ pub fn detect_multiple_statements(sql: &str) -> bool {
 /// ——曾有一个空实现的 `close(self)`，零行为且零消费方（A4 的 `db_disconnect`
 /// 走 drop 语义），已删除以免留下「以为关了其实没关」的假象。
 #[allow(dead_code)] // consumer: A4/M4-3 命令层与 M4-2.b 取数通道
+// Values are never interpolated into the statement or included in diagnostic
+// messages. Keep this admission DTO distinct from result/column metadata.
+#[derive(Clone, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum BoundParameter {
+    Null,
+    Bool(bool),
+    I64(String),
+    F64(f64),
+    Text(String),
+}
+enum BoundValue { Null, Bool(bool), I64(i64), F64(f64), Text(String) }
+fn parameter_error(code: &'static str) -> DbError {
+    DbError::new(DbErrorCode::InvalidConfig, code)
+}
+fn normalize_parameters(parameters: &[BoundParameter]) -> Result<Vec<BoundValue>, DbError> {
+    if parameters.is_empty() || parameters.len() > 64 {
+        return Err(parameter_error("DB_BOUND_PARAMETER_COUNT"));
+    }
+    let mut total=0usize;
+    parameters.iter().map(|parameter| {
+        let (value, bytes) = match parameter {
+            BoundParameter::Null => (BoundValue::Null, 1),
+            BoundParameter::Bool(v) => (BoundValue::Bool(*v), 1),
+            BoundParameter::I64(v) => {
+                if v.len()>20 { return Err(parameter_error("DB_BOUND_INTEGER_INVALID")); }
+                (BoundValue::I64(v.parse::<i64>().map_err(|_| parameter_error("DB_BOUND_INTEGER_INVALID"))?), 8)
+            },
+            BoundParameter::F64(v) if v.is_finite() => (BoundValue::F64(*v), 8),
+            BoundParameter::F64(_) => return Err(parameter_error("DB_BOUND_REAL_INVALID")),
+            BoundParameter::Text(v) if v.len()<=16*1024 => (BoundValue::Text(v.clone()), v.len()),
+            BoundParameter::Text(_) => return Err(parameter_error("DB_BOUND_VALUE_TOO_LARGE")),
+        };
+        total += bytes;
+        if total > 64*1024 { return Err(parameter_error("DB_BOUND_VALUES_TOO_LARGE")); }
+        Ok(value)
+    }).collect()
+}
+
 pub enum DbPool {
     Sqlite(rusqlite::Connection),
     MySql(mysql::Conn, bool),
@@ -520,11 +559,23 @@ impl DbPool {
                 query_sqlite_with_deadline(conn, sql, cancel, &deadline, query_id)
             }
             DbPool::MySql(conn, _) => {
-                query_mysql_with_deadline(conn, sql, cancel, &deadline, query_id)
+                query_mysql_with_deadline(conn, sql, cancel, &deadline, query_id, None)
             }
             DbPool::Postgres(conn) => {
-                query_postgres_with_deadline(conn, sql, cancel, &deadline, query_id)
+                query_postgres_with_deadline(conn, sql, cancel, &deadline, query_id, None)
             }
+        }
+    }
+    /// The caller must enforce the read-only session and original SQL gate.
+    /// Bound values travel through the driver's native parameter mechanism.
+    pub(super) fn query_bound(&mut self, sql: &str, parameters: &[BoundParameter],
+        cancel: &QueryCancel, timeout_secs: Option<u64>, query_id: &str) -> Result<DbQueryResult, DbError> {
+        let parameters=normalize_parameters(parameters)?;
+        let deadline=QueryDeadline::new(Duration::from_secs(resolve_timeout_secs(timeout_secs)?));
+        match self {
+            DbPool::Sqlite(conn) => query_sqlite_impl(conn, sql, cancel, &deadline, query_id, Some(&parameters)),
+            DbPool::MySql(conn, _) => query_mysql_with_deadline(conn, sql, cancel, &deadline, query_id, Some(&parameters)),
+            DbPool::Postgres(conn) => query_postgres_with_deadline(conn, sql, cancel, &deadline, query_id, Some(&parameters)),
         }
     }
 }
@@ -676,12 +727,41 @@ fn postgres_scalar(row: &postgres::Row, index: usize) -> DbValue {
     value.unwrap_or(fallback)
 }
 
+fn postgres_bound_values(types: &[postgres::types::Type], values: &[BoundValue])
+    -> Result<Vec<Box<dyn postgres::types::ToSql + Sync>>, DbError> {
+    use postgres::types::{ToSql, Type};
+    if types.len()!=values.len() { return Err(parameter_error("DB_BOUND_PARAMETER_COUNT")); }
+    values.iter().zip(types).map(|(value,ty)| {
+        let text=matches!(*ty,Type::TEXT|Type::VARCHAR|Type::BPCHAR|Type::NAME);
+        let mismatch=||parameter_error("DB_BOUND_POSTGRES_TYPE_MISMATCH_OR_UNSUPPORTED");
+        let boxed:Box<dyn ToSql+Sync>=match (value,ty) {
+            (BoundValue::Text(v),_) if text => Box::new(v.clone()),
+            (BoundValue::Bool(v),t) if *t==Type::BOOL => Box::new(*v),
+            (BoundValue::I64(v),t) if *t==Type::INT2 => Box::new(i16::try_from(*v).map_err(|_|mismatch())?),
+            (BoundValue::I64(v),t) if *t==Type::INT4 => Box::new(i32::try_from(*v).map_err(|_|mismatch())?),
+            (BoundValue::I64(v),t) if *t==Type::INT8 => Box::new(*v),
+            (BoundValue::F64(v),t) if *t==Type::FLOAT4 && (*v as f32).is_finite() => Box::new(*v as f32),
+            (BoundValue::F64(v),t) if *t==Type::FLOAT8 => Box::new(*v),
+            (BoundValue::Null,_) if text => Box::new(None::<String>),
+            (BoundValue::Null,t) if *t==Type::BOOL => Box::new(None::<bool>),
+            (BoundValue::Null,t) if *t==Type::INT2 => Box::new(None::<i16>),
+            (BoundValue::Null,t) if *t==Type::INT4 => Box::new(None::<i32>),
+            (BoundValue::Null,t) if *t==Type::INT8 => Box::new(None::<i64>),
+            (BoundValue::Null,t) if *t==Type::FLOAT4 => Box::new(None::<f32>),
+            (BoundValue::Null,t) if *t==Type::FLOAT8 => Box::new(None::<f64>),
+            _ => return Err(mismatch()),
+        };
+        Ok(boxed)
+    }).collect()
+}
+
 fn query_postgres_with_deadline(
     conn: &mut postgres::Client,
     sql: &str,
     cancel: &QueryCancel,
     deadline: &QueryDeadline,
     query_id: &str,
+    parameters: Option<&[BoundValue]>,
 ) -> Result<DbQueryResult, DbError> {
     let started = Instant::now();
     if sql.trim().is_empty() {
@@ -717,7 +797,11 @@ fn query_postgres_with_deadline(
         .map(|c| c.name().to_string())
         .collect();
     use postgres::types::ToSql;
-    let params = std::iter::empty::<&(dyn ToSql + Sync)>();
+    let values=match parameters {
+        Some(parameters)=>postgres_bound_values(statement.params(),parameters)?,
+        None=>Vec::new(),
+    };
+    let params=values.iter().map(|value|value.as_ref() as &(dyn ToSql+Sync));
     let mut cursor = conn
         .query_raw(&statement, params)
         .map_err(|_| DbError::new(DbErrorCode::QueryFailed, "PostgreSQL 执行查询失败"))?;
@@ -828,6 +912,7 @@ fn query_mysql_with_deadline(
     cancel: &QueryCancel,
     deadline: &QueryDeadline,
     query_id: &str,
+    parameters: Option<&[BoundValue]>,
 ) -> Result<DbQueryResult, DbError> {
     use mysql::prelude::Queryable;
     let started = Instant::now();
@@ -846,12 +931,11 @@ fn query_mysql_with_deadline(
     if cancel.is_cancelled() {
         return Err(DbError::new(DbErrorCode::Cancelled, "查询已取消"));
     }
-    let mut cursor = conn.query_iter(sql).map_err(|_| {
-        DbError::new(
-            DbErrorCode::QueryFailed,
-            "MySQL 执行失败，请检查 SQL 和权限",
-        )
-    })?;
+    // Both driver protocols share the same row limits, metadata mapping,
+    // deadline and cancellation logic; only prepared binding differs.
+    macro_rules! read_cursor { ($result:expr) => {{
+        let mut cursor = $result.map_err(|_| DbError::new(
+            DbErrorCode::QueryFailed, "MySQL 执行失败，请检查 SQL、参数和权限"))?;
     let meta = cursor.columns();
     let info: Vec<(String, bool, bool, bool)> = meta
         .as_ref()
@@ -932,6 +1016,21 @@ fn query_mysql_with_deadline(
         elapsed_ms: started.elapsed().as_millis() as u64,
         query_id: query_id.to_string(),
     })
+    }}; }
+    if let Some(parameters)=parameters {
+        let statement=conn.prep(sql).map_err(|_| DbError::new(DbErrorCode::QueryFailed,"MySQL 参数化预处理失败"))?;
+        if usize::from(statement.num_params())!=parameters.len() { return Err(parameter_error("DB_BOUND_PARAMETER_COUNT")); }
+        let values=parameters.iter().map(|value|match value {
+            BoundValue::Null=>mysql::Value::NULL,
+            BoundValue::Bool(v)=>mysql::Value::Int(if *v {1}else{0}),
+            BoundValue::I64(v)=>mysql::Value::Int(*v),
+            BoundValue::F64(v)=>mysql::Value::Double(*v),
+            BoundValue::Text(v)=>mysql::Value::Bytes(v.as_bytes().to_vec()),
+        }).collect::<Vec<_>>();
+        read_cursor!(conn.exec_iter(statement,mysql::Params::Positional(values)))
+    } else {
+        read_cursor!(conn.query_iter(sql))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1017,6 +1116,16 @@ pub(crate) fn query_sqlite_with_deadline(
     deadline: &QueryDeadline,
     query_id: &str,
 ) -> Result<DbQueryResult, DbError> {
+    query_sqlite_impl(conn,sql,cancel,deadline,query_id,None)
+}
+fn query_sqlite_impl(
+    conn: &mut rusqlite::Connection,
+    sql: &str,
+    cancel: &QueryCancel,
+    deadline: &QueryDeadline,
+    query_id: &str,
+    parameters: Option<&[BoundValue]>,
+) -> Result<DbQueryResult, DbError> {
     let started = Instant::now();
 
     // Interrupt inside SQLite's VM, including aggregations with no returned rows yet.
@@ -1083,7 +1192,21 @@ pub(crate) fn query_sqlite_with_deadline(
     }
 
     let mut limiter = QueryLimiter::new();
-    let mut rows = stmt.query([]).map_err(|e| {
+    let values=if let Some(parameters)=parameters {
+        if !stmt.readonly() { return Err(parameter_error("DB_BOUND_READ_ONLY_REQUIRED")); }
+        if stmt.parameter_count()!=parameters.len() { return Err(parameter_error("DB_BOUND_PARAMETER_COUNT")); }
+        if (1..=stmt.parameter_count()).any(|index|stmt.parameter_name(index).is_some()) {
+            return Err(parameter_error("DB_BOUND_SQLITE_ANONYMOUS_PARAMETERS_ONLY"));
+        }
+        parameters.iter().map(|value|match value {
+            BoundValue::Null=>rusqlite::types::Value::Null,
+            BoundValue::Bool(v)=>rusqlite::types::Value::Integer(if *v {1}else{0}),
+            BoundValue::I64(v)=>rusqlite::types::Value::Integer(*v),
+            BoundValue::F64(v)=>rusqlite::types::Value::Real(*v),
+            BoundValue::Text(v)=>rusqlite::types::Value::Text(v.clone()),
+        }).collect::<Vec<_>>()
+    } else { Vec::new() };
+    let mut rows = stmt.query(rusqlite::params_from_iter(values)).map_err(|e| {
         DbError::new(
             DbErrorCode::QueryFailed,
             format!("查询执行失败: {}", sanitize_message(&e.to_string())),
@@ -1164,6 +1287,33 @@ pub(crate) fn query_sqlite_with_deadline(
 #[cfg(test)]
 mod mysql_mapping_tests {
     use super::*;
+    #[test]
+    fn bound_sqlite_values_never_become_sql() {
+        let mut pool=DbPool::Sqlite(rusqlite::Connection::open_in_memory().unwrap());
+        let cancel=QueryCancel::new();
+        let payload="x'); DROP TABLE fixture; --".to_owned();
+        let result=pool.query_bound("SELECT ?, ?, ?, ?, ?",
+            &[BoundParameter::Text(payload.clone()), BoundParameter::I64("9223372036854775807".into()),
+              BoundParameter::Null, BoundParameter::Bool(true), BoundParameter::F64(2.5)],&cancel,None,"fixture").unwrap();
+        assert_eq!(result.rows[0][0],DbValue::Text(payload));
+        assert_eq!(result.rows[0][1],DbValue::Text("9223372036854775807".into()));
+        assert_eq!(result.rows[0][2],DbValue::Null);
+        assert_eq!(result.rows[0][3],DbValue::I64(1));
+        assert_eq!(result.rows[0][4],DbValue::F64(2.5));
+        assert!(pool.query_bound("SELECT ?, ?", &[BoundParameter::Null],&cancel,None,"fixture").is_err());
+        assert!(pool.query_bound("SELECT ?3", &[BoundParameter::Null,BoundParameter::Null,BoundParameter::Null],&cancel,None,"fixture").is_err());
+        assert!(pool.query_bound("SELECT ?", &[BoundParameter::I64("9223372036854775808".into())],&cancel,None,"fixture").is_err());
+        if let DbPool::Sqlite(conn)=&mut pool {conn.execute("CREATE TABLE fixture(v TEXT)",[]).unwrap();}
+        assert!(pool.query_bound("INSERT INTO fixture VALUES (?)", &[BoundParameter::Null],&cancel,None,"fixture").is_err());
+    }
+    #[test]
+    fn bound_postgres_types_and_nulls_are_checked_before_dispatch() {
+        use postgres::types::Type;
+        assert!(postgres_bound_values(&[Type::TEXT,Type::INT8,Type::BOOL],&[BoundValue::Text("x".into()),BoundValue::I64(42),BoundValue::Null]).is_ok());
+        assert!(postgres_bound_values(&[Type::INT2],&[BoundValue::I64(32768)]).is_err());
+        assert!(postgres_bound_values(&[Type::INT8],&[BoundValue::Text("42".into())]).is_err());
+        assert!(postgres_bound_values(&[Type::NUMERIC],&[BoundValue::Null]).is_err());
+    }
     #[test]
     fn i64_values_use_lossless_wire_representation() {
         const MAX_SAFE_JS_INTEGER: i64 = 9_007_199_254_740_991;
