@@ -39,3 +39,8 @@
 
 - [ ] **AGUX-01 补验收 · P1 · 布局 / 交互 · 重要性高 · 难度中：从 A 的 Diff 切到尚未读完的 B，别突然切回正在编辑的文件。** [Cursor IDE 发行记录](https://prod.cursor.com/docs/release-notes/ide)按需加载待审 Diff，可作加载边界参考；未核实 Cursor 在 A/B 间的具体返回焦点。BrowserOS [点击提案文件](https://github.com/code5m/browser-os/blob/d4c5c04563c109ff745b1b722ed084787485e8f9/src/capabilities/agent/ui/CodingWorkbench.vue#L598-L600)会立即清空已有预览并关掉对比，B 的内容读到才设置新预览；[编辑器区域](https://github.com/code5m/browser-os/blob/d4c5c04563c109ff745b1b722ed084787485e8f9/src/capabilities/agent/ui/CodingWorkbench.vue#L723-L726)在预览为空时显示原编辑器或欢迎页，工具栏仅有「取消预览」，没有在 Diff 区标出正在读 B、也未显式回到清单中的触发项。请求代次与提案归属保护已经存在，本项不重做回包校验，也不同于「文件基线已变」。
   - **验收：** 用合成会话打开待审 A，再用鼠标／键盘点慢加载的 B。Diff 区明确显示「正在读取 B」，若保留 A 则清楚标成 A、只读；不能让普通编辑器看起来是 B 的内容。B 失败时在原位置显示 B 的读取失败并允许明确重试或返回，取消后焦点回 B 的清单按钮，应能继续键盘选 C。若改点 C，B 的迟到结果仍无效。再核对原编辑器有未保存草稿时只是切换视图，草稿、光标和滚动位置不改；整个流程不应用、不保存、不自动重试，不减弱原有审核和写入门禁。源码核对；安装版、键盘与读屏 NOT_RUN；执行／独立复核待定。
+
+## 2026-12-05 13:40 北京 · 审批卡标题与下一步一致（dot）
+
+- [ ] **AGUX-02 补验收 · P1 · 交互 / UI / 无障碍 · 重要性高 · 难度低：回执已到或结果未知时，卡片不再一律写「等待审批」。** 参考 [Codex 的审批与运行进度呈现](https://developers.openai.com/blog/mastering-codex-remote-for-engineering)，不推断它有相同的对账流程。BrowserOS [卡片标题](https://github.com/code5m/browser-os/blob/fa66818ae3e808b00d99853b00e0e1f95a50d2f8/src/capabilities/agent/ui/CodingOperationReview.vue#L102-L104)固定显示「等待审批」，而同一卡片[正文已经区分](https://github.com/code5m/browser-os/blob/fa66818ae3e808b00d99853b00e0e1f95a50d2f8/src/capabilities/agent/ui/CodingOperationReview.vue#L107-L113)尚未执行、已取得原生回执但待记录、执行中或结果未知。这是标题和可访问说明落后于现有回执，并非回执缺失，也不同于从状态栏定位审批卡。
+  - **验收（NOT_RUN）：** 同一会话中放两张同型合成卡：A 待批准，B 先显示执行中，随后分别模拟「已取得回执，待记录」和「外部结果未确认」。卡片标题、读屏名称及当前动作随已有状态对应；正文真实回执仍可核对，待记录不是本轮完成，未知不是失败或允许再跑。使用键盘在同类卡间移动时不串操作；状态变化不把焦点推到执行按钮，不自动批准、记录、续跑或重试，不增授权范围。源码核对，实机、键鼠和读屏未验；执行／独立复核待定。
